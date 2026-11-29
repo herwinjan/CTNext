@@ -4,6 +4,8 @@ CTnext drives the **Loupedeck CT** console on macOS. The software the console ca
 is no longer developed; CTnext is a replacement written from scratch, so the console
 keeps working: keys with their own pictures, knobs, the wheel, pages and profiles per app.
 
+![The CTnext window: the console with its keys, knobs and wheel, and the profiles and pages next to it](release/pictures/main-window.png)
+
 CTnext is an independent hobby project. It is **not made, supported or endorsed by
 Logitech or Loupedeck**, and it contains no code or artwork from their software. Names of
 other products are used only to say what CTnext works with.
@@ -107,6 +109,12 @@ cd app
 - Log: `~/Library/Logs/CTnext/ctnext.log`.
 - What changed per version: [CHANGELOG.md](CHANGELOG.md).
 - Third-party parts and their licences: [ATTRIBUTION.md](ATTRIBUTION.md).
+
+## Something not working?
+
+Report it, or ask for what you miss, under
+[Issues](https://github.com/herwinjan/CTNext/issues). Say which macOS you use and add the
+last lines of the log when something goes wrong.
 
 ## Licence
 
