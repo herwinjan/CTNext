@@ -118,6 +118,16 @@ impl Board {
 }
 
 fn tr(language: &str, en: &'static str) -> &'static str {
+    let german = match en {
+        "Waiting" => "Wartet",
+        "Done" => "Fertig",
+        "Working" => "Arbeitet",
+        "done" => "fertig",
+        _ => en,
+    };
+    if language == "de" {
+        return german;
+    }
     if language != "nl" {
         return en;
     }

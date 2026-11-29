@@ -7,9 +7,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSButton, NSColor, NSControl, NSFont, NSGridCell, NSGridCellPlacement, NSGridView, NSImage, NSPopUpButton, NSSlider, NSStackView, NSTabViewController,
-    NSTabViewControllerTabStyle, NSTabViewItem, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow, NSWindowStyleMask,
-    NSWindowToolbarStyle,
+    NSAlert, NSAlertFirstButtonReturn, NSButton, NSColor, NSControl, NSFont, NSGridCell, NSGridCellPlacement, NSGridView, NSImage, NSModalResponse,
+    NSPopUpButton, NSSlider, NSStackView, NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSView, NSViewController, NSWindow, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use std::sync::{Arc, Mutex};
@@ -106,6 +106,7 @@ define_class!(
         fn changed(&self, sender: &NSControl) {
             let t = sender.tag();
             let on = || crate::controls_mac::is_on(sender);
+            let mut ask_restart = false;
             {
                 let mut m = self.ivars().model.lk();
                 match t {
@@ -132,6 +133,8 @@ define_class!(
                         m.language = if i <= 0 { String::new() } else {
                             crate::i18n::available().get(i as usize - 1).map(|(c, _)| c.clone()).unwrap_or_default()
                         };
+                        // only a restart shows another language: offer it at once
+                        ask_restart = crate::i18n::needs_restart(&m.language);
                     }
                     tag::RESTART => m.restart_now = true,
                     tag::RING => {
@@ -152,6 +155,9 @@ define_class!(
                 m.changed = true;
             }
             (self.ivars().wake)();
+            if ask_restart && let Some(window) = sender.window() {
+                self.ask_restart(&window);
+            }
         }
     }
 
@@ -159,6 +165,28 @@ define_class!(
 );
 
 impl Target {
+    /// "Restart CTnext now?", as a sheet on the settings window. "Later" leaves the
+    /// choice saved for the next start (the button next to the language still restarts).
+    fn ask_restart(&self, window: &NSWindow) {
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&ns(t!("Restart CTnext now?")));
+        alert.setInformativeText(&ns(t!("The new language shows after CTnext has restarted.")));
+        alert.addButtonWithTitle(&ns(t!("Restart now")));
+        alert.addButtonWithTitle(&ns(t!("Later")));
+        let target = self.retain();
+        let block = block2::RcBlock::new(move |r: NSModalResponse| {
+            if r == NSAlertFirstButtonReturn {
+                {
+                    let mut m = target.ivars().model.lk();
+                    m.restart_now = true;
+                    m.changed = true;
+                }
+                (target.ivars().wake)();
+            }
+        });
+        alert.beginSheetModalForWindow_completionHandler(window, Some(&block));
+    }
+
     fn new(mtm: MainThreadMarker, ivars: Ivars) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ivars);
         // SAFETY: plain NSObject init of a freshly allocated instance of our own class, as define_class! expects.

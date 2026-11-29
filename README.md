@@ -25,21 +25,30 @@ other products are used only to say what CTnext works with.
 - Plug-ins that run in a sandbox. Four come with CTnext: Home Assistant, Music Assistant,
   Bang & Olufsen and AI agents. [app/plugins/README.md](app/plugins/README.md) says how
   to write one.
-- English and Dutch.
+- English, Dutch and German; more languages can be added as a file
+  ([app/locales/README.md](app/locales/README.md)).
 
 ## What you need
 
 - A Loupedeck CT, connected by USB.
 - A Mac with Apple silicon and macOS 13 or newer. CTnext is built and used on the current
   macOS only: older versions are untested, so tell us what you find.
+- **A Mac with an Intel processor: a test version.** There is a separate download for
+  Intel Macs. It starts, but nobody has tried it on a real Intel Mac with a console yet.
+  If you have one, please try it and
+  [tell us what happens](https://github.com/herwinjan/CTNext/issues), also when it
+  simply works.
 - The original software must not hold the console at the same time. CTnext can keep the
   Logi Plugin Service closed for you (in the menu of its menu bar icon). Logi Options+
   is left alone.
 
 ## Installing
 
-1. Download `CTnext-<version>.dmg` from
-   [Releases](https://github.com/herwinjan/CTNext/releases) and open it.
+1. Download the disk image from
+   [Releases](https://github.com/herwinjan/CTNext/releases) and open it:
+   `CTnext-<version>.dmg` for a Mac with Apple silicon, `CTnext-<version>-intel.dmg`
+   for a Mac with an Intel processor. Not sure which you have? Choose **About This
+   Mac** in the Apple menu: it says *Chip: Apple M…* or *Processor: … Intel …*.
 2. Drag CTnext to the Applications folder and start it from there.
 
 ### The first start: a warning from macOS
@@ -103,7 +112,9 @@ cd app
 ./test.sh            # all checks; needs cargo-audit, and lua for the Lightroom tests
 ```
 
-`./bundle.sh --dmg` makes the disk image of a release in `app/dist/`.
+`./bundle.sh --dmg` makes the disk image of a release in `app/dist/`, and
+`./bundle.sh --dmg-intel` the one for Intel Macs (that one needs `rustup` with the target
+`x86_64-apple-darwin`).
 
 ## Where things are
 

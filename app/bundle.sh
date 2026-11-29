@@ -4,6 +4,9 @@
 #   ./bundle.sh --no-start do not start it
 #   ./bundle.sh --dmg      make dist/CTnext-<version>.dmg for other people's Macs;
 #                          installs nothing and leaves the running CTnext alone
+#   ./bundle.sh --dmg-intel the same for Macs with an Intel processor:
+#                          dist/CTnext-<version>-intel.dmg (needs rustup with the target
+#                          x86_64-apple-darwin; the Rust of Homebrew builds for this Mac only)
 # Signed with your Apple Development certificate, so the macOS permission
 # (Accessibility) stays valid after a new version.
 # The disk image is never signed with that certificate (it carries your name): it is
@@ -20,6 +23,14 @@ DEST="/Applications"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 MODE="${1:-}"
+# for Intel Macs: the same disk image, built for the other processor
+CROSS=""
+SUFFIX=""
+if [[ "$MODE" == "--dmg-intel" ]]; then
+  MODE="--dmg"
+  CROSS="x86_64-apple-darwin"
+  SUFFIX="-intel"
+fi
 if [[ "$MODE" == "--dmg" ]]; then
   # the self-made certificate "CTnext" of the login keychain, when there is one: with it
   # macOS sees every version as the same app, so the Accessibility permission stays
@@ -36,8 +47,27 @@ if [[ "$MODE" == "--dmg" ]]; then
   # user name: for other people's Macs they are replaced. Built in a folder of its own,
   # so the everyday build is not redone each time.
   TARGET="target/public/release"
-  CARGO_TARGET_DIR=target/public RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/ctnext --remap-path-prefix=$HOME=/home" \
-    cargo build --release --locked --workspace
+  CARGO=(cargo)
+  if [[ -n "$CROSS" ]]; then
+    TARGET="target/public/$CROSS/release"
+    # the Rust that can build for the other processor, in the version of the everyday one
+    RUSTUP="${RUSTUP:-/opt/homebrew/opt/rustup/bin/rustup}"
+    TOOLCHAIN=$(rustc --version | awk '{print $2}')
+    if ! "$RUSTUP" target list --toolchain "$TOOLCHAIN" --installed 2>/dev/null | grep -q -x "$CROSS"; then
+      echo "Rust $TOOLCHAIN for $CROSS is missing: rustup toolchain install $TOOLCHAIN --profile minimal --target $CROSS"
+      exit 1
+    fi
+    # (its folder in front: cargo takes the first rustc it finds)
+    PATH="$("$RUSTUP" run "$TOOLCHAIN" rustc --print sysroot)/bin:$PATH"
+    # building for the other processor, Rust's own tool for leaving out the debug notes
+    # does not start (its library is not where it looks): done below with the system's
+    export CARGO_PROFILE_RELEASE_STRIP=false
+  fi
+  CARGO_TARGET_DIR=target/public RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup --remap-path-prefix=$PWD=/ctnext --remap-path-prefix=$HOME=/home" \
+    "${CARGO[@]}" build --release --locked --workspace ${CROSS:+--target=$CROSS}
+  if [[ -n "$CROSS" ]]; then
+    for program in "$TARGET"/ctnext "$TARGET"/*(.x); do strip -S "$program"; done
+  fi
   # nothing of the home folder may be left in what goes out
   for program in "$TARGET"/ctnext "$TARGET"/*(.x); do
     if strings -a "$program" | grep -q -F "$HOME"; then
@@ -112,9 +142,9 @@ if [[ "$MODE" == "--dmg" ]]; then
   ditto "$APP" "$STAGE/$APP_NAME.app"
   ln -s /Applications "$STAGE/Applications"
   cp ../release/FIRST-START.txt "$STAGE/Read me first.txt"
-  DMG="dist/$APP_NAME-$VERSION.dmg"
+  DMG="dist/$APP_NAME-$VERSION$SUFFIX.dmg"
   rm -f "$DMG"
-  hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
+  hdiutil create -quiet -volname "$APP_NAME $VERSION${SUFFIX:+ Intel}" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
   hdiutil verify -quiet "$DMG"
   rm -rf "$WORK"
   echo "Made: app/$DMG ($VERSION, build $BUILD, signed as ${IDENTITY:-ad hoc})"

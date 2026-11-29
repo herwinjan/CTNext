@@ -7,6 +7,9 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - First public version: readme, MIT licence, a disk image to install from.
 - The menu item in Lightroom follows Lightroom's language (English or Dutch).
 - A new Lightroom profile puts its link in Lightroom at once.
+- 0.40.1: choosing another language asks to restart CTnext at once.
+- 0.40.2: German, next to English and Dutch.
+- 0.40.3: a separate download for Intel Macs, as a test version (not yet tried on a real Intel Mac).
 
 ## 0.34
 

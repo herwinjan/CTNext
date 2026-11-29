@@ -1,6 +1,6 @@
 [package]
 name = "ctnext-ai-agents"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 description = "CTnext plug-in: a signal when an AI coding agent is done or waits for you"
 license = "MIT"

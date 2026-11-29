@@ -65,6 +65,29 @@ fn lock(s: &Sh) -> MutexGuard<'_, Shared> {
 
 /// The few texts it shows, in CTnext's language.
 fn tr(language: &str, en: &'static str) -> &'static str {
+    let german = match en {
+        "On" => "Ein",
+        "Off" => "Aus",
+        "Open" => "Offen",
+        "Closed" => "Geschlossen",
+        "Unavailable" => "Nicht verfügbar",
+        "No answer" => "Keine Antwort",
+        "Choose an item" => "Element wählen",
+        "Choose an item first" => "Wähle zuerst ein Element",
+        "The state itself" => "Der Zustand selbst",
+        "Token not accepted" => "Token nicht akzeptiert",
+        "No token: add it in Plug-ins" => "Kein Token: trage es unter Plug-ins ein",
+        "Not found" => "Nicht gefunden",
+        "Add a Home Assistant server in Plug-ins" => "Füge unter Plug-ins einen Home Assistant-Server hinzu",
+        "That server is gone: choose another" => "Diesen Server gibt es nicht mehr: wähle einen anderen",
+        "items" => "Elemente",
+        "item" => "Element",
+        "Too many actions at once: one was skipped" => "Zu viele Aktionen auf einmal: eine wurde übersprungen",
+        _ => en,
+    };
+    if language == "de" {
+        return german;
+    }
     if language != "nl" {
         return en;
     }

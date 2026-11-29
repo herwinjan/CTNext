@@ -1,7 +1,7 @@
 {
   "id": "home-assistant",
   "name": "Home Assistant",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "author": "CTnext",
   "description": "Shows states from Home Assistant on keys (solar power, a temperature…) and switches lights, switches, scenes and scripts. Works with one or more Home Assistant servers in your home network.",
   "program": "home-assistant",
@@ -175,6 +175,33 @@
       "Extra data (JSON)": "Extra gegevens (JSON)",
       "Shows the state of an item under the key's name, such as solar power or a temperature, or one of its attributes (such as a lamp's brightness), and keeps it up to date.": "Toont de toestand van een item onder de naam van de toets, zoals zonnestroom of een temperatuur, of een van zijn attributen (zoals de helderheid van een lamp), en houdt die bij.",
       "Show": "Tonen"
+    },
+    "de": {
+      "Shows states from Home Assistant on keys (solar power, a temperature…) and switches lights, switches, scenes and scripts. Works with one or more Home Assistant servers in your home network.": "Zeigt Zustände aus Home Assistant auf Tasten (Solarstrom, eine Temperatur…) und schaltet Lampen, Schalter, Szenen und Skripte. Funktioniert mit einem oder mehreren Home Assistant-Servern in deinem Heimnetzwerk.",
+      "Server": "Server",
+      "Address (http://…:8123)": "Adresse (http://…:8123)",
+      "Long-lived access token (your Home Assistant profile → Security)": "Langlebiges Zugangstoken (dein Home Assistant-Profil → Sicherheit)",
+      "Home Assistant server": "Home Assistant-Server",
+      "Show a state": "Zustand anzeigen",
+      "Item": "Element",
+      "Switch on/off": "Ein-/ausschalten",
+      "Switches a light, switch, fan or the like. The key shows whether it is on.": "Schaltet eine Lampe, einen Schalter, einen Ventilator oder Ähnliches. Die Taste zeigt, ob es eingeschaltet ist.",
+      "What": "Was",
+      "On/off": "Ein/aus",
+      "On": "Ein",
+      "Off": "Aus",
+      "Scene or script": "Szene oder Skript",
+      "Starts a scene, a script, an automation or presses a button item.": "Startet eine Szene, ein Skript oder eine Automatisierung, oder drückt ein Knopf-Element.",
+      "Brightness up/down": "Helligkeit heller/dunkler",
+      "For a knob: makes a light brighter or darker. The key or knob shows the brightness.": "Für einen Drehregler: macht eine Lampe heller oder dunkler. Die Taste oder der Drehregler zeigt die Helligkeit.",
+      "Light": "Lampe",
+      "Step (%)": "Schritt (%)",
+      "Action (advanced)": "Aktion (für Fortgeschrittene)",
+      "Calls any Home Assistant action, such as light.turn_on, with an item and extra data in JSON.": "Ruft eine beliebige Home Assistant-Aktion auf, zum Beispiel light.turn_on, mit einem Element und zusätzlichen Daten in JSON.",
+      "Action (domain.action)": "Aktion (domain.action)",
+      "Extra data (JSON)": "Zusätzliche Daten (JSON)",
+      "Shows the state of an item under the key's name, such as solar power or a temperature, or one of its attributes (such as a lamp's brightness), and keeps it up to date.": "Zeigt den Zustand eines Elements unter dem Namen der Taste, zum Beispiel Solarstrom oder eine Temperatur, oder eines seiner Attribute (etwa die Helligkeit einer Lampe), und hält ihn aktuell.",
+      "Show": "Anzeigen"
     }
   }
 }

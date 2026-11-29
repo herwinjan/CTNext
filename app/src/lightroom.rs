@@ -357,6 +357,7 @@ fn install_at(root: &Path) -> Result<(), String> {
         ("Init.lua", include_str!("../lightroom/CTnext.lrplugin/Init.lua")),
         ("Shutdown.lua", include_str!("../lightroom/CTnext.lrplugin/Shutdown.lua")),
         ("TranslatedStrings_nl.txt", include_str!("../lightroom/CTnext.lrplugin/TranslatedStrings_nl.txt")),
+        ("TranslatedStrings_de.txt", include_str!("../lightroom/CTnext.lrplugin/TranslatedStrings_de.txt")),
     ] {
         let path = root.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(body) {
@@ -675,7 +676,8 @@ fn add_icons(profile: &mut Profile) -> bool {
 }
 
 /// The menu item's name in each language the bridge has (Info.lua and its
-/// TranslatedStrings files): Lightroom shows it in its own language.
+/// TranslatedStrings files): Lightroom shows it in its own language. (Dutch and
+/// German have the same words for it.)
 const CONNECT_ITEMS: [&str; 2] = ["Connect CTnext", "CTnext verbinden"];
 
 /// Asks Lightroom to start the newest bridge by choosing its menu item (found by name
@@ -825,21 +827,28 @@ mod tests {
     }
 
     /// CTnext clicks the menu item by its name: every name Lightroom can show it under
-    /// (the English one in Info.lua, each translation) is one CTnext looks for.
+    /// (the English one in Info.lua, each translation) is one CTnext looks for, and
+    /// every translation file is installed.
     #[test]
     fn every_name_of_the_menu_item_is_one_ctnext_looks_for() {
-        let english = include_str!("../lightroom/CTnext.lrplugin/Info.lua").split_once("$$$/CTnext/Connect=").unwrap().1.split_once('\'').unwrap().0;
-        let dutch =
-            include_str!("../lightroom/CTnext.lrplugin/TranslatedStrings_nl.txt").split_once("$$$/CTnext/Connect=").unwrap().1.split_once('"').unwrap().0;
-        for name in [english, dutch] {
-            assert!(CONNECT_ITEMS.contains(&name), "{name}");
+        let name_in = |text: &str, end: char| text.split_once("$$$/CTnext/Connect=").unwrap().1.split_once(end).unwrap().0.to_string();
+        let english = name_in(include_str!("../lightroom/CTnext.lrplugin/Info.lua"), '\'');
+        assert!(CONNECT_ITEMS.contains(&english.as_str()), "{english}");
+        let root = std::env::temp_dir().join(format!("ctnext-bridge-names-{}", std::process::id()));
+        install_at(&root).unwrap();
+        let mut translations = 0;
+        for f in std::fs::read_dir("lightroom/CTnext.lrplugin").unwrap().flatten() {
+            let file = f.file_name().to_string_lossy().to_string();
+            if !file.starts_with("TranslatedStrings_") {
+                continue;
+            }
+            translations += 1;
+            let name = name_in(&std::fs::read_to_string(f.path()).unwrap(), '"');
+            assert!(CONNECT_ITEMS.contains(&name.as_str()), "{file}: {name}");
+            assert!(root.join(&file).is_file(), "{file} is not installed");
         }
-        let translations = std::fs::read_dir("lightroom/CTnext.lrplugin")
-            .unwrap()
-            .flatten()
-            .filter(|f| f.file_name().to_string_lossy().starts_with("TranslatedStrings_"))
-            .count();
-        assert_eq!(translations + 1, CONNECT_ITEMS.len(), "a new translation's name goes in CONNECT_ITEMS and install_at");
+        assert!(translations >= 2, "the translations were not found");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

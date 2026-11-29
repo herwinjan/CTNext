@@ -1,6 +1,6 @@
 [package]
 name = "ctnext-music-assistant"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 description = "CTnext plug-in: Music Assistant (now playing, cover, time, playback, volume)"
 license = "MIT"

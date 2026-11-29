@@ -2,8 +2,9 @@
 //! chosen language and falls back to English when a translation is missing.
 //!
 //! A translation is a JSON file `{ "English text": "translated text", … }` with the
-//! language's own name under `"_language"`. Built in: Dutch (`locales/nl.json`). More
-//! can be added without building CTnext: put `<code>.json` (e.g. `de.json`) in
+//! language's own name under `"_language"`. Built in: Dutch (`locales/nl.json`) and
+//! German (`locales/de.json`). More can be added without building CTnext: put
+//! `<code>.json` (e.g. `fr.json`) in
 //! `~/Library/Application Support/CTnext/locales/`.
 //!
 //! Placeholders are names in braces, the same in every language:
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The languages that come with CTnext: (code, translation file).
-const BUILT_IN: &[(&str, &str)] = &[("nl", include_str!("../locales/nl.json"))];
+const BUILT_IN: &[(&str, &str)] = &[("nl", include_str!("../locales/nl.json")), ("de", include_str!("../locales/de.json"))];
 
 static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
 static CODE: OnceLock<String> = OnceLock::new();
@@ -126,6 +127,13 @@ fn first_language(listing: &str) -> Option<String> {
     (!code.is_empty() && code.chars().all(|c| c.is_ascii_alphabetic())).then_some(code)
 }
 
+/// Whether this choice of language ("" = the one of macOS) is another one than CTnext
+/// speaks now, so that it takes a restart to show.
+pub fn needs_restart(choice: &str) -> bool {
+    let wanted = if choice.is_empty() { system_language() } else { choice.to_string() };
+    wanted != code()
+}
+
 /// Chooses the language once, at start-up ("" = the one of macOS). Changing it takes
 /// a restart.
 pub fn init(choice: &str) {
@@ -172,8 +180,6 @@ mod tests {
         out
     }
 
-    /// Every text in the code has a Dutch translation with the same placeholders,
-    /// and the translation file has nothing the code no longer uses.
     /// Every file under src/, also in its folders (a module may be a folder of files).
     fn source_files() -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
@@ -187,9 +193,18 @@ mod tests {
         out
     }
 
+    /// Every text in the code has a translation with the same placeholders in each
+    /// language that comes with CTnext, and no translation file has anything the code no
+    /// longer uses.
     #[test]
     fn every_text_is_translated() {
-        let nl: HashMap<String, String> = serde_json::from_str(include_str!("../locales/nl.json")).expect("nl.json is valid JSON");
+        for (code, json) in super::BUILT_IN {
+            every_text_is_in(code, json);
+        }
+    }
+
+    fn every_text_is_in(code: &str, json: &str) {
+        let nl: HashMap<String, String> = serde_json::from_str(json).unwrap_or_else(|e| panic!("{code}.json is not valid JSON: {e}"));
         let mut used = BTreeSet::new();
         let mut missing = Vec::new();
         for p in source_files() {
@@ -218,7 +233,7 @@ mod tests {
                     used.insert(lit.clone());
                     match nl.get(&lit) {
                         None => missing.push(format!("{}: {lit}", p.display())),
-                        Some(x) => assert_eq!(placeholders(&lit), placeholders(x), "placeholders differ: {lit} → {x}"),
+                        Some(x) => assert_eq!(placeholders(&lit), placeholders(x), "{code}: placeholders differ: {lit} → {x}"),
                     }
                 }
                 rest = &after[end..];
@@ -228,9 +243,9 @@ mod tests {
             if k == "_language" {
                 continue;
             }
-            assert!(!v.is_empty(), "empty translation: {k}");
+            assert!(!v.is_empty(), "{code}: empty translation: {k}");
         }
-        assert!(missing.is_empty(), "no Dutch for:\n{}", missing.join("\n"));
+        assert!(missing.is_empty(), "no translation in {code}.json for:\n{}", missing.join("\n"));
         // a translation is in use when its English text is anywhere in the code as a
         // literal (also in lists translated with tr(), and in the Lightroom plug-in)
         let mut all = String::new();
@@ -245,7 +260,7 @@ mod tests {
             all.contains(&format!("\"{esc}\"")) || all.contains(&format!("'{lua}'")) || all.contains(&format!("'{lua}: '"))
         };
         let unused: Vec<&String> = nl.keys().filter(|k| *k != "_language" && !used.contains(*k) && !quoted(k)).collect();
-        assert!(unused.is_empty(), "not used any more: {unused:?}");
+        assert!(unused.is_empty(), "{code}.json: not used any more: {unused:?}");
     }
 
     #[test]

@@ -147,6 +147,27 @@ fn number(m: &Map<String, Value>, k: &str, default: i64) -> i64 {
 
 /// The few texts the plug-in shows on the keys, in CTnext's language.
 fn tr(language: &str, en: &'static str) -> &'static str {
+    let german = match en {
+        "Muted" => "Stumm",
+        "Not muted" => "Nicht stumm",
+        "On" => "Ein",
+        "Standby" => "Standby",
+        "Choose device" => "Gerät wählen",
+        "Not found" => "Nicht gefunden",
+        "No answer" => "Keine Antwort",
+        "Choose a B&O device: in the page settings or in Plug-ins (default device)." => {
+            "Wähle ein B&O-Gerät: bei der Seite oder unter Plug-ins (Standardgerät)."
+        }
+        "B&O device not found on the network" => "B&O-Gerät im Netzwerk nicht gefunden",
+        "TV" => "TV",
+        "Button" => "Taste",
+        "Radio" => "Radio",
+        "App" => "App",
+        _ => en,
+    };
+    if language == "de" {
+        return german;
+    }
     if language != "nl" {
         return en;
     }

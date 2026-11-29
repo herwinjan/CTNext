@@ -94,6 +94,27 @@ fn lock(s: &Sh) -> MutexGuard<'_, Shared> {
 }
 
 fn tr(language: &str, en: &'static str) -> &'static str {
+    let german = match en {
+        "Nothing playing" => "Es läuft nichts",
+        "Muted" => "Stumm",
+        "Not muted" => "Nicht stumm",
+        "Off" => "Aus",
+        "No answer" => "Keine Antwort",
+        "Token not accepted" => "Token nicht akzeptiert",
+        "Unexpected answer from the server" => "Unerwartete Antwort vom Server",
+        "No token: add it in Plug-ins" => "Kein Token: trage es unter Plug-ins ein",
+        "Add a Music Assistant server in Plug-ins" => "Füge unter Plug-ins einen Music Assistant-Server hinzu",
+        "That server is gone: choose another" => "Diesen Server gibt es nicht mehr: wähle einen anderen",
+        "Choose a player (on the page or in Plug-ins)" => "Wähle einen Player (bei der Seite oder unter Plug-ins)",
+        "Player not found" => "Player nicht gefunden",
+        "players" => "Player",
+        "player" => "Player",
+        "Too many actions at once: one was skipped" => "Zu viele Aktionen auf einmal: eine wurde übersprungen",
+        _ => en,
+    };
+    if language == "de" {
+        return german;
+    }
     if language != "nl" {
         return en;
     }
