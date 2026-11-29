@@ -6,8 +6,8 @@ keeps working: keys with their own pictures, knobs, the wheel, pages and profile
 
 ![The CTnext window: profiles and pages on the left, the console with its keys, knobs and wheel in the middle, the Inspector on the right](release/pictures/main-window.png)
 
-*CTnext in Dutch (it also speaks English): an album cover over four keys, a key that shows
-an AI agent is done, the clock on the wheel, and the Inspector with a macro on a knob.*
+*A profile per app on the left, an album cover over four keys, the clock on the wheel, and
+the Inspector with what a key does. Key names are your own (here in Dutch).*
 
 CTnext is an independent hobby project. It is **not made, supported or endorsed by
 Logitech or Loupedeck**, and it contains no code or artwork from their software. Names of
