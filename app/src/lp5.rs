@@ -1,0 +1,185 @@
+//! Reads a profile exported from the original Loupedeck software (`.lp5`: a zip with
+//! `ProfileInfo.json`) into the parts CTnext's Lightroom import understands: touch
+//! key pages, knob pages, wheel pages and workspaces per mode, own actions, macros and
+//! the fixed buttons. Nothing of it is built into CTnext: it is the person's own file.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::Read;
+
+/// One part of the original profile.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Part {
+    /// The mode it belongs to ("Develop", "Crop Overlay"…; "Algemeen" for the rest).
+    pub mode: String,
+    /// What it is: "Schermtoetsen", "Draaiknoppen", "Wiel", "Werkruimten",
+    /// "Eigen actie", "Macro" or "Vaste knoppen" (names the import code goes by).
+    pub kind: String,
+    pub name: String,
+    /// The original's own description of it.
+    pub raw: Value,
+}
+
+/// An imported original profile.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Original {
+    pub name: String,
+    /// The plug-in it was made for ("Lightroom" for Lightroom Classic).
+    pub plugin: String,
+    pub parts: Vec<Part>,
+}
+
+/// The mode names of the original (as its editor showed them).
+const MODES: &[(&str, &str)] = &[
+    ("loupe", "Develop"),
+    ("crop", "Crop Overlay"),
+    ("dust", "Remove"),
+    ("redeye", "Red Eye Correction"),
+    ("upright", "Guided Upright"),
+    ("white_balance", "White Balance Selector"),
+    ("defringe_color", "Fringe Color Selector"),
+    ("hue_target", "Target Adjustment"),
+    ("library", "Library"),
+    ("map", "Map"),
+    ("book", "Book"),
+    ("slideshow", "Slideshow"),
+    ("print", "Print"),
+    ("web", "Web"),
+    ("masking", "Masking"),
+];
+
+/// The largest ProfileInfo.json taken in.
+const MAX_SIZE: u64 = 50_000_000;
+
+/// Reads an `.lp5` file.
+pub fn read(path: &std::path::Path) -> Result<Original, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| t!("This is not a Loupedeck profile (.lp5)").to_string())?;
+    let entry = zip.by_name("ProfileInfo.json").map_err(|_| t!("This is not a Loupedeck profile (.lp5)").to_string())?;
+    if entry.size() > MAX_SIZE {
+        return Err(t!("This profile is too large").into());
+    }
+    let mut text = String::new();
+    entry.take(MAX_SIZE).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    from_profile_info(&text)
+}
+
+/// The parts of a `ProfileInfo.json`, in the order the import expects.
+pub fn from_profile_info(text: &str) -> Result<Original, String> {
+    let info: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let mut parts = Vec::new();
+    let name_of = |v: &Value| v["displayName"].as_str().unwrap_or("").to_string();
+    for mode in info["layout"]["layoutModes"].as_array().into_iter().flatten() {
+        let id = mode["modeName"].as_str().unwrap_or("");
+        let label = MODES.iter().find(|(m, _)| *m == id).map(|(_, l)| l.to_string()).unwrap_or_else(|| id.to_string());
+        for (section, kind) in [("touchPages", "Schermtoetsen"), ("encoderPages", "Draaiknoppen"), ("wheelPages", "Wiel"), ("workspaces", "Werkruimten")] {
+            for page in mode[section].as_array().into_iter().flatten() {
+                parts.push(Part { mode: label.clone(), kind: kind.into(), name: name_of(page), raw: without_types(page) });
+            }
+        }
+    }
+    for (key, name) in [("roundPage", "Ronde knoppen"), ("squarePage", "Vierkante knoppen")] {
+        let page = &info["layout"][key];
+        if !page.is_null() {
+            parts.push(Part { mode: "Algemeen".into(), kind: "Vaste knoppen".into(), name: name.into(), raw: without_types(page) });
+        }
+    }
+    for (section, kind) in [("macroCommands", "Macro"), ("profileActions", "Eigen actie")] {
+        for a in info[section].as_array().into_iter().flatten() {
+            parts.push(Part { mode: "Algemeen".into(), kind: kind.into(), name: name_of(a), raw: without_types(a) });
+        }
+    }
+    if parts.is_empty() {
+        return Err(t!("This Loupedeck profile has nothing CTnext can take over").into());
+    }
+    Ok(Original {
+        name: info["displayName"].as_str().unwrap_or("Loupedeck").to_string(),
+        plugin: info["nativePluginName"].as_str().unwrap_or("").to_string(),
+        parts,
+    })
+}
+
+/// The original's description without its ".NET type" notes.
+fn without_types(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.iter().filter(|(k, _)| *k != "$type").map(|(k, v)| (k.clone(), without_types(v))).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(without_types).collect()),
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_parts_in_order() {
+        let info = r#"{"$type":"x","displayName":"Test","nativePluginName":"Lightroom",
+            "layout":{"layoutModes":[{"modeName":"loupe","touchPages":[{"$type":"p","name":"A","displayName":"Keys","controls":[{"$type":"c","x":1}]}],
+                "encoderPages":[],"wheelPages":[{"name":"W","displayName":"Wheel"}],"workspaces":null}],
+              "roundPage":{"name":"R","displayName":"","controls":[]},"squarePage":null},
+            "profileActions":[{"name":"P","displayName":"Mine"}],"macroCommands":[]}"#;
+        let o = from_profile_info(info).unwrap();
+        assert_eq!((o.name.as_str(), o.plugin.as_str()), ("Test", "Lightroom"));
+        let seen: Vec<(&str, &str, &str)> = o.parts.iter().map(|p| (p.mode.as_str(), p.kind.as_str(), p.name.as_str())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("Develop", "Schermtoetsen", "Keys"),
+                ("Develop", "Wiel", "Wheel"),
+                ("Algemeen", "Vaste knoppen", "Ronde knoppen"),
+                ("Algemeen", "Eigen actie", "Mine")
+            ]
+        );
+        // the .NET notes are gone, also deeper down
+        assert_eq!(o.parts[0].raw, serde_json::json!({"name":"A","displayName":"Keys","controls":[{"x":1}]}));
+        assert!(from_profile_info("{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod against_the_old_export {
+    /// A person's own .lp5 reads exactly as the export an earlier CTnext made of it: same
+    /// parts, order, names and descriptions. Both are the person's own files, so neither
+    /// is in the repository: CTNEXT_LP5 and CTNEXT_OLD_EXPORT say where they are.
+    #[test]
+    #[ignore = "needs a person's own files; run by hand: CTNEXT_LP5=… CTNEXT_OLD_EXPORT=… cargo test -- --ignored"]
+    fn own_lp5_matches_the_old_export() {
+        let (Ok(lp5), Ok(export)) = (std::env::var("CTNEXT_LP5"), std::env::var("CTNEXT_OLD_EXPORT")) else { return };
+        let o = super::read(std::path::Path::new(&lp5)).unwrap();
+        let old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(export).unwrap()).unwrap();
+        let old = old["entries"].as_array().unwrap();
+        assert_eq!(o.parts.len(), old.len());
+        for (p, e) in o.parts.iter().zip(old) {
+            assert_eq!(
+                (p.mode.as_str(), p.kind.as_str(), p.name.as_str()),
+                (e["mode"].as_str().unwrap(), e["kind"].as_str().unwrap(), e["name"].as_str().unwrap())
+            );
+            let raw: serde_json::Value = serde_json::from_str(e["text"].as_str().unwrap().split_once("Exacte gegevens:\n").unwrap().1).unwrap();
+            assert_eq!(p.raw, raw, "{}", p.name);
+        }
+        println!("LP5 OK: {} parts", o.parts.len());
+    }
+
+    /// A damaged ProfileInfo.json from a .lp5 gives an error or parts, never a crash (rule 18).
+    #[test]
+    fn damaged_originals_are_survived() {
+        crate::util::hostile::must_finish("lp5", || {
+            let info = r#"{"$type":"x","displayName":"Test","nativePluginName":"Lightroom",
+                "layout":{"layoutModes":[{"modeName":"loupe","touchPages":[{"$type":"p","name":"A","displayName":"Keys","controls":[{"$type":"c","x":1}]}],
+                    "encoderPages":[],"wheelPages":[{"name":"W","displayName":"Wheel"}],"workspaces":null}],
+                  "roundPage":{"name":"R","displayName":"","controls":[]},"squarePage":null},
+                "profileActions":[{"name":"P","displayName":"Mine"}],"macroCommands":[]}"#;
+            for bytes in crate::util::hostile::variants(info.as_bytes()) {
+                let _ = super::from_profile_info(&String::from_utf8_lossy(&bytes));
+            }
+            // and as a file that is no zip at all, or a cut-off one
+            let path = std::env::temp_dir().join(format!("ctnext-hostile-{}.lp5", std::process::id()));
+            for bytes in crate::util::hostile::variants(b"PK\x03\x04 not really a zip") {
+                let _ = std::fs::write(&path, &bytes);
+                assert!(super::read(&path).is_err());
+            }
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+}

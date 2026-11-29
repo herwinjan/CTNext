@@ -1,0 +1,17 @@
+[package]
+name = "ctnext-bang-olufsen"
+version = "1.0.7"
+edition = "2024"
+description = "CTnext plug-in: Bang & Olufsen devices through the Mozart API"
+license = "MIT"
+
+[[bin]]
+name = "bang-olufsen"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ctnext-plugin-kit = { path = "../../plugin-kit" }
+serde_json = "1.0.154"

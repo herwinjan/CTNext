@@ -1,0 +1,1178 @@
+//! Draws the pictures shown on the console's screens (and in the preview).
+
+use crate::font::Face;
+use crate::icons::{self, Rgba};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// How a touch key or block looks: its style and accent, and a plug-in's value and
+/// on/off for the accents that show them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub style: crate::config::KeyStyle,
+    pub accent: crate::config::Accent,
+    pub level: Option<f32>,
+    pub on: Option<bool>,
+}
+
+/// How light a colour looks (0 black – 1 white).
+pub fn luminance(c: [u8; 3]) -> f32 {
+    (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0
+}
+
+#[derive(Clone)]
+pub struct Canvas {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+}
+
+impl Canvas {
+    /// A part of this picture: `w` × `h` from (x, y).
+    pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> Canvas {
+        let mut out = Canvas::new(w, h, [0, 0, 0]);
+        for row in 0..h.min(self.h.saturating_sub(y)) {
+            let n = w.min(self.w.saturating_sub(x));
+            let from = ((y + row) * self.w + x) * 4;
+            out.rgba[row * w * 4..row * w * 4 + n * 4].copy_from_slice(&self.rgba[from..from + n * 4]);
+        }
+        out
+    }
+
+    /// Copies another picture onto this one at (x, y).
+    pub fn blit(&mut self, other: &Canvas, x: usize, y: usize) {
+        for row in 0..other.h {
+            let ty = y + row;
+            if ty >= self.h {
+                break;
+            }
+            let w = other.w.min(self.w.saturating_sub(x));
+            let src = &other.rgba[row * other.w * 4..row * other.w * 4 + w * 4];
+            let at = (ty * self.w + x) * 4;
+            self.rgba[at..at + w * 4].copy_from_slice(src);
+        }
+    }
+
+    pub fn new(w: usize, h: usize, bg: [u8; 3]) -> Canvas {
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for _ in 0..w * h {
+            rgba.extend_from_slice(&[bg[0], bg[1], bg[2], 255]);
+        }
+        Canvas { w, h, rgba }
+    }
+
+    fn blend(&mut self, x: i32, y: i32, c: [u8; 3], a: f32) {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h || a <= 0.0 {
+            return;
+        }
+        let i = (y as usize * self.w + x as usize) * 4;
+        let a = a.min(1.0);
+        for k in 0..3 {
+            let d = self.rgba[i + k] as f32;
+            self.rgba[i + k] = (d + (c[k] as f32 - d) * a).round() as u8;
+        }
+    }
+
+    /// Rounded rectangle with soft edges.
+    pub fn rounded_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: [u8; 3]) {
+        // a very small one (a bar at 1%): corners no rounder than it is wide or high
+        if !(x1 > x0 && y1 > y0) {
+            return;
+        }
+        let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        for y in y0.floor() as i32..y1.ceil() as i32 {
+            for x in x0.floor() as i32..x1.ceil() as i32 {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let cx = px.clamp(x0 + r, x1 - r);
+                let cy = py.clamp(y0 + r, y1 - r);
+                let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - r;
+                let edge_x = (px - x0).min(x1 - px) + 0.5;
+                let edge_y = (py - y0).min(y1 - py) + 0.5;
+                // square corners: only the edges soften (the distance above is 0 all over
+                // the inside then, which would paint everything at half strength)
+                let corner = if r < 0.5 { 1.0 } else { (0.5 - d).clamp(0.0, 1.0) };
+                let a = corner * edge_x.clamp(0.0, 1.0) * edge_y.clamp(0.0, 1.0);
+                self.blend(x, y, c, a);
+            }
+        }
+    }
+
+    /// A ring of rainbow colours, like a colour wheel.
+    /// A ring in one colour.
+    pub fn ring(&mut self, cx: f32, cy: f32, r_in: f32, r_out: f32, color: [u8; 3]) {
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let a = (d - r_in + 0.5).clamp(0.0, 1.0) * (r_out - d + 0.5).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.blend(x, y, color, a);
+                }
+            }
+        }
+    }
+
+    /// A line with round ends.
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: [u8; 3]) {
+        let r = width / 2.0;
+        let (minx, maxx) = ((x0.min(x1) - r - 1.0).max(0.0) as i32, (x0.max(x1) + r + 1.0).min(self.w as f32) as i32);
+        let (miny, maxy) = ((y0.min(y1) - r - 1.0).max(0.0) as i32, (y0.max(y1) + r + 1.0).min(self.h as f32) as i32);
+        let (vx, vy) = (x1 - x0, y1 - y0);
+        let len2 = (vx * vx + vy * vy).max(1e-6);
+        for y in miny..maxy {
+            for x in minx..maxx {
+                let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                let t = ((px * vx + py * vy) / len2).clamp(0.0, 1.0);
+                let d = ((px - t * vx).powi(2) + (py - t * vy).powi(2)).sqrt();
+                let a = (r - d + 0.5).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.blend(x, y, color, a);
+                }
+            }
+        }
+    }
+
+    /// The moon at `phase` (0 new, 0.5 full), lit from the right while waxing.
+    pub fn moon(&mut self, cx: f32, cy: f32, r: f32, phase: f64) {
+        let k = (phase * std::f64::consts::TAU).cos() as f32;
+        let (dark, lit) = ([45, 45, 55], [240, 232, 200]);
+        let (x0, x1) = ((cx - r - 1.0).max(0.0) as i32, (cx + r + 1.0).min(self.w as f32) as i32);
+        let (y0, y1) = ((cy - r - 1.0).max(0.0) as i32, (cy + r + 1.0).min(self.h as f32) as i32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let d = (dx * dx + dy * dy).sqrt();
+                let a = (r - d + 0.5).clamp(0.0, 1.0);
+                if a <= 0.0 {
+                    continue;
+                }
+                let (nx, ny) = (dx / r, (dy / r).clamp(-1.0, 1.0));
+                let edge = (1.0 - ny * ny).max(0.0).sqrt();
+                // soft terminator, one pixel wide
+                let soft = 1.0 / r;
+                let light = if phase < 0.5 { (nx - k * edge) / soft } else { (-k * edge - nx) / soft };
+                let l = (light + 0.5).clamp(0.0, 1.0);
+                let c = [0, 1, 2].map(|i| (dark[i] as f32 + (lit[i] as f32 - dark[i] as f32) * l) as u8);
+                self.blend(x, y, c, a);
+            }
+        }
+    }
+
+    /// A filled circle.
+    pub fn disc(&mut self, cx: f32, cy: f32, r: f32, color: [u8; 3]) {
+        let (x0, x1) = ((cx - r - 1.0).max(0.0) as i32, (cx + r + 1.0).min(self.w as f32) as i32);
+        let (y0, y1) = ((cy - r - 1.0).max(0.0) as i32, (cy + r + 1.0).min(self.h as f32) as i32);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let a = (r - d + 0.5).clamp(0.0, 1.0);
+                if a > 0.0 {
+                    self.blend(x, y, color, a);
+                }
+            }
+        }
+    }
+
+    pub fn rainbow_ring(&mut self, cx: f32, cy: f32, r_in: f32, r_out: f32, rotation: f32) {
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let dx = x as f32 + 0.5 - cx;
+                let dy = y as f32 + 0.5 - cy;
+                let d = (dx * dx + dy * dy).sqrt();
+                let a = (d - r_in + 0.5).clamp(0.0, 1.0) * (r_out - d + 0.5).clamp(0.0, 1.0);
+                if a <= 0.0 {
+                    continue;
+                }
+                let hue = (dy.atan2(dx) / std::f32::consts::TAU + 1.0 + rotation).fract();
+                self.blend(x, y, hsv(hue, 0.85, 1.0), a);
+            }
+        }
+    }
+
+    /// Draws a picture scaled into a box (smooth). With `tint`, only the
+    /// picture's shape is used and filled with that colour.
+    pub fn image(&mut self, img: &Rgba, x0: f32, y0: f32, w: f32, h: f32, tint: Option<[u8; 3]>) {
+        if img.w == 0 || img.h == 0 {
+            return;
+        }
+        let k = (w / img.w as f32).min(h / img.h as f32);
+        let (dw, dh) = (img.w as f32 * k, img.h as f32 * k);
+        let (ox, oy) = (x0 + (w - dw) / 2.0, y0 + (h - dh) / 2.0);
+        let sample = |sx: f32, sy: f32| -> [f32; 4] {
+            let fx = (sx - 0.5).clamp(0.0, img.w as f32 - 1.0);
+            let fy = (sy - 0.5).clamp(0.0, img.h as f32 - 1.0);
+            let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
+            let (x1, y1) = ((x0 + 1).min(img.w - 1), (y0 + 1).min(img.h - 1));
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            let p = |x: usize, y: usize, c: usize| img.px[(y * img.w + x) * 4 + c] as f32;
+            let mut out = [0.0; 4];
+            for (c, o) in out.iter_mut().enumerate() {
+                // weight colour by alpha so transparent edges don't darken
+                let a = |x, y| p(x, y, 3) / 255.0;
+                let v = |x, y| if c == 3 { p(x, y, 3) } else { p(x, y, c) * a(x, y) };
+                let top = v(x0, y0) * (1.0 - tx) + v(x1, y0) * tx;
+                let bot = v(x0, y1) * (1.0 - tx) + v(x1, y1) * tx;
+                *o = top * (1.0 - ty) + bot * ty;
+            }
+            out
+        };
+        // average 2x2 samples per pixel when shrinking a lot
+        let ss = if k < 0.6 { 2 } else { 1 };
+        for py in oy.floor() as i32..(oy + dh).ceil() as i32 {
+            for px in ox.floor() as i32..(ox + dw).ceil() as i32 {
+                let mut acc = [0.0f32; 4];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let fx = (px as f32 + (sx as f32 + 0.5) / ss as f32 - ox) / k;
+                        let fy = (py as f32 + (sy as f32 + 0.5) / ss as f32 - oy) / k;
+                        if fx < 0.0 || fy < 0.0 || fx > img.w as f32 || fy > img.h as f32 {
+                            continue;
+                        }
+                        let s = sample(fx, fy);
+                        for c in 0..4 {
+                            acc[c] += s[c];
+                        }
+                    }
+                }
+                let n = (ss * ss) as f32;
+                let a = acc[3] / n / 255.0;
+                if a <= 0.003 {
+                    continue;
+                }
+                let col = match tint {
+                    Some(t) => t,
+                    None => [(acc[0] / n / a).min(255.0) as u8, (acc[1] / n / a).min(255.0) as u8, (acc[2] / n / a).min(255.0) as u8],
+                };
+                self.blend(px, py, col, a);
+            }
+        }
+    }
+}
+
+pub fn hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
+    let i = (h * 6.0).floor();
+    let f = h * 6.0 - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    let (r, g, b) = match (i as i32).rem_euclid(6) {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
+}
+
+pub fn darken(c: [u8; 3], f: f32) -> [u8; 3] {
+    [(c[0] as f32 * f) as u8, (c[1] as f32 * f) as u8, (c[2] as f32 * f) as u8]
+}
+
+pub struct Renderer {
+    /// None only when no font could be read at all: keys are then drawn without text.
+    font: Option<Face>,
+    icons: RefCell<HashMap<String, Option<Arc<Rgba>>>>,
+    /// How the ring around the wheel's screen looks (see `Ring`).
+    ring: std::cell::Cell<Ring>,
+    /// Keys without a picture get a tile with two letters (setting "lettertegels").
+    tiles: std::cell::Cell<bool>,
+}
+
+/// Two letters for a key without a picture: the first letters of the first two
+/// words ("Nieuw tabblad" → NT), else the first two of the word ("Spotlight" → SP).
+pub fn initials(label: &str) -> String {
+    let words: Vec<&str> = label.split_whitespace().filter(|w| w.chars().next().is_some_and(char::is_alphanumeric)).collect();
+    let s: String = match words.as_slice() {
+        [] => String::new(),
+        [one] => one.chars().filter(|c| c.is_alphanumeric()).take(2).collect(),
+        [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
+    };
+    s.to_uppercase()
+}
+
+/// The ring around the round screen in the big wheel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ring {
+    Rainbow,
+    /// One colour (the page's), with a dot that turns with the wheel.
+    Color([u8; 3]),
+    /// A thin grey line with a dot.
+    Thin,
+    None,
+}
+
+impl Ring {
+    /// The setting's number (0 rainbow, 1 page colour, 2 thin, 3 none) with the page colour.
+    pub fn from_setting(n: u8, page_color: [u8; 3]) -> Ring {
+        match n {
+            1 => Ring::Color(page_color),
+            2 => Ring::Thin,
+            3 => Ring::None,
+            _ => Ring::Rainbow,
+        }
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Renderer {
+        let candidates = [
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ];
+        for p in candidates {
+            if let Ok(bytes) = std::fs::read(p)
+                && let Some(font) = Face::new(bytes)
+            {
+                return Renderer {
+                    font: Some(font),
+                    icons: RefCell::new(HashMap::new()),
+                    ring: std::cell::Cell::new(Ring::Rainbow),
+                    tiles: std::cell::Cell::new(false),
+                };
+            }
+        }
+        // egui's own fonts, which are always built in
+        let defs = eframe::egui::FontDefinitions::default();
+        let font = defs.font_data.get("Ubuntu-Light").into_iter().chain(defs.font_data.values()).find_map(|d| Face::new((*d.font).as_ref().to_vec()));
+        Renderer { font, icons: RefCell::new(HashMap::new()), ring: std::cell::Cell::new(Ring::Rainbow), tiles: std::cell::Cell::new(false) }
+    }
+
+    fn line_width(&self, size: f32, text: &str) -> f32 {
+        let Some(f) = self.font.as_ref().and_then(|font| font.sized(size)) else { return 0.0 };
+        let mut w = 0.0;
+        let mut prev = None;
+        for ch in text.chars() {
+            let id = f.glyph_id(ch);
+            if let Some(p) = prev {
+                w += f.kern(p, id);
+            }
+            w += f.h_advance(id);
+            prev = Some(id);
+        }
+        w
+    }
+
+    /// Breaks text into lines no wider than `max_w`.
+    /// With `split`, a word wider than a line is broken over several lines.
+    fn wrap(&self, size: f32, text: &str, max_w: f32, split: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        for para in text.split('\n') {
+            let mut cur = String::new();
+            let mut words: Vec<String> = Vec::new();
+            for word in para.split_whitespace() {
+                if !split || self.line_width(size, word) <= max_w {
+                    words.push(word.to_string());
+                    continue;
+                }
+                let mut piece = String::new();
+                for ch in word.chars() {
+                    let trial = format!("{piece}{ch}-");
+                    if !piece.is_empty() && self.line_width(size, &trial) > max_w {
+                        words.push(format!("{piece}-"));
+                        piece.clear();
+                    }
+                    piece.push(ch);
+                }
+                words.push(piece);
+            }
+            for word in words.iter().map(String::as_str) {
+                let trial = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+                if self.line_width(size, &trial) <= max_w || cur.is_empty() {
+                    cur = trial;
+                } else {
+                    lines.push(std::mem::take(&mut cur));
+                    cur = word.to_string();
+                }
+            }
+            lines.push(cur);
+        }
+        lines
+    }
+
+    /// Draws text centred in a box, shrinking it until it fits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_in_box(&self, c: &mut Canvas, text: &str, x0: f32, y0: f32, w: f32, h: f32, size: f32, color: [u8; 3]) {
+        if text.trim().is_empty() {
+            return;
+        }
+        // shrink to keep words whole; below a readable size, break long words instead
+        let readable = (size * 0.6).max(11.0);
+        let mut size = size;
+        let lines = loop {
+            let split = size <= readable;
+            let lines = self.wrap(size, text, w, split);
+            let widest = lines.iter().map(|l| self.line_width(size, l)).fold(0.0, f32::max);
+            let total_h = lines.len() as f32 * size * 1.1;
+            if (widest <= w && total_h <= h) || size <= 9.0 {
+                break lines;
+            }
+            size -= 1.0;
+        };
+        let Some(f) = self.font.as_ref().and_then(|font| font.sized(size)) else { return };
+        let line_h = size * 1.1;
+        let total_h = lines.len() as f32 * line_h;
+        let mut y = y0 + (h - total_h) / 2.0 + f.ascent() + (line_h - (f.ascent() - f.descent())) / 2.0;
+        for line in lines {
+            let lw = self.line_width(size, &line);
+            let mut x = x0 + (w - lw) / 2.0;
+            let mut prev = None;
+            for ch in line.chars() {
+                let id = f.glyph_id(ch);
+                if let Some(p) = prev {
+                    x += f.kern(p, id);
+                }
+                f.draw(id, x, y, |px, py, cover| c.blend(px, py, color, cover));
+                x += f.h_advance(id);
+                prev = Some(id);
+            }
+            y += line_h;
+        }
+    }
+
+    /// Hint lines, centred, at one readable size: a line that doesn't fit whole is
+    /// left out (better nothing than text too small to read).
+    #[allow(clippy::too_many_arguments)]
+    pub fn lines_in_box(&self, c: &mut Canvas, text: &str, x0: f32, y0: f32, w: f32, h: f32, size: f32, color: [u8; 3]) {
+        let line_h = size * 1.2;
+        let max_lines = (h / line_h).floor() as usize;
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && self.line_width(size, l) <= w).take(max_lines).collect();
+        let mut y = y0 + (h - line_h * lines.len() as f32) / 2.0;
+        for l in lines {
+            self.text_in_box(c, l, x0 - 20.0, y, w + 40.0, line_h, size, color);
+            y += line_h;
+        }
+    }
+
+    /// A picture from disk, loaded once.
+    pub fn icon(&self, path: &str) -> Option<Arc<Rgba>> {
+        if path.is_empty() {
+            return None;
+        }
+        self.icons.borrow_mut().entry(path.to_string()).or_insert_with(|| icons::load(path).map(Arc::new)).clone()
+    }
+
+    pub fn set_ring(&self, ring: Ring) {
+        self.ring.set(ring);
+    }
+
+    pub fn set_tiles(&self, on: bool) {
+        self.tiles.set(on);
+    }
+
+    /// The ring around the wheel's screen, as set with `set_ring`.
+    fn draw_ring(&self, c: &mut Canvas, rotation: f32) {
+        let dot = |c: &mut Canvas, color: [u8; 3]| {
+            let a = rotation * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            c.disc(120.0 + 98.0 * a.cos(), 120.0 + 98.0 * a.sin(), 6.0, color);
+        };
+        match self.ring.get() {
+            Ring::Rainbow => c.rainbow_ring(120.0, 120.0, 92.0, 104.0, rotation),
+            Ring::Color(color) => {
+                c.ring(120.0, 120.0, 94.0, 102.0, darken(color, 0.55));
+                dot(c, color);
+            }
+            Ring::Thin => {
+                c.ring(120.0, 120.0, 97.0, 99.0, [80, 80, 90]);
+                dot(c, [200, 200, 210]);
+            }
+            Ring::None => {}
+        }
+    }
+
+    /// One 90x90 touch key, optionally with a picture.
+    pub fn key(&self, label: &str, color: [u8; 3], pressed: bool, icon: &str, tint: bool) -> Canvas {
+        self.key_styled(label, color, pressed, icon, tint, &Look::default())
+    }
+
+    /// The face of a key or block: its style's background, and an accent that goes under
+    /// what is on it (a border, a glow). Gives the colour for its text and icons.
+    fn face(&self, c: &mut Canvas, look: &Look, color: [u8; 3], pressed: bool) -> [u8; 3] {
+        use crate::config::{Accent, KeyStyle};
+        let (w, h) = (c.w as f32, c.h as f32);
+        let white = [245, 245, 245];
+        let bg = match look.style {
+            KeyStyle::Dark | KeyStyle::IconOnly => {
+                if pressed {
+                    darken(color, 0.65)
+                } else {
+                    darken(color, 0.22)
+                }
+            }
+            KeyStyle::Filled => {
+                if pressed {
+                    darken(color, 0.7)
+                } else {
+                    color
+                }
+            }
+            KeyStyle::Outlined | KeyStyle::Minimal => {
+                if pressed {
+                    darken(color, 0.3)
+                } else {
+                    [12, 12, 14]
+                }
+            }
+        };
+        if look.style == KeyStyle::Outlined || look.accent == Accent::Border {
+            // on a filled key a border in the same colour wouldn't show
+            let edge = if look.style == KeyStyle::Filled { darken(color, 0.55) } else { color };
+            c.rounded_rect(4.0, 4.0, w - 4.0, h - 4.0, 10.0, edge);
+            c.rounded_rect(7.0, 7.0, w - 7.0, h - 7.0, 7.5, bg);
+        } else {
+            c.rounded_rect(4.0, 4.0, w - 4.0, h - 4.0, 9.0, bg);
+        }
+        if look.accent == Accent::Glow {
+            // its colour rising from the bottom
+            let top = h * 0.45;
+            for y in top as i32..(h - 4.0) as i32 {
+                let a = 0.6 * (y as f32 - top) / (h - 4.0 - top);
+                for x in 6..(w - 6.0) as i32 {
+                    c.blend(x, y, color, a);
+                }
+            }
+        }
+        match look.style {
+            KeyStyle::Filled if luminance(color) > 0.62 => [22, 22, 24],
+            KeyStyle::Minimal => {
+                if luminance(color) < 0.25 {
+                    white
+                } else {
+                    color
+                }
+            }
+            _ => white,
+        }
+    }
+
+    /// What goes over a key or block's content: a line at the bottom, a value, on/off.
+    fn accent(&self, c: &mut Canvas, look: &Look, color: [u8; 3]) {
+        use crate::config::{Accent, KeyStyle};
+        let (w, h) = (c.w as f32, c.h as f32);
+        let line = if look.style == KeyStyle::Filled { darken(color, 0.55) } else { color };
+        match look.accent {
+            Accent::Stripe => c.rounded_rect(4.0, h - 11.0, w - 4.0, h - 4.0, 3.0, line),
+            Accent::Value => {
+                if let Some(level) = look.level {
+                    self.level_bar(c, level, color);
+                }
+            }
+            Accent::OnOff => {
+                let lit = if look.on == Some(true) { line } else { darken(color, 0.3) };
+                c.rounded_rect(4.0, h - 11.0, w - 4.0, h - 4.0, 3.0, lit);
+            }
+            _ => {}
+        }
+    }
+
+    /// One 90x90 touch key in its style, with its accent.
+    pub fn key_styled(&self, label: &str, color: [u8; 3], pressed: bool, icon: &str, tint: bool, look: &Look) -> Canvas {
+        use crate::config::KeyStyle;
+        let mut c = Canvas::new(90, 90, [0, 0, 0]);
+        let pic = self.icon(icon);
+        if label.is_empty() && color == [0, 0, 0] && pic.is_none() {
+            return c;
+        }
+        let ink = self.face(&mut c, look, color, pressed);
+        let white = ink;
+        // a symbol (drawn in one colour) takes the text's colour
+        let tint = (tint || look.style == KeyStyle::Minimal).then_some(ink);
+        match pic {
+            Some(p) if label.is_empty() || look.style == KeyStyle::IconOnly => c.image(&p, 14.0, 10.0, 62.0, 62.0, tint),
+            Some(p) => {
+                c.image(&p, 23.0, 9.0, 44.0, 44.0, tint);
+                self.text_in_box(&mut c, label, 7.0, 54.0, 76.0, 24.0, 14.0, white);
+            }
+            None => {
+                let letters = initials(label);
+                // a tile only helps when the name is longer than its letters
+                if self.tiles.get() && letters.chars().count() == 2 && label.chars().count() > 3 {
+                    c.rounded_rect(26.0, 11.0, 64.0, 49.0, 8.0, darken(color, 0.6));
+                    self.text_in_box(&mut c, &letters, 26.0, 11.0, 38.0, 38.0, 19.0, white);
+                    self.text_in_box(&mut c, label, 7.0, 52.0, 76.0, 26.0, 14.0, white);
+                } else if !label.is_empty() {
+                    self.text_in_box(&mut c, label, 8.0, 8.0, 74.0, 68.0, 19.0, white);
+                }
+            }
+        }
+        self.accent(&mut c, look, color);
+        c
+    }
+
+    /// "Can't reach it": a small orange sign at the top right of a key or block.
+    pub fn problem_badge(&self, c: &mut Canvas) {
+        let (cx, cy) = (c.w as f32 - 17.0, 17.0);
+        c.disc(cx, cy, 10.0, [245, 165, 35]);
+        self.text_in_box(c, "!", cx - 10.0, cy - 10.0, 20.0, 20.0, 15.0, [20, 20, 20]);
+    }
+
+    /// A bar along the bottom of a key (or block), filled to `level` (0..1), e.g. a volume.
+    pub fn level_bar(&self, c: &mut Canvas, level: f32, color: [u8; 3]) {
+        let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
+        let (w, h) = (c.w as f32, c.h as f32);
+        c.rounded_rect(4.0, h - 11.0, w - 4.0, h - 4.0, 3.0, darken(color, 0.35));
+        if level > 0.0 {
+            c.rounded_rect(4.0, h - 11.0, 4.0 + (w - 8.0) * level, h - 4.0, 3.0, [245, 245, 245]);
+        }
+    }
+
+    /// A touch key over `cols` × `rows` keys: a picture (a plug-in's, e.g. an album
+    /// cover) filling it or whole with black edges, else its picture and name, large.
+    /// `text`: a plug-in's value (under the picture, or under the name).
+    #[allow(clippy::too_many_arguments)]
+    pub fn block(
+        &self,
+        cols: usize,
+        rows: usize,
+        label: &str,
+        color: [u8; 3],
+        pressed: bool,
+        icon: &str,
+        tint: bool,
+        picture: Option<(&Rgba, bool)>,
+        text: &str,
+        look: &Look,
+    ) -> Canvas {
+        let (cols, rows) = (cols.clamp(1, 4), rows.clamp(1, 3));
+        // drawn as one, without the console's bars between the keys, then spread out over
+        // the keys: so nothing (a letter, a part of a cover) is lost under a bar
+        let c = self.block_unspread(cols, rows, label, color, pressed, icon, tint, picture, text, look);
+        spread(&c, cols, rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn block_unspread(
+        &self,
+        cols: usize,
+        rows: usize,
+        label: &str,
+        color: [u8; 3],
+        pressed: bool,
+        icon: &str,
+        tint: bool,
+        picture: Option<(&Rgba, bool)>,
+        text: &str,
+        look: &Look,
+    ) -> Canvas {
+        let (w, h) = (cols * FACE + 2 * EDGE, rows * FACE + 2 * EDGE);
+        let mut c = Canvas::new(w, h, [0, 0, 0]);
+        let (wf, hf) = (w as f32, h as f32);
+        let scale = cols.min(rows) as f32;
+        if let Some((img, fit)) = picture.filter(|(i, _)| i.w > 0 && i.h > 0) {
+            // the picture inside the keys' edge
+            let mut inner = Canvas::new(w - 8, h - 8, [0, 0, 0]);
+            let (iw, ih) = (inner.w as f32, inner.h as f32);
+            let k = if fit { (iw / img.w as f32).min(ih / img.h as f32) } else { (iw / img.w as f32).max(ih / img.h as f32) };
+            let (dw, dh) = (img.w as f32 * k, img.h as f32 * k);
+            inner.image(img, (iw - dw) / 2.0, (ih - dh) / 2.0, dw, dh, None);
+            if pressed {
+                for p in inner.rgba.chunks_mut(4) {
+                    for v in &mut p[..3] {
+                        *v = (*v as f32 * 0.6) as u8;
+                    }
+                }
+            }
+            c.blit(&inner, 4, 4);
+            self.cover_look(&mut c, cols, rows, color, text, look);
+            self.accent(&mut c, look, color);
+            return c;
+        }
+        let white = self.face(&mut c, look, color, pressed);
+        let tint = tint || look.style == crate::config::KeyStyle::Minimal;
+        let shown = match (label.is_empty(), text.is_empty()) {
+            (_, true) => label.to_string(),
+            (true, false) => text.to_string(),
+            (false, false) => format!("{label}\n{text}"),
+        };
+        match self.icon(icon) {
+            Some(p) if shown.is_empty() => {
+                let side = (wf.min(hf) - 40.0).max(20.0);
+                c.image(&p, (wf - side) / 2.0, (hf - side) / 2.0 - 4.0, side, side, tint.then_some(white));
+            }
+            Some(p) => {
+                let side = (hf * 0.5).min(wf - 30.0);
+                c.image(&p, (wf - side) / 2.0, 12.0, side, side, tint.then_some(white));
+                self.text_in_box(&mut c, &shown, 10.0, 18.0 + side, wf - 20.0, hf - side - 34.0, 14.0 + 4.0 * scale, white);
+            }
+            None if !shown.is_empty() => self.text_in_box(&mut c, &shown, 12.0, 12.0, wf - 24.0, hf - 30.0, 19.0 + 6.0 * scale, white),
+            None => {}
+        }
+        self.accent(&mut c, look, color);
+        c
+    }
+
+    /// A picture's block in its style and accent: a rim (Outlined, Border), the colour
+    /// rising from the bottom (Glow), and the value on a band in the key's colour (Dark:
+    /// dark, Filled: the colour itself), straight on the picture (Minimal) or not at all
+    /// (Icon only).
+    fn cover_look(&self, c: &mut Canvas, cols: usize, rows: usize, color: [u8; 3], text: &str, look: &Look) {
+        use crate::config::{Accent, KeyStyle};
+        let (wf, hf) = (c.w as f32, c.h as f32);
+        let white = [245, 245, 245];
+        if look.accent == Accent::Glow {
+            let top = hf * 0.45;
+            for y in top as i32..(hf - 4.0) as i32 {
+                let a = 0.6 * (y as f32 - top) / (hf - 4.0 - top);
+                for x in 4..(wf - 4.0) as i32 {
+                    c.blend(x, y, color, a);
+                }
+            }
+        }
+        if !text.is_empty() && look.style != KeyStyle::IconOnly {
+            let scale = cols.min(rows) as f32;
+            let band = 22.0 + 8.0 * scale;
+            let ink = match look.style {
+                KeyStyle::Filled => {
+                    c.rounded_rect(4.0, hf - 4.0 - band, wf - 4.0, hf - 4.0, 0.0, color);
+                    if luminance(color) > 0.62 { [22, 22, 24] } else { white }
+                }
+                KeyStyle::Minimal => {
+                    if luminance(color) < 0.25 {
+                        white
+                    } else {
+                        color
+                    }
+                }
+                _ => {
+                    c.rounded_rect(4.0, hf - 4.0 - band, wf - 4.0, hf - 4.0, 0.0, darken(color, 0.22));
+                    white
+                }
+            };
+            let size = 12.0 + 3.0 * scale;
+            let y = hf - 4.0 - band;
+            // over bars: the first half bottom left, the second bottom right, each within its key
+            let boxes: Vec<(&str, f32, f32)> = match split_at_bar(text, cols) {
+                Some((left, right)) => {
+                    let face = FACE as f32;
+                    let last = (EDGE + (cols - 1) * FACE) as f32;
+                    vec![(left, EDGE as f32 + 4.0, face - 8.0), (right, last + 4.0, face - 8.0)]
+                }
+                None => vec![(text, 10.0, wf - 20.0)],
+            };
+            for (t, x, w) in boxes {
+                if look.style == KeyStyle::Minimal {
+                    // no band: a dark edge keeps it readable on any picture
+                    for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+                        self.text_in_box(c, t, x + dx, y + dy, w, band, size, [0, 0, 0]);
+                    }
+                }
+                self.text_in_box(c, t, x, y, w, band, size, ink);
+            }
+        }
+        // the rim last: over the band too
+        if look.style == KeyStyle::Outlined || look.accent == Accent::Border {
+            let edge = if look.style == KeyStyle::Filled { darken(color, 0.55) } else { color };
+            let t = 4.0;
+            c.rounded_rect(4.0, 4.0, wf - 4.0, 4.0 + t, 0.0, edge);
+            c.rounded_rect(4.0, hf - 4.0 - t, wf - 4.0, hf - 4.0, 0.0, edge);
+            c.rounded_rect(4.0, 4.0, 4.0 + t, hf - 4.0, 0.0, edge);
+            c.rounded_rect(wf - 4.0 - t, 4.0, wf - 4.0, hf - 4.0, 0.0, edge);
+        }
+    }
+
+    /// A 60x270 side strip with three knob labels.
+    /// A 60x270 side strip: per knob a label, optionally with a picture
+    /// (label, picture file, draw picture in white).
+    /// One side screen: three knobs, each with label, picture and (like the keys) a colour.
+    /// `hints`: per knob a line or two about what turning and pressing do (or "").
+    pub fn strip(&self, cells: [(&str, &str, bool, [u8; 3]); 3], hints: [&str; 3], active: Option<usize>) -> Canvas {
+        let mut c = Canvas::new(60, 270, [0, 0, 0]);
+        c.rounded_rect(2.0, 2.0, 58.0, 268.0, 6.0, [14, 14, 16]);
+        let white = [235, 235, 235];
+        for (i, (l, icon, tint, color)) in cells.iter().enumerate() {
+            let y = i as f32 * 90.0;
+            let pressed = active == Some(i);
+            if *color != [0, 0, 0] {
+                let face = if pressed { darken(*color, 0.65) } else { darken(*color, 0.22) };
+                c.rounded_rect(4.0, y + 4.0, 56.0, y + 86.0, 7.0, face);
+                c.rounded_rect(4.0, y + 80.0, 56.0, y + 86.0, 3.0, *color);
+            } else if pressed {
+                c.rounded_rect(4.0, y + 6.0, 56.0, y + 84.0, 6.0, [60, 60, 66]);
+            }
+            let hint = hints[i];
+            if !hint.is_empty() {
+                // name above, what it does below in grey
+                if let Some(p) = self.icon(icon) {
+                    c.image(&p, 20.0, y + 8.0, 20.0, 20.0, tint.then_some(white));
+                }
+                let top = if self.icon(icon).is_some() { y + 28.0 } else { y + 6.0 };
+                self.text_in_box(&mut c, l, 3.0, top, 54.0, y + 44.0 - top, 13.0, white);
+                self.lines_in_box(&mut c, hint, 2.0, y + 44.0, 56.0, 34.0, 13.0, [175, 175, 185]);
+                continue;
+            }
+            match self.icon(icon) {
+                Some(p) if l.is_empty() => c.image(&p, 10.0, y + 15.0, 40.0, 40.0, tint.then_some(white)),
+                Some(p) => {
+                    c.image(&p, 15.0, y + 12.0, 30.0, 30.0, tint.then_some(white));
+                    self.text_in_box(&mut c, l, 3.0, y + 44.0, 54.0, 34.0, 13.0, white);
+                }
+                None => self.text_in_box(&mut c, l, 3.0, y + 4.0, 54.0, 74.0, 15.0, white),
+            }
+        }
+        c
+    }
+
+    /// The round 240x240 screen inside the wheel.
+    /// The wheel split in two halves (top and bottom), the chosen half lit, like the
+    /// original's two-part wheel tools. `values` shows under each title.
+    pub fn wheel_split(&self, titles: [&str; 2], values: [&str; 2], chosen: usize, rotation: f32) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        for half in 0..2 {
+            let y0 = if half == 0 { 34.0 } else { 122.0 };
+            let lit = half == chosen;
+            c.rounded_rect(36.0, y0, 204.0, y0 + 84.0, 14.0, if lit { [70, 55, 150] } else { [28, 28, 34] });
+            let color = if lit { [250, 250, 250] } else { [150, 150, 160] };
+            self.text_in_box(&mut c, titles[half], 40.0, y0 + 8.0, 160.0, 36.0, 22.0, color);
+            self.text_in_box(&mut c, values[half], 40.0, y0 + 44.0, 160.0, 30.0, 17.0, color);
+        }
+        c
+    }
+
+    /// A wheel page with a list of sliders: the chosen one in the middle, with
+    /// marks to tap above (previous) and below (next).
+    pub fn wheel_list(&self, title: &str, subtitle: &str, rotation: f32) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        let dim = [120, 120, 130];
+        self.text_in_box(&mut c, "▲", 100.0, 36.0, 40.0, 26.0, 18.0, dim);
+        self.text_in_box(&mut c, &title.replace("\\n", " "), 40.0, 76.0, 160.0, 56.0, 26.0, [250, 250, 250]);
+        self.text_in_box(&mut c, subtitle, 50.0, 134.0, 140.0, 30.0, 15.0, [170, 170, 180]);
+        self.text_in_box(&mut c, "▼", 100.0, 178.0, 40.0, 26.0, 18.0, dim);
+        c
+    }
+
+    /// A wheel page with areas to tap (2, 3 or 4), the picked one lit.
+    pub fn wheel_zones(&self, layout: crate::config::WheelLayout, labels: &[&str], chosen: Option<usize>, rotation: f32) -> Canvas {
+        use crate::config::WheelLayout;
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        // boxes inside the ring: (x0, y0, x1, y1)
+        let boxes: Vec<(f32, f32, f32, f32)> = match layout {
+            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info => vec![(36.0, 34.0, 204.0, 118.0), (36.0, 122.0, 204.0, 206.0)],
+            WheelLayout::Thirds => vec![(30.0, 66.0, 84.0, 174.0), (93.0, 50.0, 147.0, 190.0), (156.0, 66.0, 210.0, 174.0)],
+            WheelLayout::Grid => vec![(40.0, 40.0, 118.0, 118.0), (122.0, 40.0, 200.0, 118.0), (40.0, 122.0, 118.0, 200.0), (122.0, 122.0, 200.0, 200.0)],
+            WheelLayout::Cross => vec![(72.0, 26.0, 168.0, 82.0), (152.0, 92.0, 214.0, 148.0), (72.0, 158.0, 168.0, 214.0), (26.0, 92.0, 88.0, 148.0)],
+        };
+        for (i, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
+            let label = labels.get(i).copied().unwrap_or("").replace("\\n", " ");
+            let lit = chosen == Some(i);
+            let fill = if lit {
+                [70, 55, 150]
+            } else if label.is_empty() {
+                [14, 14, 18]
+            } else {
+                [28, 28, 34]
+            };
+            c.rounded_rect(x0, y0, x1, y1, 10.0, fill);
+            let color = if lit { [250, 250, 250] } else { [190, 190, 200] };
+            self.text_in_box(&mut c, &label, x0 + 3.0, y0 + 3.0, x1 - x0 - 6.0, y1 - y0 - 6.0, 17.0, color);
+        }
+        c
+    }
+
+    /// An analogue clock with the date.
+    pub fn wheel_clock(&self, t: &crate::util::clock::Local, rotation: f32) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        let (cx, cy) = (120.0, 120.0);
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
+            let (s, co) = (a.sin(), -a.cos());
+            let (r0, w) = if i % 3 == 0 { (70.0, 4.0) } else { (76.0, 2.0) };
+            c.line(cx + r0 * s, cy + r0 * co, cx + 84.0 * s, cy + 84.0 * co, w, [200, 200, 210]);
+        }
+        self.text_in_box(&mut c, &t.date_short(), 70.0, 146.0, 100.0, 22.0, 15.0, [150, 150, 160]);
+        let hand = |c: &mut Canvas, turns: f32, len: f32, width: f32, color: [u8; 3]| {
+            let a = turns * std::f32::consts::TAU;
+            c.line(cx, cy, cx + len * a.sin(), cy - len * a.cos(), width, color);
+        };
+        let (h, m, s) = (t.hour as f32, t.minute as f32, t.second as f32);
+        hand(&mut c, (h % 12.0 + m / 60.0) / 12.0, 44.0, 7.0, [245, 245, 250]);
+        hand(&mut c, (m + s / 60.0) / 60.0, 66.0, 5.0, [245, 245, 250]);
+        hand(&mut c, s / 60.0, 72.0, 2.0, [255, 120, 90]);
+        c.disc(cx, cy, 5.0, [255, 120, 90]);
+        c
+    }
+
+    /// Time, date and the moon.
+    pub fn wheel_info(&self, t: &crate::util::clock::Local, rotation: f32) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        self.text_in_box(&mut c, &t.time(), 40.0, 34.0, 160.0, 56.0, 48.0, [250, 250, 250]);
+        self.text_in_box(&mut c, &t.date_long(), 36.0, 90.0, 168.0, 26.0, 17.0, [190, 190, 200]);
+        let phase = crate::util::clock::moon_phase(t.unix);
+        c.moon(120.0, 140.0, 18.0, phase);
+        let (next, date) = crate::util::clock::moon_next_text(t);
+        self.text_in_box(&mut c, &next, 46.0, 161.0, 148.0, 20.0, 14.0, [190, 190, 200]);
+        self.text_in_box(&mut c, &date, 60.0, 180.0, 120.0, 18.0, 13.0, [140, 140, 150]);
+        c
+    }
+
+    /// A touch key that shows the time ("time"), the date ("date"), the moon ("moon")
+    /// or a small clock ("clock").
+    pub fn key_info(&self, what: &str, color: [u8; 3], t: &crate::util::clock::Local) -> Canvas {
+        let mut c = Canvas::new(90, 90, [0, 0, 0]);
+        c.rounded_rect(2.0, 2.0, 88.0, 88.0, 10.0, darken(color, 0.25));
+        let white = [250, 250, 250];
+        let grey = [180, 180, 190];
+        match what {
+            "seconds" => {
+                self.text_in_box(&mut c, &t.time_with_seconds(), 3.0, 16.0, 84.0, 36.0, 24.0, white);
+                self.text_in_box(&mut c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
+            }
+            "week" => {
+                self.text_in_box(&mut c, t!("week"), 4.0, 8.0, 82.0, 18.0, 14.0, grey);
+                self.text_in_box(&mut c, &t.iso_week().to_string(), 4.0, 24.0, 82.0, 44.0, 40.0, white);
+                self.text_in_box(&mut c, &t.year.to_string(), 4.0, 66.0, 82.0, 18.0, 13.0, grey);
+            }
+            "date" => {
+                self.text_in_box(&mut c, t.weekday_name(), 4.0, 6.0, 82.0, 18.0, 14.0, grey);
+                self.text_in_box(&mut c, &t.day.to_string(), 4.0, 22.0, 82.0, 44.0, 40.0, white);
+                self.text_in_box(&mut c, t.month_short(), 4.0, 64.0, 82.0, 20.0, 15.0, grey);
+            }
+            "moon" => {
+                let phase = crate::util::clock::moon_phase(t.unix);
+                c.moon(45.0, 30.0, 20.0, phase);
+                // "Volle maan" / "over 3 dagen" on two lines (in any language)
+                let (name, when) = crate::util::clock::moon_next_lines(t);
+                self.text_in_box(&mut c, &name, 3.0, 52.0, 84.0, 17.0, 13.0, [220, 220, 230]);
+                self.text_in_box(&mut c, &when, 3.0, 69.0, 84.0, 17.0, 12.0, grey);
+            }
+            "clock" => {
+                let (cx, cy) = (45.0, 45.0);
+                for i in 0..12 {
+                    let a = i as f32 / 12.0 * std::f32::consts::TAU;
+                    c.disc(cx + 34.0 * a.sin(), cy - 34.0 * a.cos(), if i % 3 == 0 { 2.5 } else { 1.2 }, grey);
+                }
+                let hand = |c: &mut Canvas, turns: f32, len: f32, w: f32| {
+                    let a = turns * std::f32::consts::TAU;
+                    c.line(cx, cy, cx + len * a.sin(), cy - len * a.cos(), w, white);
+                };
+                hand(&mut c, (t.hour as f32 % 12.0 + t.minute as f32 / 60.0) / 12.0, 18.0, 4.0);
+                hand(&mut c, t.minute as f32 / 60.0, 28.0, 3.0);
+                c.disc(cx, cy, 3.0, white);
+            }
+            _ => {
+                self.text_in_box(&mut c, &t.time(), 3.0, 14.0, 84.0, 40.0, 30.0, white);
+                self.text_in_box(&mut c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
+            }
+        }
+        c
+    }
+
+    /// Which wheel page of how many: dots low on the round screen (or "3/12" when
+    /// there are too many for dots).
+    pub fn page_dots(&self, c: &mut Canvas, i: usize, n: usize) {
+        if n < 2 {
+            return;
+        }
+        if n <= 8 {
+            let gap = 11.0;
+            let x0 = 120.0 - gap * (n - 1) as f32 / 2.0;
+            for d in 0..n {
+                let color = if d == i { [240, 240, 240] } else { [90, 90, 100] };
+                c.disc(x0 + gap * d as f32, 190.0, if d == i { 3.5 } else { 2.8 }, color);
+            }
+        } else {
+            self.text_in_box(c, &format!("{}/{}", i + 1, n), 90.0, 180.0, 60.0, 18.0, 13.0, [170, 170, 180]);
+        }
+    }
+
+    pub fn wheel(&self, title: &str, subtitle: &str, rotation: f32, icon: &str, tint: bool) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        self.draw_ring(&mut c, rotation);
+        match self.icon(icon) {
+            Some(p) => {
+                c.image(&p, 98.0, 52.0, 44.0, 44.0, tint.then_some([250, 250, 250]));
+                self.text_in_box(&mut c, title, 45.0, 100.0, 150.0, 40.0, 24.0, [250, 250, 250]);
+                self.text_in_box(&mut c, subtitle, 55.0, 140.0, 130.0, 28.0, 15.0, [170, 170, 180]);
+            }
+            None => {
+                self.text_in_box(&mut c, title, 40.0, 78.0, 160.0, 50.0, 28.0, [250, 250, 250]);
+                self.text_in_box(&mut c, subtitle, 50.0, 128.0, 140.0, 34.0, 16.0, [170, 170, 180]);
+            }
+        }
+        c
+    }
+}
+
+/// The wheel's round screen: clear outside its circle (its picture is square).
+pub fn round_screen(c: &Canvas) -> Canvas {
+    let mut out = c.clone();
+    let (cx, cy, r) = (c.w as f32 / 2.0, c.h as f32 / 2.0, c.w.min(c.h) as f32 / 2.0);
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let i = (y * c.w + x) * 4;
+            out.rgba[i + 3] = (out.rgba[i + 3] as f32 * (r - d).clamp(0.0, 1.0)) as u8;
+        }
+    }
+    out
+}
+
+/// A one-line text for a block two or more keys wide, split in two (for its bottom left
+/// and bottom right key) so no bar cuts it: "1:23 / 3:45" → "1:23" and "3:45" (a lone
+/// "/", "·", "-" or "|" between them goes), else at the space nearest the middle.
+/// None: keep it whole.
+fn split_at_bar(text: &str, cols: usize) -> Option<(&str, &str)> {
+    if cols < 2 || text.contains('\n') {
+        return None;
+    }
+    let half = text.chars().count() / 2;
+    // the gap nearest the middle, counted in letters
+    let (at, _) = text.char_indices().filter(|(_, ch)| *ch == ' ').min_by_key(|(i, _)| text[..*i].chars().count().abs_diff(half))?;
+    let (left, right) = (text[..at].trim(), text[at..].trim());
+    let lone = |s: &str| matches!(s, "/" | "·" | "-" | "|" | "–");
+    let (left, right) = match (left.rsplit_once(' '), right.split_once(' ')) {
+        (Some((l, sep)), _) if lone(sep) => (l.trim(), right),
+        (_, Some((sep, r))) if lone(sep) => (left, r.trim()),
+        _ => (left, right),
+    };
+    (!left.is_empty() && !right.is_empty()).then_some((left, right))
+}
+
+/// The part of a touch key you see between the console's bars, and the black edge
+/// around it (90 = 4 + 82 + 4, as a single key is drawn).
+const FACE: usize = 82;
+const EDGE: usize = 4;
+
+/// A block drawn as one face (`cols` × 82 + 8 wide) spread over its keys: each key gets
+/// its 82 × 82 part with the edge around it, where the console has its bars.
+fn spread(c: &Canvas, cols: usize, rows: usize) -> Canvas {
+    let mut out = Canvas::new(cols * 90, rows * 90, [0, 0, 0]);
+    for row in 0..rows {
+        for col in 0..cols {
+            let part = c.crop(EDGE + col * FACE, EDGE + row * FACE, FACE, FACE);
+            out.blit(&part, EDGE + col * 90, EDGE + row * 90);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod blocks {
+    use super::*;
+
+    /// A wide picture in a square block: "fill" covers it all (cut off at the sides),
+    /// "whole" leaves black edges above and below.
+    /// "Can't reach it": an orange sign at the top right.
+    #[test]
+    fn a_problem_shows_a_sign() {
+        let r = Renderer::new();
+        let mut c = r.key("Kopieer", [40, 120, 255], false, "", false);
+        r.problem_badge(&mut c);
+        let px = |x: usize, y: usize| {
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        assert_eq!(px(c.w - 23, 17), [245, 165, 35]);
+    }
+
+    /// A bar at the very start (a song just begun, a volume of 1%) or at nothing: drawn
+    /// (or not), never a crash.
+    #[test]
+    fn tiny_bars_are_fine() {
+        let r = Renderer::new();
+        for level in [0.0, 0.001, 0.011, 0.05, 1.0, f32::NAN] {
+            let mut c = Canvas::new(90, 90, [0, 0, 0]);
+            r.level_bar(&mut c, level, [200, 60, 60]);
+            let mut big = Canvas::new(270, 270, [0, 0, 0]);
+            r.level_bar(&mut big, level, [200, 60, 60]);
+        }
+        let mut c = Canvas::new(10, 10, [0, 0, 0]);
+        c.rounded_rect(5.0, 5.0, 4.0, 9.0, 3.0, [1, 1, 1]);
+    }
+
+    #[test]
+    fn a_picture_fills_or_fits() {
+        let r = Renderer::new();
+        let img = Rgba { w: 200, h: 100, px: [230, 40, 40, 255].repeat(200 * 100) };
+        let px = |c: &Canvas, x: usize, y: usize| {
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        let fill = r.block(2, 2, "", [0, 0, 0], false, "", false, Some((&img, false)), "", &Look::default());
+        let fit = r.block(2, 2, "", [0, 0, 0], false, "", false, Some((&img, true)), "", &Look::default());
+        assert_eq!((fill.w, fill.h), (180, 180));
+        assert_eq!(px(&fill, 45, 10), [230, 40, 40], "fill reaches the top");
+        assert_eq!(px(&fit, 45, 10), [0, 0, 0], "whole: black above");
+        assert_eq!(px(&fit, 45, 45), [230, 40, 40]);
+        // a crop is the part asked for
+        let part = fill.crop(90, 90, 90, 90);
+        assert_eq!((part.w, part.h), (90, 90));
+        assert_eq!(px(&part, 45, 45), px(&fill, 135, 135));
+    }
+
+    /// A time on a block two or more keys wide goes in two halves (bottom left, bottom
+    /// right), without the separator; one key wide, or two lines: left whole.
+    #[test]
+    fn a_text_is_split_where_the_bar_is() {
+        assert_eq!(split_at_bar("1:23 / 3:45", 2), Some(("1:23", "3:45")));
+        assert_eq!(split_at_bar("12:03 · 1:02:45", 4), Some(("12:03", "1:02:45")));
+        assert_eq!(split_at_bar("Bohemian Rhapsody", 2), Some(("Bohemian", "Rhapsody")));
+        assert_eq!(split_at_bar("1:23 / 3:45", 1), None);
+        assert_eq!(split_at_bar("2:33 / 3:17", 3), Some(("2:33", "3:17")));
+        assert_eq!(split_at_bar("1:23", 2), None);
+        assert_eq!(split_at_bar("Titel\nArtiest", 2), None);
+        assert_eq!(split_at_bar(" / ", 2), None);
+    }
+
+    /// On a cover the style and colour count: Filled puts the value on the key's colour,
+    /// Icon only shows the picture without a band, Outlined draws a rim in the colour,
+    /// and the five styles don't all look the same.
+    #[test]
+    fn a_cover_shows_its_style_and_colour() {
+        use crate::config::KeyStyle;
+        let r = Renderer::new();
+        let img = Rgba { w: 100, h: 100, px: [40, 200, 90, 255].repeat(100 * 100) };
+        let color = [200, 40, 160];
+        let draw = |style| r.block(2, 2, "", color, false, "", false, Some((&img, false)), "1:23 / 3:45", &Look { style, ..Look::default() });
+        let px = |c: &Canvas, x: usize, y: usize| {
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        // a spot on the band, away from the text: the band's left end
+        let (bx, by) = (6, 150);
+        assert_eq!(px(&draw(KeyStyle::Filled), bx, by), color, "Filled: a band in the colour");
+        assert_eq!(px(&draw(KeyStyle::IconOnly), bx, by), [40, 200, 90], "Icon only: the picture, no band");
+        assert_ne!(px(&draw(KeyStyle::Dark), bx, by), [40, 200, 90], "Dark: a band");
+        assert_eq!(px(&draw(KeyStyle::Outlined), 5, 45), color, "Outlined: a rim");
+        assert_eq!(px(&draw(KeyStyle::Dark), 5, 45), [40, 200, 90], "Dark: no rim");
+        let all: Vec<Vec<u8>> = KeyStyle::ALL.iter().map(|s| draw(*s).rgba).collect();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a, b, "two styles look the same on a cover");
+            }
+        }
+    }
+
+    /// The console has bars between its keys: a block leaves them black and nothing of
+    /// its picture falls under them (the middle of a cover, the "/" of "1:23 / 3:45").
+    #[test]
+    fn nothing_of_a_block_falls_under_the_bars() {
+        let r = Renderer::new();
+        // red, with a blue line down the middle
+        let mut px_in = [230u8, 40, 40, 255].repeat(200 * 100);
+        for y in 0..100 {
+            for x in 98..102 {
+                px_in[(y * 200 + x) * 4..(y * 200 + x) * 4 + 4].copy_from_slice(&[30, 60, 240, 255]);
+            }
+        }
+        let img = Rgba { w: 200, h: 100, px: px_in };
+        let c = r.block(2, 1, "", [0, 0, 0], false, "", false, Some((&img, false)), "", &Look::default());
+        let px = |x: usize, y: usize| {
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        let under_bar = |x: usize| x % 90 < EDGE || x % 90 >= 90 - EDGE;
+        for x in (0..c.w).filter(|&x| under_bar(x)) {
+            assert_eq!(px(x, 45), [0, 0, 0], "under the bar at {x}");
+        }
+        assert!((0..c.w).filter(|&x| !under_bar(x)).any(|x| px(x, 45)[2] > px(x, 45)[0]), "the middle line is seen");
+    }
+}

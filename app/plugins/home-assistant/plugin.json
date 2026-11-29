@@ -1,0 +1,180 @@
+{
+  "id": "home-assistant",
+  "name": "Home Assistant",
+  "version": "1.1.6",
+  "author": "CTnext",
+  "description": "Shows states from Home Assistant on keys (solar power, a temperature…) and switches lights, switches, scenes and scripts. Works with one or more Home Assistant servers in your home network.",
+  "program": "home-assistant",
+  "protocol": 1,
+  "permissions": [
+    "network"
+  ],
+  "connections": {
+    "name": "Server",
+    "fields": [
+      {
+        "id": "address",
+        "name": "Address (http://…:8123)",
+        "type": "text",
+        "choices": "servers"
+      },
+      {
+        "id": "token",
+        "name": "Long-lived access token (your Home Assistant profile → Security)",
+        "type": "secret"
+      }
+    ]
+  },
+  "page_settings": [
+    {
+      "id": "connection",
+      "name": "Home Assistant server",
+      "choices": "@connections"
+    }
+  ],
+  "actions": [
+    {
+      "id": "state",
+      "name": "Show a state",
+      "shows": true,
+      "description": "Shows the state of an item under the key's name, such as solar power or a temperature, or one of its attributes (such as a lamp's brightness), and keeps it up to date.",
+      "params": [
+        {
+          "id": "entity",
+          "name": "Item",
+          "type": "choice",
+          "choices": "entities"
+        },
+        {
+          "id": "attribute",
+          "name": "Show",
+          "type": "choice",
+          "choices": "attributes",
+          "default": "state"
+        }
+      ]
+    },
+    {
+      "id": "toggle",
+      "name": "Switch on/off",
+      "shows": true,
+      "description": "Switches a light, switch, fan or the like. The key shows whether it is on.",
+      "params": [
+        {
+          "id": "entity",
+          "name": "Item",
+          "type": "choice",
+          "choices": "switchables"
+        },
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            {
+              "value": "toggle",
+              "label": "On/off"
+            },
+            {
+              "value": "on",
+              "label": "On"
+            },
+            {
+              "value": "off",
+              "label": "Off"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "activate",
+      "name": "Scene or script",
+      "description": "Starts a scene, a script, an automation or presses a button item.",
+      "params": [
+        {
+          "id": "entity",
+          "name": "Item",
+          "type": "choice",
+          "choices": "activatables"
+        }
+      ]
+    },
+    {
+      "id": "brightness",
+      "name": "Brightness up/down",
+      "shows": true,
+      "description": "For a knob: makes a light brighter or darker. The key or knob shows the brightness.",
+      "params": [
+        {
+          "id": "entity",
+          "name": "Light",
+          "type": "choice",
+          "choices": "lights"
+        },
+        {
+          "id": "step",
+          "name": "Step (%)",
+          "type": "number",
+          "min": -25,
+          "max": 25,
+          "default": "5"
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "name": "Action (advanced)",
+      "description": "Calls any Home Assistant action, such as light.turn_on, with an item and extra data in JSON.",
+      "params": [
+        {
+          "id": "service",
+          "name": "Action (domain.action)",
+          "type": "text",
+          "default": "light.turn_on"
+        },
+        {
+          "id": "entity",
+          "name": "Item",
+          "type": "choice",
+          "choices": "entities"
+        },
+        {
+          "id": "data",
+          "name": "Extra data (JSON)",
+          "type": "text"
+        }
+      ]
+    }
+  ],
+  "translations": {
+    "nl": {
+      "Shows states from Home Assistant on keys (solar power, a temperature…) and switches lights, switches, scenes and scripts. Works with one or more Home Assistant servers in your home network.": "Toont toestanden uit Home Assistant op toetsen (zonnestroom, een temperatuur…) en bedient lampen, schakelaars, scènes en scripts. Werkt met een of meer Home Assistant-servers in je thuisnetwerk.",
+      "Server": "Server",
+      "Address (http://…:8123)": "Adres (http://…:8123)",
+      "Long-lived access token (your Home Assistant profile → Security)": "Toegangssleutel voor lange tijd (je Home Assistant-profiel → Beveiliging)",
+      "Home Assistant server": "Home Assistant-server",
+      "Show a state": "Toestand tonen",
+      "Item": "Item",
+      "Switch on/off": "Aan/uit schakelen",
+      "Switches a light, switch, fan or the like. The key shows whether it is on.": "Schakelt een lamp, schakelaar, ventilator en dergelijke. De toets toont of hij aan is.",
+      "What": "Wat",
+      "On/off": "Aan/uit",
+      "On": "Aan",
+      "Off": "Uit",
+      "Scene or script": "Scène of script",
+      "Starts a scene, a script, an automation or presses a button item.": "Start een scène, een script of een automatisering, of drukt op een knop-item.",
+      "Brightness up/down": "Helderheid hoger/lager",
+      "For a knob: makes a light brighter or darker. The key or knob shows the brightness.": "Voor een draaiknop: maakt een lamp feller of zachter. De toets of knop toont de helderheid.",
+      "Light": "Lamp",
+      "Step (%)": "Stap (%)",
+      "Action (advanced)": "Actie (gevorderd)",
+      "Calls any Home Assistant action, such as light.turn_on, with an item and extra data in JSON.": "Roept een willekeurige Home Assistant-actie aan, zoals light.turn_on, met een item en extra gegevens in JSON.",
+      "Action (domain.action)": "Actie (domein.actie)",
+      "Extra data (JSON)": "Extra gegevens (JSON)",
+      "Shows the state of an item under the key's name, such as solar power or a temperature, or one of its attributes (such as a lamp's brightness), and keeps it up to date.": "Toont de toestand van een item onder de naam van de toets, zoals zonnestroom of een temperatuur, of een van zijn attributen (zoals de helderheid van een lamp), en houdt die bij.",
+      "Show": "Tonen"
+    }
+  }
+}

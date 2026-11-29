@@ -1,0 +1,80 @@
+# What is new in CTnext
+
+A summary per version. Small fixes are grouped under the version they belong to.
+
+## 0.40 — November 2026
+
+- First public version: readme, MIT licence, a disk image to install from.
+- The menu item in Lightroom follows Lightroom's language (English or Dutch).
+- A new Lightroom profile puts its link in Lightroom at once.
+
+## 0.34
+
+- AI agents plug-in: a key that shows which coding agent is working, done or waiting for
+  you, with a colour for each (blue, green, red).
+- Plug-ins can give a key a meaning ("good", "alert", "busy"); CTnext picks the colours.
+- Fixed: after hours of running the window opened slowly and memory kept growing.
+
+## 0.33
+
+- Search in long lists in the Inspector (for example all items of Home Assistant).
+- The menu bar icon has a name, so menu bar tools remember where you put it.
+- Hardening all round: CTnext no longer crashes on damaged settings, imports, plug-in
+  messages or console data; quitting saves what was waiting and releases held keys.
+- Export files carry your own pictures; backups are kept for a month.
+- Plug-ins with network access reach the network only, not local services on the Mac.
+
+## 0.30 – 0.32
+
+- Keep the Logi Plugin Service closed, from the menu of the menu bar icon.
+- https for Home Assistant and Music Assistant.
+- A key shows it when a plug-in cannot reach what it displays.
+
+## 0.23 – 0.29
+
+- The Inspector: a native macOS panel attached to the main window to edit a key, knob or
+  the wheel: appearance, action, macros, wheel pages and the action with Fn held.
+- Styles and accents per key, colours, and icons from symbols, apps or your own pictures.
+
+## 0.19 – 0.22
+
+- Plug-ins for Home Assistant and Music Assistant, with servers found on the network.
+- Connections per plug-in, with access keys kept in the macOS keychain.
+- Keys that span several positions, pictures from plug-ins (such as album art), and
+  plug-in values on the wheel.
+- The Plug-ins window is a native macOS window.
+
+## 0.16 – 0.18
+
+- Plug-ins: separate programs in a macOS sandbox that you allow one by one. The first
+  one drives Bang & Olufsen speakers and televisions.
+- Drag keys, pages and profiles to another place.
+
+## 0.13 – 0.15
+
+- CTnext's own icons (Tabler Icons) on keys and knobs.
+- English next to Dutch, and more languages through a file of your own.
+- A base profile and a Lightroom Classic profile of CTnext's own, ready-made profiles
+  for other apps, and import of a profile from the original software (`.lp5`).
+
+## 0.10 – 0.12
+
+- Macros that run their steps in order and never type into another app than the one
+  you started them in.
+- Imported profiles ask before anything that runs a command or script is taken over.
+- Hints on the console for what turning and pressing do; edit a control by pressing it.
+- Actions to go to a profile and back.
+
+## 0.5 – 0.9
+
+- A Mac-style window with a real menu bar, copy and paste of keys and pages.
+- Lamps of the round and square buttons, with their brightness.
+- Keyboard mode and page keys 1–8; much faster switching between profiles.
+- Clock, date, week number and moon as keys.
+
+## 0.1 – 0.4
+
+- The basics: keys, knobs, the wheel and its pages, profiles per app.
+- The Lightroom Classic link: sliders, tools, masks, crop, filters and export presets.
+- Undo and redo, backups, export and import of profiles, a log on disk.
+- Reconnects after sleep, and takes the console over when the original software holds it.

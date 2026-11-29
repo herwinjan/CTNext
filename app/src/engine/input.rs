@@ -1,0 +1,361 @@
+//! What the console reports: presses, turns and touches, and what each one sets in motion.
+
+use super::*;
+
+/// Whether a touch of the wheel screen is one the console made up: very short, or
+/// short and on the outer rim (where the ring is, beyond the buttons) without
+/// moving. Seen: 10-30 ms, standing still, 105-116 points from the centre.
+pub(super) fn is_ghost(sx: u16, sy: u16, x: u16, y: u16, held: Duration) -> bool {
+    let still = sx.abs_diff(x) <= 3 && sy.abs_diff(y) <= 3;
+    let rim = ((sx as f32 - 120.0).powi(2) + (sy as f32 - 120.0).powi(2)).sqrt() > 100.0;
+    held < WHEEL_TAP_MIN || (still && rim && held < WHEEL_RIM_TAP_MIN)
+}
+
+/// A still touch this short on a spot where ghosts came in the last minute is a ghost
+/// too (seen: 126 ms at the console's usual ghost spot).
+pub(super) const GHOST_SPOT_HELD: Duration = Duration::from_millis(300);
+pub(super) const GHOST_SPOT_MEMORY: Duration = Duration::from_secs(60);
+
+/// A touch on the wheel screen shorter than this counts as a tap.
+pub(super) const WHEEL_TAP: std::time::Duration = std::time::Duration::from_millis(600);
+/// ...and one shorter than this is a ghost (see is_ghost)...
+pub(super) const WHEEL_TAP_MIN: std::time::Duration = std::time::Duration::from_millis(40);
+/// ...or, standing still on the outer rim, shorter than this.
+pub(super) const WHEEL_RIM_TAP_MIN: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// A press of the Fn button shorter than this, on its own, counts as a tap.
+pub(super) const FN_TAP: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub(super) fn handle_input(live: &mut Live, ev: InputEvent, fx: &mut Fx) {
+    fx.at(live);
+    let now = Instant::now();
+    match ev {
+        InputEvent::Pressed(c) => pressed(live, c, now, fx),
+        InputEvent::Released(c) => released(live, c, now, fx),
+        InputEvent::Turned(c, delta) => turned(live, c, delta, now, fx),
+        InputEvent::Touch { x, y, id, ended } => touched(live, x, y, id, ended, now, fx),
+        InputEvent::WheelTouch { x, y, ended, .. } => wheel_touched(live, x, y, ended, now, fx),
+        InputEvent::Reply { command, data, .. } => match command {
+            protocol::cmd::SERIAL => {
+                let s = String::from_utf8_lossy(&data).trim_matches(char::from(0)).trim().to_string();
+                live.logs.push(format!("Serienummer: {s}"));
+                live.serial = Some(s);
+            }
+            protocol::cmd::VERSION => {
+                let v = data.chunks(3).filter(|c| c.len() == 3).map(|c| format!("{}.{}.{}", c[0], c[1], c[2])).collect::<Vec<_>>().join(" / ");
+                live.logs.push(format!("Firmware: {v}"));
+                live.version = Some(v);
+            }
+            _ => {}
+        },
+    }
+}
+
+/// A button, knob or the wheel went down.
+pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
+    live.used(c);
+    live.pressed.insert(c);
+    if live.fn_held_by.is_some() {
+        // Fn is used together with something else: not a tap
+        live.fn_combined = true;
+    }
+    live.flash.insert(c, now);
+    // keyboard mode: 1-8 are the keys printed on them; Undo, Save, A-E rest
+    if live.keyboard_mode() {
+        match c {
+            Control::Round(i) => {
+                let a = keyboard_key(i);
+                if let Action::HoldKey { key } = &a {
+                    live.holding.insert(c, key.clone());
+                    fx.push_hold((key.clone(), true));
+                } else {
+                    apply(live, a, fx);
+                }
+                return;
+            }
+            Control::Square(i) if dark_in_keyboard_mode(i) => return,
+            Control::Square(i) if keyboard_arrow(i).is_some() => {
+                if let Some(a) = keyboard_arrow(i) {
+                    apply(live, a, fx);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    let own = match c {
+        Control::Square(i) => live.prof().square[i as usize].action.clone(),
+        _ => Action::None,
+    };
+    if own == Action::KeyboardMode {
+        if live.fn_held_by.is_some() {
+            // Fn + keyboard button: keyboard mode stays on
+            live.keyboard_locked = true;
+            live.keyboard_held = None;
+            live.fn_combined = true;
+        } else if live.keyboard_locked {
+            live.keyboard_locked = false;
+        } else {
+            live.keyboard_held = Some(c);
+        }
+        fx.all = true;
+        return;
+    }
+    // with a console Fn button held, a button's own Fn action wins
+    let fn_action = match c {
+        Control::Round(i) => live.prof().round[i as usize].fn_action.clone(),
+        Control::Square(i) => live.prof().square[i as usize].fn_action.clone(),
+        _ => Action::None,
+    };
+    if live.fn_held_by.is_some_and(|f| f != c) && fn_action != Action::None {
+        // the Mac must not see Fn with this action
+        fx.push_mac_fn(false);
+        live.fn_action_by = Some(c);
+        apply(live, fn_action, fx);
+        return;
+    }
+    let action = match c {
+        Control::Round(i) => live.prof().round[i as usize].action.clone(),
+        Control::Square(i) => live.prof().square[i as usize].action.clone(),
+        Control::Wheel | Control::Knob(_) => live.knob_binding(c).press,
+        Control::Unknown(id) => {
+            live.logs.push(t!("Unknown button pressed: {id}", id = format!("0x{id:02x}")));
+            Action::None
+        }
+        Control::Key(_) => Action::None,
+    };
+    if let Control::Knob(i) = c {
+        fx.strips[(i >= 3) as usize] = true;
+    }
+    if c == Control::Wheel && live.crop.as_ref().is_some_and(|m| wheel_titles(&m.tool).is_some()) {
+        if let Some(cw) = &mut live.crop {
+            cw.half = 1 - cw.half;
+        }
+        fx.wheel = true;
+        return;
+    }
+    // on a wheel page, pressing the wheel resets the chosen slider of a list,
+    // or does the page's own press
+    if c == Control::Wheel
+        && live.crop.is_none()
+        && let Some(wp) = live.cur_wheel_page().cloned()
+    {
+        let list_item = live.wheel_item.filter(|_| wp.layout == crate::config::WheelLayout::List).and_then(|i| wp.items.get(i));
+        let press = list_item.map(|b| b.press.clone()).unwrap_or_else(|| wp.turn.press.clone());
+        fx.wheel = true;
+        apply(live, press, fx);
+        return;
+    }
+    if let Action::HoldKey { key } = &action {
+        // held for as long as the button is held
+        live.holding.insert(c, key.clone());
+        fx.push_hold((key.clone(), true));
+        return;
+    }
+    if action == Action::MacFn {
+        // held for as long as the button is held
+        live.fn_held_by = Some(c);
+        live.fn_down_at = Some(now);
+        live.fn_combined = false;
+        fx.push_mac_fn(true);
+        return;
+    }
+    apply(live, action, fx);
+}
+
+/// A button, knob or the wheel was let go.
+pub(super) fn released(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
+    live.pressed.remove(&c);
+    if live.keyboard_held == Some(c) {
+        live.keyboard_held = None;
+        fx.all = true;
+    }
+    if let Some(key) = live.holding.remove(&c) {
+        fx.push_hold((key, false));
+    }
+    if live.fn_action_by == Some(c) {
+        live.fn_action_by = None;
+        // Fn still held: give it back to the Mac
+        if live.fn_held_by.is_some() {
+            fx.push_mac_fn(true);
+        }
+    }
+    if live.fn_held_by == Some(c) {
+        live.fn_held_by = None;
+        fx.push_mac_fn(false);
+        // a short press on its own, like tapping the Globe/Fn key
+        let short = live.fn_down_at.take().is_some_and(|t| now.duration_since(t) < FN_TAP);
+        if short && !live.fn_combined {
+            fx.ops.push(Op::FnTap);
+        }
+    }
+    if let Control::Knob(i) = c {
+        fx.strips[(i >= 3) as usize] = true;
+    }
+}
+
+/// A knob or the wheel was turned.
+pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &mut Fx) {
+    live.used(c);
+    if live.fn_held_by.is_some() {
+        live.fn_combined = true;
+    }
+    if c == Control::Wheel
+        && let Some(t) = live.wheel_touch.as_mut()
+    {
+        t.3 = true;
+    }
+    let b = live.knob_binding(c);
+    let idx = match c {
+        Control::Wheel => 6,
+        Control::Knob(i) => i as usize,
+        _ => return,
+    };
+    live.knob_rot[idx] += delta as f32;
+    live.flash.insert(c, now);
+    // Faster turns take bigger steps, as the original's 0.05 / 0.1 degree.
+    let tool_wheel = live.crop.as_ref().filter(|_| c == Control::Wheel).and_then(|m| wheel_half(&m.tool, m.half, delta > 0, delta.unsigned_abs() >= 2));
+    if let Some(action) = tool_wheel {
+        for _ in 0..delta.unsigned_abs().min(10) {
+            fx.push_run(action.clone());
+        }
+        fx.wheel = true;
+        return;
+    }
+    // on a wheel page: the chosen slider or area, else the page's own turn
+    let b = match live.cur_wheel_page().filter(|_| c == Control::Wheel && live.crop.is_none()) {
+        Some(wp) => live.wheel_item.and_then(|i| wp.items.get(i)).filter(|it| it.left != Action::None || it.right != Action::None).unwrap_or(&wp.turn).clone(),
+        None => b,
+    };
+    let action = if delta > 0 { b.right.clone() } else { b.left.clone() };
+    let once = matches!(action, Action::NextPage | Action::PrevPage);
+    let times = if once { 1 } else { delta.unsigned_abs().min(10) };
+    if !matches!(action, Action::Brightness { .. }) && live.wheel_page.is_none() {
+        let label = if b.label.is_empty() { c.name() } else { b.label.clone() };
+        live.wheel_note = (label, action.describe());
+        live.wheel_icon = (b.icon.clone(), b.icon_tint);
+    }
+    for _ in 0..times {
+        apply(live, action.clone(), fx);
+    }
+    fx.wheel = true;
+}
+
+/// A finger on the main screen (touch keys and strips).
+pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now: Instant, fx: &mut Fx) {
+    if ended {
+        if let Some((sx, sy, profile, page)) = live.touches.remove(&id) {
+            let dx = x as f32 - sx as f32;
+            let dy = y as f32 - sy as f32;
+            if profile != live.profile || page != live.page {
+                live.touch_began.remove(&id);
+                return;
+            }
+            if dx.abs().max(dy.abs()) >= 30.0 {
+                fx.all |= live.swipe(dx, dy);
+            } else if (60..420).contains(&sx) && sy < 270 {
+                // a key under a block is part of the block
+                let k = live.cur_page().key_owners()[(sy / 90) as usize * 4 + ((sx - 60) / 90) as usize];
+                live.flash.insert(Control::Key(k as u8), now);
+                live.used(Control::Key(k as u8));
+                fx.keys.insert(k);
+                let a = live.cur_page().keys[k].action.clone();
+                live.log_tap(k, &a, live.touch_began.get(&id).map(|b| now.saturating_duration_since(*b)), id, now);
+                fx.buzz |= a != Action::None;
+                apply(live, a, fx);
+            }
+        }
+        live.touch_began.remove(&id);
+    } else if x < 480 && y < 270 {
+        live.touches.entry(id).or_insert((x, y, live.profile, live.page));
+        live.touch_began.entry(id).or_insert(now);
+    }
+}
+
+/// A finger on the wheel screen.
+pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant, fx: &mut Fx) {
+    // A tap counts when the finger lifts after a short touch without turning:
+    // a finger resting on the screen while turning the wheel is no tap.
+    let tap = if ended {
+        let touch = live.wheel_touch.take();
+        // with "Advanced view": every touch of the wheel screen in the log, to find touches nobody made
+        // The console's wheel screen now and then reports a "touch" of about 10 ms
+        // at the same spot near its edge while nobody touches it: a real tap is longer.
+        let ghost = touch.is_some_and(|(sx, sy, at, _)| {
+            let held = now.duration_since(at);
+            is_ghost(sx, sy, x, y, held) || live.ghost_spot_near(sx, sy, x, y, held, now)
+        });
+        if ghost && let Some((sx, sy, _, _)) = touch {
+            live.remember_ghost(sx, sy, now);
+        }
+        if live.trace
+            && let Some((sx, sy, at, turned)) = touch
+        {
+            live.logs.push(t!(
+                "Wheel screen touched: {sx},{sy} → {x},{y}, {p0} ms{p1}{p2}",
+                sx = sx,
+                sy = sy,
+                x = x,
+                y = y,
+                p0 = now.duration_since(at).as_millis(),
+                p1 = if turned { t!(", while turning") } else { "" },
+                p2 = if ghost { t!(" (ghost tap, ignored)") } else { "" }
+            ));
+        }
+        touch.filter(|(_, _, at, turned)| !turned && !ghost && now.duration_since(*at) < WHEEL_TAP).map(|(x, y, _, _)| (x, y))
+    } else {
+        // a touch whose end never came (older than 2 s) makes way for this one
+        if live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) > Duration::from_secs(2)) {
+            live.wheel_touch = None;
+        }
+        live.wheel_touch.get_or_insert((x, y, now, false));
+        None
+    };
+    // a page set to "tap: next page" goes on to the next wheel page
+    let next = tap.and(live.wheel_page).filter(|_| live.crop.is_none() && live.cur_wheel_page().is_some_and(|w| w.tap_next));
+    if let Some(i) = next {
+        let n = live.prof().wheel_pages.len();
+        live.show_wheel_page(Some((i + 1) % n));
+        fx.wheel = true;
+        fx.buzz = true;
+    } else if let Some((x, y)) = tap
+        && live.crop.is_none()
+        && let Some(wp) = live.cur_wheel_page().cloned()
+    {
+        let zone = wp.layout.zone_at(x, y);
+        // only a tap that does something gives a buzz
+        let mut did = false;
+        if wp.layout == crate::config::WheelLayout::List {
+            let n = wp.items.len();
+            if n > 1 {
+                let i = live.wheel_item.unwrap_or(0);
+                live.wheel_item = Some(if zone == 0 { (i + n - 1) % n } else { (i + 1) % n });
+                did = true;
+            }
+        } else if let Some(item) = wp.items.get(zone) {
+            if item.left != Action::None || item.right != Action::None {
+                did = live.wheel_item != Some(zone);
+                live.wheel_item = Some(zone);
+            } else if item.press != Action::None {
+                apply(live, item.press.clone(), fx);
+                did = true;
+            }
+        }
+        if did {
+            fx.wheel = true;
+            fx.buzz = true;
+            live.logs.push(t!("Buzz: tap on the wheel screen ({p0})", p0 = wp.name));
+        }
+    }
+    if let Some((_, y)) = tap {
+        live.flash.insert(Control::Wheel, now);
+        if let Some(cw) = live.crop.as_mut().filter(|m| wheel_titles(&m.tool).is_some()) {
+            let half = usize::from(y >= 120);
+            if cw.half != half {
+                cw.half = half;
+                fx.wheel = true;
+                fx.buzz = true;
+            }
+        }
+    }
+}

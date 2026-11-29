@@ -1,0 +1,22 @@
+CTnext
+
+Install
+  Drag CTnext to the Applications folder, then start it from there.
+
+The first start
+  CTnext is not checked by Apple, so macOS stops it the first time:
+  "Apple could not verify CTnext is free of malware".
+    1. Click Done.
+    2. Open System Settings > Privacy & Security and scroll down.
+    3. Click "Open Anyway" next to CTnext, and confirm.
+  This is needed once per version you install.
+
+Permission
+  CTnext sends keystrokes to your apps. macOS asks for that under
+  System Settings > Privacy & Security > Accessibility. After installing a
+  new version you may have to switch CTnext off and on again in that list.
+
+More: https://github.com/herwinjan/CTNext
+
+CTnext is an independent project. It is not made, supported or endorsed by
+Logitech or Loupedeck.

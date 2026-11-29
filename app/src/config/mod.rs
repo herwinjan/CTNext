@@ -1,0 +1,945 @@
+//! Profiles, pages and what every control does. Saved as JSON.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+mod exchange;
+pub use exchange::*;
+mod profile;
+pub use profile::*;
+mod store;
+pub use store::*;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum Action {
+    #[default]
+    None,
+    Lightroom {
+        parameter: String,
+        direction: i32,
+    },
+    /// e.g. "cmd+shift+z", "ctrl+left", "f5", "return"
+    Shortcut {
+        keys: String,
+    },
+    /// Types a piece of text.
+    Text {
+        text: String,
+    },
+    OpenApp {
+        name: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Shell {
+        command: String,
+    },
+    Volume {
+        step: i32,
+    },
+    Mute,
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    NextPage,
+    PrevPage,
+    GotoPage {
+        page: usize,
+    },
+    GotoKnobPage {
+        page: usize,
+    },
+    Unavailable {
+        command: String,
+    },
+    Brightness {
+        step: i32,
+    },
+    /// A command of a Raycast extension, run through its deeplink.
+    Raycast {
+        link: String,
+        title: String,
+        #[serde(default)]
+        args: BTreeMap<String, String>,
+    },
+    /// A Raycast script command, run directly (fast and silent).
+    RaycastScript {
+        path: String,
+        title: String,
+    },
+    /// Media control for whatever is playing: playpause, pause (everything), play, next, previous.
+    Media {
+        command: String,
+    },
+    /// Several actions, one after the other.
+    Sequence {
+        steps: Vec<Action>,
+    },
+    /// A pause between the steps of a sequence.
+    Wait {
+        ms: u32,
+    },
+    /// A macOS function opened directly (Mission Control...), so macOS can't take
+    /// the keys away.
+    System {
+        function: String,
+    },
+    /// The Mac's own Fn (Globe) key: held down for as long as the button is held.
+    MacFn,
+    /// Show one of the profile's wheel pages on the big wheel.
+    GotoWheelPage {
+        page: usize,
+    },
+    /// Hold a modifier key (alt, cmd, shift, ctrl) down for as long as the button is held.
+    HoldKey {
+        key: String,
+    },
+    /// Move the mouse pointer, or drag with the button held (`drag`).
+    Mouse {
+        dx: i32,
+        dy: i32,
+        drag: bool,
+    },
+    /// A key that shows the time, date, moon or a clock ("time", "date", "moon", "clock").
+    Info {
+        what: String,
+    },
+    /// Keyboard mode: while held, 1-8 are the keys printed on them; with Fn it stays on
+    /// (a tap turns it off again), as on the original console.
+    KeyboardMode,
+    /// Back to the main profile (the first one).
+    MainProfile,
+    /// The Mac's volume to a fixed level (0-100), e.g. pressing the volume knob.
+    SetVolume {
+        level: u8,
+    },
+    /// Another profile on the console (by name, so it survives reordering).
+    GotoProfile {
+        name: String,
+    },
+    /// Back to the profile and page before the last change made on the console.
+    Back,
+    /// An action of a plug-in (see the plugins module).
+    Plugin {
+        plugin: String,
+        action: String,
+        #[serde(default)]
+        params: BTreeMap<String, String>,
+        /// The settings of the page it was pressed on (filled in at the press, so a page
+        /// change before it runs does not change them; None: not filled in yet).
+        #[serde(skip)]
+        page: Option<BTreeMap<String, String>>,
+    },
+}
+
+/// The macOS functions, with their names in the editor.
+pub const SYSTEM: [(&str, &str); 7] = [
+    ("mission_control", "Mission Control"),
+    ("app_windows", "Windows of this app (App Exposé)"),
+    ("desktop", "Show desktop"),
+    ("apps", "Apps (Launchpad)"),
+    ("screenshot", "Screenshot"),
+    ("spotlight", "Spotlight"),
+    ("display_sleep", "Display off"),
+];
+
+/// The media commands, with their names in the editor.
+pub const MEDIA: [(&str, &str); 5] =
+    [("playpause", "Play/pause"), ("pause", "Pause everything"), ("play", "Play"), ("next", "Next track"), ("previous", "Previous track")];
+
+/// What an info key can show.
+pub const INFO: &[(&str, &str)] =
+    &[("time", "time"), ("seconds", "time with seconds"), ("date", "date"), ("week", "week number"), ("moon", "moon phase"), ("clock", "clock")];
+
+/// Where item `i` of a list ends up when the item at `from` moves to `to`.
+pub fn moved_index(i: usize, from: usize, to: usize) -> usize {
+    if i == from {
+        to
+    } else if from < to && i > from && i <= to {
+        i - 1
+    } else if from > to && i >= to && i < from {
+        i + 1
+    } else {
+        i
+    }
+}
+
+/// Limits on settings that come from a file or the clipboard.
+pub const MAX_STEPS: usize = 200;
+pub const MAX_WAIT_MS: u32 = 60_000;
+
+/// The Mac's signs for the modifier keys, in the order macOS writes them.
+const MODIFIER_SIGNS: &[(&[&str], char)] = &[(&["ctrl", "control"], '⌃'), (&["alt", "option", "opt"], '⌥'), (&["shift"], '⇧'), (&["cmd", "command"], '⌘')];
+const KEY_SIGNS: &[(&str, &str)] = &[
+    ("return", "↩"),
+    ("tab", "⇥"),
+    ("space", "␣"),
+    ("delete", "⌫"),
+    ("forwarddelete", "⌦"),
+    ("escape", "⎋"),
+    ("left", "←"),
+    ("right", "→"),
+    ("up", "↑"),
+    ("down", "↓"),
+    ("home", "↖"),
+    ("end", "↘"),
+    ("pageup", "⇞"),
+    ("pagedown", "⇟"),
+];
+
+/// A shortcut as the Mac writes it: "cmd+shift+z" → "⇧⌘Z". With a modifier we have no
+/// sign for, the text stays as it is.
+pub fn shortcut_signs(keys: &str) -> String {
+    let (modifiers, key) = crate::actions::parse_shortcut(keys);
+    let sign = |m: &String| MODIFIER_SIGNS.iter().find(|(names, _)| names.contains(&m.as_str())).map(|(_, s)| *s);
+    if key.is_empty() || modifiers.iter().any(|m| sign(m).is_none()) {
+        return keys.to_string();
+    }
+    let mut out: String = MODIFIER_SIGNS.iter().filter(|(names, _)| modifiers.iter().any(|m| names.contains(&m.as_str()))).map(|(_, s)| *s).collect();
+    match KEY_SIGNS.iter().find(|(name, _)| *name == key) {
+        Some((_, s)) => out.push_str(s),
+        None => out.push_str(&key.to_uppercase()),
+    }
+    out
+}
+
+/// What was typed in a shortcut field, as we keep it: "⇧⌘Z" → "cmd+shift+z". Text in
+/// words ("cmd+z") stays as typed, in lower case.
+pub fn shortcut_from_signs(text: &str) -> String {
+    let text = text.trim();
+    let mut parts: Vec<String> = Vec::new();
+    let mut rest = String::new();
+    for c in text.chars() {
+        match MODIFIER_SIGNS.iter().find(|(_, s)| *s == c) {
+            Some((names, _)) => parts.push(names[0].to_string()),
+            None => rest.push(c),
+        }
+    }
+    let rest = rest.trim().trim_matches('+');
+    let key = KEY_SIGNS.iter().find(|(_, s)| *s == rest).map(|(name, _)| name.to_string());
+    if parts.is_empty() && key.is_none() {
+        // in words, or one key ("F5"): key names are lower case everywhere
+        return text.to_lowercase();
+    }
+    // the order we write them in everywhere: cmd first
+    parts.sort_by_key(|p| ["cmd", "ctrl", "alt", "shift"].iter().position(|m| m == p));
+    parts.dedup();
+    parts.extend(key.or_else(|| (!rest.is_empty()).then(|| rest.to_lowercase())));
+    parts.join("+")
+}
+
+/// A wait as people write it, in seconds: "0.3", "1", "1.25" (with a comma in Dutch).
+pub fn seconds_text(ms: u32) -> String {
+    format!("{}", ms as f64 / 1000.0).replace('.', t!("."))
+}
+
+/// The wait in a typed number of seconds ("0,5" or "0.5"); `None` when it is no number.
+pub fn wait_ms(text: &str) -> Option<u32> {
+    let s: f64 = text.trim().replace(',', ".").parse().ok()?;
+    // not a number, or below zero: refused; too long: the longest wait
+    (s.is_finite() && s >= 0.0).then(|| (s * 1000.0).round().min(MAX_WAIT_MS as f64) as u32)
+}
+/// Pages (and knob pages, wheel pages) one profile may have, parts of a wheel page.
+pub const MAX_PAGES: usize = 100;
+const MAX_WHEEL_ITEMS: usize = 64;
+const MAX_TEXT: usize = 10_000;
+
+impl Action {
+    /// This action and, for "Meerdere acties", every step in it (steps first).
+    pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Action)) {
+        if let Action::Sequence { steps } = self {
+            for s in steps {
+                s.walk_mut(f);
+            }
+        }
+        f(self);
+    }
+
+    /// Starts a program, app, script or link: such actions from someone else's
+    /// settings only come in after the person saw them and said yes.
+    pub fn starts_programs(&self) -> bool {
+        matches!(self, Action::Shell { .. } | Action::RaycastScript { .. } | Action::OpenUrl { .. } | Action::Raycast { .. } | Action::OpenApp { .. })
+    }
+
+    /// To be judged before it comes in: it starts something, or acts through a plug-in
+    /// (a script or any service on a Home Assistant server, say), or it is a macro with
+    /// such a step (judged as a whole: an app opened, then text typed into it). Typing
+    /// can start things too: a macro that types text (⌘Space, "Terminal", Return, then a
+    /// command), or text with a Return in it (typed into a terminal, it runs).
+    pub fn needs_review(&self) -> bool {
+        match self {
+            Action::Sequence { steps } => steps.iter().any(|s| s.needs_review() || matches!(s, Action::Text { .. })),
+            Action::Plugin { plugin, .. } => !plugin.is_empty(),
+            Action::Text { text } => text.contains(['\n', '\r']),
+            a => a.starts_programs(),
+        }
+    }
+
+    /// What it really does: the command, script path, link and arguments, not the
+    /// title its maker gave it.
+    pub fn full_detail(&self) -> String {
+        match self {
+            Action::Shell { command } => t!("Command: {command}", command = command),
+            Action::RaycastScript { path, title } => t!("Script: {path}   (named \"{title}\")", path = path, title = title),
+            Action::Raycast { link, args, title } => {
+                let filled: Vec<String> = args.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={v}")).collect();
+                t!(
+                    "Raycast link: {link}{p0}   (named \"{title}\")",
+                    link = link,
+                    p0 = if filled.is_empty() { String::new() } else { t!(" with {p0}", p0 = filled.join(", ")) },
+                    title = title
+                )
+            }
+            Action::OpenUrl { url } => t!("Link: {url}", url = url),
+            Action::OpenApp { name } => t!("Open app: {name}", name = name),
+            Action::Text { text } => t!("Type: {text}", text = format!("{text:?}")),
+            // the plug-in, the action and every value it gets (a service's JSON too)
+            Action::Plugin { plugin, action, params, .. } if !plugin.is_empty() => {
+                let all: Vec<String> = params.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={v}")).collect();
+                let all = if all.is_empty() { String::new() } else { format!("   [{}]", all.join(", ")) };
+                t!("Plug-in {plugin}, action {action}: {p0}{p1}", plugin = plugin, action = action, p0 = self.describe(), p1 = all)
+            }
+            Action::Sequence { steps } => {
+                let parts: Vec<String> = steps.iter().filter(|s| **s != Action::None).map(Action::full_detail).collect();
+                t!("Macro: {p0}", p0 = parts.join("  →  "))
+            }
+            other => other.describe(),
+        }
+    }
+
+    /// Keeps numbers and sizes within what the console and the Mac can take.
+    fn keep_in_bounds(&mut self) {
+        match self {
+            Action::Wait { ms } => *ms = (*ms).min(MAX_WAIT_MS),
+            Action::SetVolume { level } => *level = (*level).min(100),
+            Action::Volume { step } | Action::Brightness { step } => *step = (*step).clamp(-100, 100),
+            Action::Scroll { dx, dy } | Action::Mouse { dx, dy, .. } => {
+                *dx = (*dx).clamp(-500, 500);
+                *dy = (*dy).clamp(-500, 500);
+            }
+            Action::Sequence { steps } => steps.truncate(MAX_STEPS),
+            Action::Text { text } if text.chars().count() > MAX_TEXT => *text = text.chars().take(MAX_TEXT).collect(),
+            Action::Plugin { plugin, action, params, .. } => {
+                // ids are plain ASCII (see the plugins module): anything else can't be one
+                for id in [plugin, action] {
+                    if id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                        id.clear();
+                    }
+                }
+                params.retain(|k, _| k.len() <= 40 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+                while params.len() > 20 {
+                    params.pop_last();
+                }
+                for v in params.values_mut() {
+                    if v.chars().count() > 1000 {
+                        *v = v.chars().take(1000).collect();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    pub const KINDS: [&'static str; 33] = [
+        "Nothing",
+        "Shortcut",
+        "Type text",
+        "Open app",
+        "Open website",
+        "Run command",
+        "Volume",
+        "Sound on/off",
+        "Scroll",
+        "Next page",
+        "Previous page",
+        "Go to page",
+        "Console brightness",
+        "Raycast command",
+        "Raycast script",
+        "Lightroom Classic",
+        "Original command (not available yet)",
+        "Go to knob page",
+        "Media control",
+        "Several actions",
+        "Wait",
+        "macOS function",
+        "The Mac's Fn key (hold)",
+        "Go to wheel page",
+        "Hold key (Alt, Cmd…)",
+        "Move / drag the mouse",
+        "Show clock, date or moon",
+        "Keyboard mode",
+        "Go to main profile",
+        "Volume to a fixed level",
+        "Go to profile",
+        "Back",
+        "Plug-in",
+    ];
+
+    pub fn kind_index(&self) -> usize {
+        match self {
+            Action::Unavailable { .. } => 16,
+            Action::GotoKnobPage { .. } => 17,
+            Action::Lightroom { .. } => 15,
+            Action::None => 0,
+            Action::Shortcut { .. } => 1,
+            Action::Text { .. } => 2,
+            Action::OpenApp { .. } => 3,
+            Action::OpenUrl { .. } => 4,
+            Action::Shell { .. } => 5,
+            Action::Volume { .. } => 6,
+            Action::Mute => 7,
+            Action::Scroll { .. } => 8,
+            Action::NextPage => 9,
+            Action::PrevPage => 10,
+            Action::GotoPage { .. } => 11,
+            Action::Brightness { .. } => 12,
+            Action::Raycast { .. } => 13,
+            Action::RaycastScript { .. } => 14,
+            Action::Media { .. } => 18,
+            Action::Sequence { .. } => 19,
+            Action::Wait { .. } => 20,
+            Action::System { .. } => 21,
+            Action::MacFn => 22,
+            Action::GotoWheelPage { .. } => 23,
+            Action::HoldKey { .. } => 24,
+            Action::Mouse { .. } => 25,
+            Action::Info { .. } => 26,
+            Action::KeyboardMode => 27,
+            Action::MainProfile => 28,
+            Action::SetVolume { .. } => 29,
+            Action::GotoProfile { .. } => 30,
+            Action::Back => 31,
+            Action::Plugin { .. } => 32,
+        }
+    }
+
+    pub fn from_kind(i: usize) -> Action {
+        match i {
+            16 => Action::Unavailable { command: String::new() },
+            17 => Action::GotoKnobPage { page: 0 },
+            15 => Action::Lightroom { parameter: "Exposure2012".into(), direction: 1 },
+            1 => Action::Shortcut { keys: "cmd+c".into() },
+            2 => Action::Text { text: String::new() },
+            3 => Action::OpenApp { name: "Safari".into() },
+            4 => Action::OpenUrl { url: "https://".into() },
+            5 => Action::Shell { command: String::new() },
+            6 => Action::Volume { step: 5 },
+            7 => Action::Mute,
+            8 => Action::Scroll { dx: 0, dy: 3 },
+            9 => Action::NextPage,
+            10 => Action::PrevPage,
+            11 => Action::GotoPage { page: 0 },
+            12 => Action::Brightness { step: 1 },
+            13 => Action::Raycast { link: String::new(), title: String::new(), args: BTreeMap::new() },
+            14 => Action::RaycastScript { path: String::new(), title: String::new() },
+            18 => Action::Media { command: "pause".into() },
+            19 => Action::Sequence { steps: vec![Action::None] },
+            20 => Action::Wait { ms: 300 },
+            21 => Action::System { function: "mission_control".into() },
+            22 => Action::MacFn,
+            23 => Action::GotoWheelPage { page: 0 },
+            24 => Action::HoldKey { key: "alt".into() },
+            25 => Action::Mouse { dx: 2, dy: 0, drag: false },
+            26 => Action::Info { what: "time".into() },
+            27 => Action::KeyboardMode,
+            28 => Action::MainProfile,
+            29 => Action::SetVolume { level: 30 },
+            30 => Action::GotoProfile { name: String::new() },
+            31 => Action::Back,
+            32 => Action::Plugin { plugin: String::new(), action: String::new(), params: BTreeMap::new(), page: None },
+            _ => Action::None,
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Action::Lightroom { parameter, direction } => {
+                if let Some(label) = crate::lightroom::argument_label(parameter) {
+                    return t!("LrC: {label}", label = label);
+                }
+                let label = crate::lightroom::PARAMETERS
+                    .iter()
+                    .chain(crate::lightroom::COMMANDS.iter())
+                    .find(|(id, _)| id == parameter)
+                    .map(|(_, label)| crate::i18n::tr(label))
+                    .unwrap_or(parameter);
+                if crate::lightroom::is_command(parameter) {
+                    return t!("LrC: {label}", label = label);
+                }
+                t!(
+                    "LrC: {label} {p0}",
+                    label = label,
+                    p0 = match direction {
+                        -1 => "−",
+                        0 => t!("reset"),
+                        _ => "+",
+                    }
+                )
+            }
+            Action::Unavailable { command } => t!("Not available yet: {command}", command = command),
+            Action::GotoKnobPage { page } => t!("Knob page {p0}", p0 = page + 1),
+            Action::None => "—".into(),
+            Action::Shortcut { keys } => t!("Key {keys}", keys = keys),
+            Action::Text { text } => t!("Type \"{text}\"", text = text),
+            Action::OpenApp { name } => t!("Open {p0}", p0 = crate::catalog::app_display(name)),
+            Action::OpenUrl { url } => t!("Open {url}", url = url),
+            Action::Shell { command } => format!("$ {command}"),
+            Action::Volume { step } => t!("Volume {step}", step = format!("{step:+}")),
+            Action::Mute => "Sound on/off".into(),
+            Action::Scroll { dx, dy } => t!("Scroll {dx},{dy}", dx = format!("{dx:+}"), dy = format!("{dy:+}")),
+            Action::NextPage => "Next page".into(),
+            Action::PrevPage => "Previous page".into(),
+            Action::GotoPage { page } => t!("Page {p0}", p0 = page + 1),
+            Action::Brightness { step } => t!("Brightness {step}", step = format!("{step:+}")),
+            Action::Raycast { title, .. } => t!("Raycast: {title}", title = title),
+            Action::RaycastScript { title, .. } => t!("Raycast: {title}", title = title),
+            Action::Media { command } => {
+                MEDIA.iter().find(|(c, _)| c == command).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| command.clone())
+            }
+            Action::Sequence { steps } => {
+                let parts: Vec<String> = steps.iter().filter(|s| **s != Action::None).map(|s| s.describe()).collect();
+                if parts.is_empty() { t!("Several actions (empty)").into() } else { parts.join(" → ") }
+            }
+            Action::Wait { ms } => t!("Wait {s} s", s = seconds_text(*ms)),
+            Action::MacFn => t!("The Mac's Fn key").into(),
+            Action::GotoWheelPage { page } => t!("Wheel page {p0}", p0 = page + 1),
+            Action::KeyboardMode => "Keyboard mode".into(),
+            Action::MainProfile => "Go to main profile".into(),
+            Action::SetVolume { level } => t!("Volume to {level}%", level = level),
+            Action::GotoProfile { name } => t!("Profile {name}", name = name),
+            Action::Back => t!("Back").into(),
+            Action::Plugin { plugin, action, .. } if plugin.is_empty() || action.is_empty() => t!("Plug-in (not chosen yet)").into(),
+            Action::Plugin { plugin, action, params, .. } => crate::plugins::describe(plugin, action, params),
+            Action::Info { what } => INFO.iter().find(|(w, _)| w == what).map(|(_, n)| t!("Shows {n}", n = crate::i18n::tr(n))).unwrap_or_default(),
+            Action::Mouse { dx, dy, drag } => format!("{} {dx:+},{dy:+}", if *drag { t!("Drag") } else { t!("Mouse") }),
+            Action::HoldKey { key } => t!("Hold {p0}", p0 = crate::actions::HOLD_KEYS.iter().find(|(k, _)| k == key).map(|(_, n)| *n).unwrap_or(key)),
+            Action::System { function } => {
+                SYSTEM.iter().find(|(f, _)| f == function).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| function.clone())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct KeyBinding {
+    pub label: String,
+    pub color: [u8; 3],
+    pub action: Action,
+    /// Picture on the key (a PNG made by CTnext), empty for none.
+    #[serde(default)]
+    pub icon: String,
+    /// Draw the picture in white (for symbols).
+    #[serde(default)]
+    pub icon_tint: bool,
+    /// What the button does while a console Fn button is held (None: the Mac's
+    /// own Fn combination, as before).
+    #[serde(default)]
+    pub fn_action: Action,
+    /// A touch key can cover the keys to its right and below: one picture over all
+    /// (e.g. an album cover from a plug-in).
+    #[serde(default, skip_serializing_if = "Block::is_plain")]
+    pub block: Block,
+    /// How the touch key looks (see `KeyStyle`).
+    #[serde(default, skip_serializing_if = "KeyStyle::is_default")]
+    pub style: KeyStyle,
+    /// What it shows along its edge (see `Accent`).
+    #[serde(default, skip_serializing_if = "Accent::is_none")]
+    pub accent: Accent,
+    /// Its colour is the page's (the colour of the page's first key) instead of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_color: bool,
+}
+
+/// How a touch key looks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyStyle {
+    /// Dark, in a deep shade of its colour (as before).
+    #[default]
+    Dark,
+    /// Filled with its colour.
+    Filled,
+    /// Black with a border in its colour.
+    Outlined,
+    /// A large icon only (its name when it has none).
+    IconOnly,
+    /// Black; icon and name in its colour.
+    Minimal,
+}
+
+impl KeyStyle {
+    pub const ALL: [KeyStyle; 5] = [KeyStyle::Dark, KeyStyle::Filled, KeyStyle::Outlined, KeyStyle::IconOnly, KeyStyle::Minimal];
+
+    fn is_default(&self) -> bool {
+        *self == KeyStyle::Dark
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            KeyStyle::Dark => t!("Dark"),
+            KeyStyle::Filled => t!("Filled"),
+            KeyStyle::Outlined => t!("Outlined"),
+            KeyStyle::IconOnly => t!("Icon only"),
+            KeyStyle::Minimal => t!("Minimal"),
+        }
+    }
+}
+
+/// What a touch key shows along its edge.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    None,
+    /// A line in its colour along the bottom.
+    Stripe,
+    /// A border in its colour.
+    Border,
+    /// Its colour glowing up from the bottom.
+    Glow,
+    /// A plug-in's value as a bar (a volume, a song's progress).
+    Value,
+    /// A plug-in's on/off: the line along the bottom lights up when it is on.
+    OnOff,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 6] = [Accent::None, Accent::Stripe, Accent::Border, Accent::Glow, Accent::Value, Accent::OnOff];
+
+    fn is_none(&self) -> bool {
+        *self == Accent::None
+    }
+
+    /// Only for an action of a plug-in (that shows a value).
+    pub fn needs_plugin(self) -> bool {
+        matches!(self, Accent::Value | Accent::OnOff)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Accent::None => t!("None"),
+            Accent::Stripe => t!("Line at the bottom"),
+            Accent::Border => t!("Border"),
+            Accent::Glow => t!("Glow"),
+            Accent::Value => t!("Value as a bar"),
+            Accent::OnOff => t!("Lights up when on"),
+        }
+    }
+}
+
+/// How many keys a touch key covers, and how a picture fills them.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Block {
+    /// Keys wide (1-4) and high (1-3).
+    pub w: u8,
+    pub h: u8,
+    /// A picture whole, with black edges (true), or filling it all, cut off at the edges.
+    #[serde(default)]
+    pub fit: bool,
+}
+
+impl Default for Block {
+    fn default() -> Block {
+        Block { w: 1, h: 1, fit: false }
+    }
+}
+
+impl Block {
+    fn is_plain(&self) -> bool {
+        *self == Block::default()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct KnobBinding {
+    pub label: String,
+    pub left: Action,
+    pub right: Action,
+    pub press: Action,
+    /// Picture next to the label on the side screen (and on the wheel).
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub icon_tint: bool,
+    /// Colour of its part of the side screen, as the keys have (black: none).
+    #[serde(default)]
+    pub color: [u8; 3],
+}
+
+/// How a wheel page uses the round screen.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub enum WheelLayout {
+    /// A list of sliders: tap the top or bottom to pick one, turn to change it,
+    /// press the wheel to reset it.
+    #[default]
+    List,
+    /// Two areas, top and bottom.
+    Halves,
+    /// Three areas side by side.
+    Thirds,
+    /// Four areas in a 2x2 grid.
+    Grid,
+    /// Four areas as a cross: top, right, bottom, left.
+    Cross,
+    /// An analogue clock with the date.
+    Clock,
+    /// The time, the date and the moon.
+    Info,
+}
+
+impl WheelLayout {
+    pub fn zones(self) -> usize {
+        match self {
+            WheelLayout::List | WheelLayout::Clock | WheelLayout::Info => 0,
+            WheelLayout::Halves => 2,
+            WheelLayout::Thirds => 3,
+            WheelLayout::Grid | WheelLayout::Cross => 4,
+        }
+    }
+
+    /// Which area a touch at (x, y) on the 240x240 screen falls in.
+    pub fn zone_at(self, x: u16, y: u16) -> usize {
+        let (x, y) = (x.min(239) as i32, y.min(239) as i32);
+        match self {
+            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info => usize::from(y >= 120),
+            WheelLayout::Thirds => (x / 80) as usize,
+            WheelLayout::Grid => usize::from(y >= 120) * 2 + usize::from(x >= 120),
+            WheelLayout::Cross => {
+                let (dx, dy) = (x - 120, y - 120);
+                if dy.abs() >= dx.abs() {
+                    if dy < 0 { 0 } else { 2 }
+                } else if dx > 0 {
+                    1
+                } else {
+                    3
+                }
+            }
+        }
+    }
+}
+
+/// One page of the big wheel's round screen.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct WheelPage {
+    pub name: String,
+    pub layout: WheelLayout,
+    /// List: the sliders (label, turn left/right, press = reset).
+    /// Areas: one per area; an area that can be turned is picked by tapping it,
+    /// otherwise tapping it runs its press action.
+    pub items: Vec<KnobBinding>,
+    /// Areas: what turning does until an area is picked.
+    #[serde(default)]
+    pub turn: KnobBinding,
+    /// A tap on the wheel's screen goes to the next wheel page (instead of picking
+    /// in this one); the screen shows which one of how many.
+    #[serde(default)]
+    pub tap_next: bool,
+    /// Colour of the ring around the screen on this page; black = as set in Instellingen.
+    #[serde(default)]
+    pub ring: [u8; 3],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Page {
+    pub name: String,
+    pub keys: Vec<KeyBinding>,
+    /// Six side knobs: left top..bottom, then right top..bottom.
+    pub knobs: Vec<KnobBinding>,
+    /// Per plug-in, this page's own settings (e.g. which device); empty: its default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Profile {
+    #[serde(default)]
+    pub original_layout: bool,
+    /// CTnext's own Lightroom layout (the ready-made profile): an imported original
+    /// profile is never put into it.
+    #[serde(default)]
+    pub own_layout: bool,
+    #[serde(default)]
+    pub knob_pages: Vec<Page>,
+    #[serde(default)]
+    pub knob_defaults: BTreeMap<usize, usize>,
+    #[serde(default)]
+    pub lightroom_prepared: bool,
+    #[serde(default)]
+    pub lightroom_navigation_fixed: bool,
+    #[serde(default)]
+    pub lightroom_page: usize,
+    /// Pages of the big wheel's round screen (from the original profile).
+    #[serde(default)]
+    pub wheel_pages: Vec<WheelPage>,
+    /// Key page -> the wheel page it shows first (like the original's workspaces).
+    #[serde(default)]
+    pub wheel_defaults: BTreeMap<usize, usize>,
+    /// The wheel page shown on every key page without its own (None: the plain wheel).
+    #[serde(default)]
+    pub wheel_default: Option<usize>,
+    /// Version of the names on imported wheel pages (see lrc_layout).
+    #[serde(default)]
+    pub wheel_labels: u32,
+    /// The original profile's fixed buttons (and their Fn actions) were taken over once.
+    #[serde(default)]
+    pub fixed_imported: bool,
+    /// Held modifier keys of the original's fixed buttons were taken over once.
+    #[serde(default)]
+    pub hold_keys_imported: bool,
+    /// The two Fn buttons were linked once to the Mac's Fn key.
+    #[serde(default)]
+    pub mac_fn_linked: bool,
+    /// The imported wheel pages were made once: removing them all later keeps them gone.
+    #[serde(default)]
+    pub wheel_pages_added: bool,
+    /// Lightroom symbols were put on keys once: a picture you take away stays away.
+    #[serde(default)]
+    pub icons_added: bool,
+    pub name: String,
+    /// Name of the app this profile follows ("" = general profile).
+    pub app: String,
+    pub pages: Vec<Page>,
+    pub wheel: KnobBinding,
+    pub round: Vec<KeyBinding>,
+    pub square: Vec<KeyBinding>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    /// Set when the settings file could not be read at start-up (what happened);
+    /// never saved.
+    #[serde(skip)]
+    pub load_problem: Option<String>,
+    /// The old settings file could be neither read nor kept aside: saving over it
+    /// would lose it, so nothing is saved.
+    #[serde(skip)]
+    pub save_blocked: bool,
+    pub profiles: Vec<Profile>,
+    pub brightness: u8,
+    pub follow_front_app: bool,
+    pub auto_connect: bool,
+    pub combined_screen: bool,
+    #[serde(default)]
+    pub take_over: bool,
+    /// Following the app in front ignores these helper apps (Raycast, Spotlight...):
+    /// the profile stays as it was while they pop up.
+    #[serde(default = "yes")]
+    pub ignore_helpers: bool,
+    #[serde(default = "helper_apps")]
+    pub helper_apps: Vec<String>,
+    /// Strength of the button lamps in percent (they are very bright at full).
+    #[serde(default = "lamp_default")]
+    pub lamp_brightness: u8,
+    /// Keyboard mode, Fn+Home and Fn+Enter and the page buttons were set up once.
+    #[serde(default)]
+    pub keyboard_mode_set: bool,
+    /// The square buttons got their own colours once (Fn blue).
+    #[serde(default)]
+    pub square_colors_set: bool,
+    /// Ring around the wheel's screen: 0 rainbow, 1 page colour, 2 thin line, 3 none.
+    #[serde(default)]
+    pub wheel_ring: u8,
+    /// The app templates (Photoshop, DxO, Final Cut, browsers) were added once.
+    #[serde(default)]
+    pub templates_added: bool,
+    /// Name shown on the drawing of the console.
+    #[serde(default = "default_name")]
+    pub panel_name: String,
+    #[serde(default)]
+    pub show_in_dock: bool,
+    /// While on, the Dock icon is only shown while the main or settings window is open.
+    #[serde(default)]
+    pub dock_settings_only: bool,
+    #[serde(default)]
+    pub show_window_at_start: bool,
+    /// The Inspector was open: it opens again at the start.
+    #[serde(default)]
+    pub inspector_open: bool,
+    /// Keep the Logi Plugin Service (and the old Loupedeck app) closed, also without
+    /// the console. Off: they are left alone (to try them).
+    #[serde(default)]
+    pub keep_logi_closed: bool,
+    /// Whether the "Wat is CTnext?" help in the main window is unfolded.
+    #[serde(default = "default_true")]
+    pub help_open: bool,
+    #[serde(default)]
+    pub start_at_login: bool,
+    /// Shows connection details and the event log in the main window.
+    #[serde(default)]
+    pub advanced: bool,
+    pub last_port: Option<String>,
+    /// A short buzz on the console confirms each button press.
+    #[serde(default = "yes")]
+    pub vibrate: bool,
+    /// The language of CTnext ("" = the one of macOS; "en", "nl", …).
+    #[serde(default)]
+    pub language: String,
+    /// Under the knobs' and the wheel's names: what turning and pressing do.
+    #[serde(default = "yes")]
+    pub show_hints: bool,
+    /// Keys without a picture get a tile with two letters.
+    #[serde(default = "yes")]
+    pub letter_tiles: bool,
+    /// Per plug-in: allowed or not, and its defaults.
+    #[serde(default)]
+    pub plugins: BTreeMap<String, crate::plugins::Setup>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// 15%: chosen on the console itself (2026-11-21); full strength is glaring.
+fn lamp_default() -> u8 {
+    15
+}
+
+/// Colour of the two Fn buttons' lamps.
+pub const FN_BLUE: [u8; 3] = [0, 122, 255];
+
+/// Apps that pop up over others for a moment: no reason to switch profiles.
+pub fn helper_apps() -> Vec<String> {
+    [
+        "Raycast",
+        "Spotlight",
+        "Alfred",
+        "1Password",
+        "Wachtwoorden",
+        "Passwords",
+        "Berichtencentrum",
+        "Notification Center",
+        "NotificationCenter",
+        "Bedieningspaneel",
+        "Control Center",
+        "Control Centre",
+        "CleanShot X",
+        "Screenshot",
+        "Screenshot",
+        "loginwindow",
+        "Dock",
+        "SystemUIServer",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+fn sc(k: &str) -> Action {
+    Action::Shortcut { keys: k.into() }
+}
+
+fn key(label: &str, color: [u8; 3], action: Action) -> KeyBinding {
+    KeyBinding { label: label.into(), color, action, ..Default::default() }
+}
+
+fn knob(label: &str, left: Action, right: Action, press: Action) -> KnobBinding {
+    KnobBinding { label: label.into(), left, right, press, ..Default::default() }
+}
+
+pub const PALETTE: [[u8; 3]; 8] =
+    [[150, 60, 230], [40, 140, 255], [30, 200, 140], [250, 180, 40], [255, 90, 80], [240, 90, 200], [90, 210, 230], [200, 200, 200]];

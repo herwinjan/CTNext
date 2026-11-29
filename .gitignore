@@ -1,0 +1,15 @@
+# bouwresultaten
+app/target/
+.DS_Store
+
+# werkbestanden van de Craft-/Claude-sessie, geen projectcode
+agent-session.jsonl
+transcript.json
+feed.json
+usage.json
+craft.json
+build-activity.log
+investigation.cany
+inbox/
+checks/
+pinned/

@@ -1,0 +1,1095 @@
+{
+ "$type": "made-up",
+ "displayName": "Example",
+ "nativePluginName": "Lightroom",
+ "layout": {
+  "layoutModes": [
+   {
+    "modeName": "loupe",
+    "touchPages": [
+     {
+      "$type": "p",
+      "name": "touch-extra",
+      "displayName": "Extra Page",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeTouchPage___loupe|ws-basic|touch-basic",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeTouchPage___masking|ws-mask|touch-mask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___SomethingNewerThanCTnext",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ApplyDevelopPreset___User Presets\\Example.lrtemplate",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___AutoSettings",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___AutoWhiteBalance",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RotateLeft",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RotateRight",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___EditInPhotoshop",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___FullScreen",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeEncoderPage___loupe|ws-basic|knobs-colour",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     },
+     {
+      "$type": "p",
+      "name": "touch-colour",
+      "displayName": "Color Adj. Page",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ToggleColorMode",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeTouchPage___loupe|ws-basic|touch-extra",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeWheelPage___loupe|ws-colour|wheel-rating",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RatingColor1",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RatingColor2",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RatingColor3",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RatingColor4",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___Rating0",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___Rating1",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___Rating3",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___Rating5",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CycleInfoDisplay",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     },
+     {
+      "$type": "p",
+      "name": "touch-basic",
+      "displayName": "Basic Adj. Page",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CreateVirtualCopies",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-tools",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-vignette",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeTouchPage___loupe|ws-basic|touch-extra",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ActivateDevelopTool___dust",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___PasteFromPrevious",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CopyDevelopSettings",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___PasteDevelopSettings",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ActivateDevelopTool___crop",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ActivateDevelopTool___localized",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ActivateDevelopTool___circularGradient",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@Macro___macro-last",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "encoderPages": [
+     {
+      "$type": "p",
+      "name": "knobs-tone",
+      "displayName": "Tone Dials",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetTemperature",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Temperature",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetExposure",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Exposure",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetContrast",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Contrast",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetHighlights",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Highlights",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetShadows",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Shadows",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetTexture",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Texture",
+        "fnRotateAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     },
+     {
+      "$type": "p",
+      "name": "knobs-colour",
+      "displayName": "Colour Dials",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetTint",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Tint",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetVibrance",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Vibrance",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetSaturation",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Saturation",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetWhites",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Whites",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetBlacks",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Blacks",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeTouchPage___loupe|ws-basic|touch-extra",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___Clarity",
+        "fnRotateAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "wheelPages": [
+     {
+      "name": "wheel-tools",
+      "displayName": "Tools Wheel",
+      "description": null,
+      "templateName": "WheelToolGeneric2x2Cross",
+      "parameters": {
+       "adjustment": "$Lightroom___MoveToNextOrPreviousPhoto",
+       "actions": "$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-vignette,$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-rating,$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-clock,$@Generic___@ChangeWheelPage___loupe|ws-basic|wheel-vignette"
+      }
+     },
+     {
+      "name": "wheel-vignette",
+      "displayName": "Vignette Wheel",
+      "description": null,
+      "templateName": "WheelToolGenericList",
+      "parameters": {
+       "adjustment": "$Lightroom___PostCropVignetteAmount",
+       "actions": "$Lightroom___PostCropVignetteStyle,$Lightroom___PostCropVignetteAmount,$Lightroom___PostCropVignetteMidpoint,$Lightroom___PostCropVignetteRoundness,$Lightroom___PostCropVignetteFeather"
+      }
+     },
+     {
+      "name": "wheel-rating",
+      "displayName": "Rating Wheel",
+      "description": null,
+      "templateName": "WheelToolGeneric3x1Horizontal",
+      "parameters": {
+       "adjustment": "$Lightroom___MoveToNextOrPreviousPhoto",
+       "actions": "$Lightroom___CycleInfoDisplay,$Lightroom___RatingStar2,$Lightroom___RatingStar3"
+      }
+     },
+     {
+      "name": "wheel-clock",
+      "displayName": "Clock",
+      "description": null,
+      "templateName": "WheelToolAnalogClock",
+      "parameters": {
+       "adjustment": "",
+       "actions": ""
+      }
+     }
+    ],
+    "workspaces": [
+     {
+      "name": "ws-basic",
+      "displayName": "Basic",
+      "description": null,
+      "touchPageNames": [
+       "touch-basic",
+       "touch-extra"
+      ],
+      "encoderPageNames": [
+       "knobs-tone",
+       "knobs-colour"
+      ],
+      "wheelPageNames": [
+       "wheel-tools",
+       "wheel-vignette"
+      ],
+      "activationActions": []
+     },
+     {
+      "name": "ws-colour",
+      "displayName": "Colour",
+      "description": null,
+      "touchPageNames": [
+       "touch-colour"
+      ],
+      "encoderPageNames": [
+       "knobs-colour"
+      ],
+      "wheelPageNames": [
+       "wheel-rating"
+      ],
+      "activationActions": []
+     }
+    ]
+   },
+   {
+    "modeName": "crop",
+    "touchPages": [
+     {
+      "$type": "p",
+      "name": "touch-crop",
+      "displayName": "Crop Page",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___MoveToPreviousPhoto",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___MoveToNextPhoto",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetCrop",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CropApplyCrop",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ToggleCropAspectRatio",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CycleCropGridOverlay",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___SetCropAspectRatio___16:9",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___SetCropAspectRatio___2:3",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "encoderPages": [
+     {
+      "$type": "p",
+      "name": "knobs-crop",
+      "displayName": "Crop Dials",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetCropAreaSize",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___ChangeCropAreaSize",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___RotateCropAreaSome",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "wheelPages": [
+     {
+      "name": "wheel-crop",
+      "displayName": "Crop Wheel",
+      "description": null,
+      "templateName": "WheelToolGeneric2x1Vertical",
+      "parameters": {
+       "adjustment": "",
+       "actions": "$Lightroom___RotateCropAreaSome,$Lightroom___ChangeCropAreaSize"
+      }
+     }
+    ],
+    "workspaces": [
+     {
+      "name": "ws-crop",
+      "displayName": "Crop",
+      "description": null,
+      "touchPageNames": [
+       "touch-crop"
+      ],
+      "encoderPageNames": [
+       "knobs-crop"
+      ],
+      "wheelPageNames": [
+       "wheel-crop"
+      ],
+      "activationActions": []
+     }
+    ]
+   },
+   {
+    "modeName": "library",
+    "touchPages": [
+     {
+      "$type": "p",
+      "name": "touch-pick",
+      "displayName": "Pick Page",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___RatingFilter2",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ColorFilter2",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___FlagFilter___flagged",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___FlagFilter___rejected",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___TogglePickFlag",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ToggleRejectFlag",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___LibraryGridView",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___LibraryLoupeView",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ImportPhotos",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___DeleteRejectedPhotos",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ExportWithPreset___User Presets\\Example.lrtemplate",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeMode___loupe",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "encoderPages": [
+     {
+      "$type": "p",
+      "name": "knobs-quick",
+      "displayName": "Quick Dials",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___QuickDevelopAdjustImage___Exposure",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___QuickDevelopAdjustImage___Clarity",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___QuickDevelopAdjustWhiteBalance___Temperature",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___ChangeThumbnailSize",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null,
+        "rotateAction": "$@Generic___@None",
+        "fnRotateAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "wheelPages": [],
+    "workspaces": [
+     {
+      "name": "ws-library",
+      "displayName": "Library",
+      "description": null,
+      "touchPageNames": [
+       "touch-pick"
+      ],
+      "encoderPageNames": [
+       "knobs-quick"
+      ],
+      "wheelPageNames": [],
+      "activationActions": []
+     }
+    ]
+   },
+   {
+    "modeName": "masking",
+    "touchPages": [
+     {
+      "$type": "p",
+      "name": "touch-mask",
+      "displayName": "Masking",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@ChangeWheelPage___masking|ws-mask|wheel-brush",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___DeleteActiveMask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___DeleteActiveMaskTool",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___InvertMask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___SelectSubject",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___SelectSky",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___#DynamicFolder___DynamicFolder#Loupedeck.CommandFolders.LightroomAddToMaskCommandFolder",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___#DynamicFolder___DynamicFolder#Loupedeck.CommandFolders.LightroomSubsctractMaskingCommandFolder",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CreateBrushMask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CreateLinearGradientMask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___CreateRadialGradientMask",
+        "fnPressAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$@Generic___@None",
+        "fnPressAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "encoderPages": [
+     {
+      "$type": "p",
+      "name": "knobs-local",
+      "displayName": "Local Dials",
+      "description": null,
+      "controls": [
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedTemperature",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedTemperature",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedExposure",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedExposure",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedContrast",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedContrast",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedHighlights",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedHighlights",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedShadows",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedShadows",
+        "fnRotateAction": null
+       },
+       {
+        "$type": "c",
+        "pressAction": "$Lightroom___ResetLocalizedTexture",
+        "fnPressAction": null,
+        "rotateAction": "$Lightroom___LocalizedTexture",
+        "fnRotateAction": null
+       }
+      ],
+      "dynamicPageName": null,
+      "dynamicPagePluginName": null,
+      "dynamicPageNumber": 0
+     }
+    ],
+    "wheelPages": [
+     {
+      "name": "wheel-brush",
+      "displayName": "Brush Wheel",
+      "description": null,
+      "templateName": "WheelToolGeneric2x1Vertical",
+      "parameters": {
+       "adjustment": "",
+       "actions": "$Lightroom___AdjustmentBrushFeatherSize,$Lightroom___AdjustmentBrushSize"
+      }
+     }
+    ],
+    "workspaces": [
+     {
+      "name": "ws-mask",
+      "displayName": "Masking",
+      "description": null,
+      "touchPageNames": [
+       "touch-mask"
+      ],
+      "encoderPageNames": [
+       "knobs-local"
+      ],
+      "wheelPageNames": [
+       "wheel-brush"
+      ],
+      "activationActions": []
+     }
+    ]
+   }
+  ],
+  "roundPage": {
+   "$type": "p",
+   "name": "round",
+   "displayName": "",
+   "description": null,
+   "controls": [
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ChangeWorkspace___library|ws-library",
+     "fnPressAction": "$@Generic___@ChangeWorkspace___loupe|ws-colour"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ChangeWorkspace___loupe|ws-basic",
+     "fnPressAction": null
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ChangeWorkspace___loupe|ws-colour",
+     "fnPressAction": null
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ProfileAction___hold-alt",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ChangeWorkspace___crop|ws-crop",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ProfileAction___space",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___ToggleBeforeOnly",
+     "fnPressAction": "$Lightroom___TogglePanels"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ChangeWorkspace___masking|ws-mask",
+     "fnPressAction": "$@Generic___@Macro___macro-last"
+    }
+   ],
+   "dynamicPageName": null,
+   "dynamicPagePluginName": null,
+   "dynamicPageNumber": 0
+  },
+  "squarePage": {
+   "$type": "p",
+   "name": "square",
+   "displayName": "",
+   "description": null,
+   "controls": [
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@None",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___Undo",
+     "fnPressAction": "$Lightroom___Redo"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@None",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___Keyboard: Enter",
+     "fnPressAction": "$Lightroom___Keyboard: Escape"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___OpenExportDialog",
+     "fnPressAction": "$Lightroom___ExportWithPrevious"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@None",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@ProfileAction___save",
+     "fnPressAction": "$Lightroom___SelectAll"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___SelectLeft",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$@Generic___@None",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___DeselectOtherPhotos",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___SelectRight",
+     "fnPressAction": "$@Generic___@None"
+    },
+    {
+     "$type": "c",
+     "pressAction": "$Lightroom___ToggleZoomView",
+     "fnPressAction": "$Lightroom___CycleInfoDisplay"
+    }
+   ],
+   "dynamicPageName": null,
+   "dynamicPagePluginName": null,
+   "dynamicPageNumber": 0
+  }
+ },
+ "macroCommands": [
+  {
+   "isCommand": true,
+   "name": "macro-last",
+   "displayName": "Last photo,\\nthen Extra",
+   "description": null,
+   "groupName": "General",
+   "superGroupName": "@macro",
+   "supportedOs": "All",
+   "supportedModes": [
+    "loupe",
+    "library"
+   ],
+   "showAsSingleAction": false,
+   "actionEditorCommands": [
+    {
+     "name": "step-end",
+     "templateName": "$@Generic___@KeyboardKey",
+     "actionParameters": {
+      "keyboardKey": "ArrowRight___1043___ArrowRight___"
+     }
+    }
+   ],
+   "isMultiState": false,
+   "actions": [
+    "$Lightroom___SelectNone",
+    "$@Generic___@Sleep___300",
+    "step-end",
+    "$@Generic___@ChangeTouchPage___loupe|ws-basic|touch-extra"
+   ]
+  }
+ ],
+ "profileActions": [
+  {
+   "isCommand": true,
+   "name": "$@Generic___@ProfileAction___hold-alt",
+   "templateActionName": "$@Generic___@KeyboardKey",
+   "actionParameters": {
+    "parameters": {
+     "keyboardKey": "AltOrOption+None___1043___Opt___"
+    },
+    "count": 1
+   },
+   "displayName": "Modifier: (Left Alt)",
+   "description": "",
+   "groupName": "Keyboard",
+   "superGroupName": "@macro",
+   "isProfileAction": true,
+   "isMultiState": false,
+   "isResetCommand": false,
+   "adjustmentName": null,
+   "states": null
+  },
+  {
+   "isCommand": true,
+   "name": "$@Generic___@ProfileAction___space",
+   "templateActionName": "$@Generic___@KeyboardKey",
+   "actionParameters": {
+    "parameters": {
+     "keyboardKey": "Space___1043___Space___"
+    },
+    "count": 1
+   },
+   "displayName": "Key: (Space)",
+   "description": "",
+   "groupName": "Keyboard",
+   "superGroupName": "@macro",
+   "isProfileAction": true,
+   "isMultiState": false,
+   "isResetCommand": false,
+   "adjustmentName": null,
+   "states": null
+  },
+  {
+   "isCommand": true,
+   "name": "$@Generic___@ProfileAction___save",
+   "templateActionName": "$@Generic___@KeyboardKey",
+   "actionParameters": {
+    "parameters": {
+     "keyboardKey": "ControlOrCommand+KeyS___1043___Cmd+S___"
+    },
+    "count": 1
+   },
+   "displayName": "Key: (Cmd+S)",
+   "description": "",
+   "groupName": "Keyboard",
+   "superGroupName": "@macro",
+   "isProfileAction": true,
+   "isMultiState": false,
+   "isResetCommand": false,
+   "adjustmentName": null,
+   "states": null
+  }
+ ]
+}

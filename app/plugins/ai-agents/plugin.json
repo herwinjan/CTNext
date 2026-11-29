@@ -1,0 +1,28 @@
+{
+  "id": "ai-agents",
+  "name": "AI agents",
+  "version": "1.0.4",
+  "author": "CTnext",
+  "description": "Shows whether your AI coding agents (Claude Code, Codex) are working, done, or waiting for your answer, and gives a short buzz when one needs you. Set it up once in Terminal: /Applications/CTnext.app/Contents/Resources/plugins/ai-agents/ai-agents setup",
+  "program": "ai-agents",
+  "protocol": 1,
+  "permissions": ["buzz", "background"],
+  "actions": [
+    { "id": "status", "name": "Agent status", "shows": true,
+      "description": "Shows which agent needs you: green is done, red waits for you, blue is working. It stays until the agent goes on or its session ends.",
+      "params": [ { "id": "agent", "name": "Which", "type": "choice", "default": "all",
+        "options": [ { "value": "all", "label": "All agents" }, { "value": "claude", "label": "Claude Code" }, { "value": "codex", "label": "Codex" } ] } ] }
+  ],
+  "translations": {
+    "nl": {
+      "Shows whether your AI coding agents (Claude Code, Codex) are working, done, or waiting for your answer, and gives a short buzz when one needs you. Set it up once in Terminal: /Applications/CTnext.app/Contents/Resources/plugins/ai-agents/ai-agents setup": "Toont of je AI-agents (Claude Code, Codex) bezig zijn, klaar zijn of op je antwoord wachten, en geeft een korte trilling als er een je nodig heeft. Stel het één keer in via Terminal: /Applications/CTnext.app/Contents/Resources/plugins/ai-agents/ai-agents setup",
+      "AI agents": "AI-agents",
+      "Agent status": "Status van de agents",
+      "Shows which agent needs you: green is done, red waits for you, blue is working. It stays until the agent goes on or its session ends.": "Toont welke agent je nodig heeft: groen is klaar, rood wacht op jou, blauw is bezig. Dat blijft staan tot de agent verdergaat of zijn sessie eindigt.",
+      "Which": "Welke",
+      "All agents": "Alle agents",
+      "Claude Code": "Claude Code",
+      "Codex": "Codex"
+    }
+  }
+}

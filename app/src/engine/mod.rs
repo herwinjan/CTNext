@@ -1,0 +1,1130 @@
+//! The console worker: runs on its own thread so knobs, buttons and screens
+//! keep working while the CTnext window is hidden behind other apps
+//! (macOS stops drawing covered windows, so the window can't do this job).
+
+use crate::actions;
+use crate::config::{Action, KnobBinding, Page, Profile};
+use crate::device::{DeviceCmd, DeviceMsg};
+use crate::protocol::{self, Control, InputEvent};
+use crate::render::{self, Canvas, Renderer};
+use crate::util::LockExt;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+mod input;
+use input::*;
+mod worker;
+pub use worker::*;
+#[cfg(test)]
+mod tests;
+
+/// State shared by the window and the worker.
+pub struct Live {
+    /// The window with the drawing of the console is on screen (plug-in values are kept
+    /// up to date for it too, also without a console).
+    pub drawing_shown: bool,
+    pub profiles: Vec<Profile>,
+    pub profile: usize,
+    pub page: usize,
+    pub knob_page: usize,
+    pub combined: bool,
+    pub brightness: u8,
+    pub follow: bool,
+    /// "Advanced view" is on: traces for finding faults go to the log too.
+    pub trace: bool,
+    pub pressed: HashSet<Control>,
+    /// The button that holds the Mac's Fn key down, if any.
+    pub fn_held_by: Option<Control>,
+    /// When the Fn button went down, and whether anything else was used meanwhile.
+    pub fn_down_at: Option<Instant>,
+    pub fn_combined: bool,
+    /// A button doing its Fn action now (the Mac's Fn is let go meanwhile).
+    pub fn_action_by: Option<Control>,
+    /// Buttons holding a modifier key down ("Toets vasthouden").
+    pub holding: HashMap<Control, String>,
+    pub flash: HashMap<Control, Instant>,
+    pub touches: HashMap<u8, (u16, u16, usize, usize)>,
+    /// When each touch began (for the tap log).
+    pub touch_began: HashMap<u8, Instant>,
+    /// The last tap on each touch key, and the key last tapped with what it showed
+    /// then: its changes in the next seconds go to the log (to find double taps).
+    pub last_tap: HashMap<usize, Instant>,
+    pub tap_trace: Option<(usize, Instant, String)>,
+    pub knob_rot: [f32; 7],
+    pub wheel_note: (String, String),
+    /// Picture shown on the wheel with the note (file, white).
+    pub wheel_icon: (String, bool),
+    pub serial: Option<String>,
+    pub version: Option<String>,
+    pub logs: Vec<String>,
+    pub generation: u64,
+    pub settings_changed: bool,
+    /// A short buzz confirms each button press (setting "Trilletje bij knopdruk").
+    pub vibrate: bool,
+    /// A Lightroom tool is open (crop, masking, spot removal...): its own pages
+    /// and, for crop and masking, its own wheel.
+    pub crop: Option<ToolMode>,
+    /// The wheel page on the big wheel (None: the profile's plain wheel).
+    pub wheel_page: Option<usize>,
+    /// On that page: the chosen slider (list) or the picked area (areas).
+    pub wheel_item: Option<usize>,
+    /// A finger is on the wheel screen: where and when it came down, and whether
+    /// the wheel was turned meanwhile (then it was no tap).
+    pub wheel_touch: Option<(u16, u16, Instant, bool)>,
+    /// Ring around the wheel's screen (setting, see Config::wheel_ring).
+    pub wheel_ring: u8,
+    /// Apps that never switch the profile (empty: the option is off).
+    pub ignored_apps: Vec<String>,
+    /// Strength of the button lamps in percent.
+    pub lamp_brightness: u8,
+    /// Keyboard mode: held by this button, or locked on (Fn + keyboard button).
+    pub keyboard_held: Option<Control>,
+    pub keyboard_locked: bool,
+    /// The control last used on the console, counted (the window selects it to edit).
+    pub last_used: Option<(Control, u64)>,
+    /// Where "Terug" goes: (profile, page) before each move made on the console.
+    pub back: Vec<(usize, usize)>,
+    /// Why this profile is on (shown in the window's title strip).
+    pub why: String,
+    /// The app in front as last reported (in order with the console's input).
+    pub front: Option<actions::FrontApp>,
+    /// Recent ghost touches of the wheel screen: (x, y, when).
+    ghost_spots: Vec<(u16, u16, Instant)>,
+    /// Show what knobs and the wheel do under their names (setting).
+    pub show_hints: bool,
+    /// Letter tiles on keys without a picture (setting).
+    pub letter_tiles: bool,
+}
+
+/// What 1-8 do in keyboard mode: the keys printed under them.
+fn keyboard_key(round: u8) -> Action {
+    let key = |k: &str| Action::Shortcut { keys: k.into() };
+    let hold = |k: &str| Action::HoldKey { key: k.into() };
+    match round {
+        0 => key("tab"),
+        1 => hold("shift"),
+        2 => hold("ctrl"),
+        3 => hold("alt"),
+        4 => hold("cmd"),
+        5 => key("space"),
+        6 => key("forwarddelete"),
+        _ => key("delete"),
+    }
+}
+
+/// Square buttons that are dark and do nothing in keyboard mode: Undo, Save, E.
+fn dark_in_keyboard_mode(square: u8) -> bool {
+    matches!(square, 2 | 3 | 11)
+}
+
+/// In keyboard mode A-D are the arrows printed on them (unlike the original console,
+/// where they rest).
+fn keyboard_arrow(square: u8) -> Option<Action> {
+    let key = match square {
+        6 => "up",
+        7 => "down",
+        8 => "left",
+        9 => "right",
+        _ => return None,
+    };
+    Some(Action::Shortcut { keys: key.into() })
+}
+
+/// A Lightroom tool mode, as the original's layout modes: the keys and knobs jump to
+/// the tool's pages, and two tools have a two-part wheel (tap a half or press the
+/// wheel to switch): crop ("Adjust Crop Wheel": straighten / size) and masking
+/// ("Brush Wheel": feather / brush size).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolMode {
+    /// Lightroom's name of the tool: crop, masking, dust...
+    pub tool: String,
+    /// The chosen half of the two-part wheel (0 = top).
+    pub half: usize,
+    pub angle: Option<f32>,
+    /// Pages to return to when the tool closes.
+    pub back: Option<(usize, usize)>,
+}
+
+/// Start of the imported page names for a tool Lightroom reports, from the original
+/// profile's layout modes (crop, dust, redeye, upright, white_balance,
+/// defringe_color, hue_target, masking).
+pub fn tool_pages(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "crop" => "Crop Overlay · ",
+        "masking" | "localized" | "gradient" | "circularGradient" => "Masking · ",
+        "dust" | "remove" => "Remove · ",
+        "redeye" => "Red Eye Correction · ",
+        "upright" => "Guided Upright · ",
+        "white_balance" | "whiteBalance" | "wb" => "White Balance Selector · ",
+        "defringe_color" | "defringe" => "Fringe Color Selector · ",
+        "hue_target" | "targetedAdjustment" => "Target Adjustment · ",
+        _ => return None,
+    })
+}
+
+/// What each half of a tool's wheel does when turned one step to the right or left.
+fn wheel_half(tool: &str, half: usize, right: bool, fast: bool) -> Option<Action> {
+    let step = if fast { 2 } else { 1 } * if right { 1 } else { -1 };
+    Some(match (tool, half) {
+        ("crop", 0) => Action::Lightroom { parameter: "CropRotate".into(), direction: step },
+        ("crop", _) => Action::Lightroom { parameter: "CropSize".into(), direction: step },
+        // Lightroom's own brush keys: shift+] / shift+[ feather, ] / [ size.
+        ("masking", 0) => Action::Shortcut { keys: if right { "shift+]" } else { "shift+[" }.into() },
+        ("masking", _) => Action::Shortcut { keys: if right { "]" } else { "[" }.into() },
+        _ => return None,
+    })
+}
+
+fn wheel_titles(tool: &str) -> Option<[&'static str; 2]> {
+    match tool {
+        "crop" => Some([t!("Rotate"), t!("Size")]),
+        "masking" => Some([t!("Feather"), t!("Brush")]),
+        _ => None,
+    }
+}
+
+/// A key combination as short as it gets on the console: "Cmd+Z", "←" (the console's
+/// font has no ⌘ or ⇧).
+fn short_keys(keys: &str) -> String {
+    keys.split('+')
+        .map(|k| match k.trim().to_lowercase().as_str() {
+            "cmd" | "command" => "Cmd".to_string(),
+            "shift" => "Shift".into(),
+            "alt" | "option" | "opt" => "Alt".into(),
+            "ctrl" | "control" => "Ctrl".into(),
+            "left" => "←".into(),
+            "right" => "→".into(),
+            "up" => "↑".into(),
+            "down" => "↓".into(),
+            "return" | "enter" => "Enter".into(),
+            "escape" | "esc" => "Esc".into(),
+            "delete" | "backspace" => t!("Bksp").into(),
+            "forwarddelete" | "del" => "Del".into(),
+            "space" => t!("Space").into(),
+            "tab" => "Tab".into(),
+            "" => "+".into(),
+            k => k.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// What a knob does, as short as possible: turning (only when it are keys) and
+/// pressing ("●"). Lines that are too long for the screen are left out when drawn.
+fn knob_hint(k: &KnobBinding) -> String {
+    let mut lines = Vec::new();
+    if let (Action::Shortcut { keys: l }, Action::Shortcut { keys: r }) = (&k.left, &k.right) {
+        let (l, r) = (short_keys(l), short_keys(r));
+        // the same modifiers on both sides are said once: "Cmd -/="
+        let lp = l.rfind('+').map(|i| &l[..i]);
+        let rp = r.rfind('+').map(|i| &r[..i]);
+        lines.push(match (lp, rp) {
+            (Some(a), Some(b)) if a == b && l.len() > a.len() + 1 && r.len() > b.len() + 1 => format!("{a} {}/{}", &l[a.len() + 1..], &r[b.len() + 1..]),
+            _ => format!("{l}/{r}"),
+        });
+    }
+    let press = match &k.press {
+        Action::Shortcut { keys } => Some(short_keys(keys)),
+        Action::Lightroom { direction: 0, parameter } if !crate::lightroom::is_command(parameter) => Some(t!("reset").into()),
+        Action::Mute => Some(t!("mute").into()),
+        _ => None,
+    };
+    if let Some(p) = press {
+        lines.push(format!("● {p}"));
+    }
+    lines.join("\n")
+}
+
+/// The round screen for a wheel page.
+/// `values`: per item a plug-in's value to show under its name ("" for none).
+/// The symbols that stand for play and pause: a key with one of them (or none)
+/// takes the one a plug-in gives for the state, so ▶ and ⏸ say what a press does.
+const STATE_SYMBOLS: [&str; 3] = ["tabler:player-play", "tabler:player-pause", "tabler:player-stop"];
+
+/// The picture a plug-in key shows, and whether it is drawn white: the plug-in's
+/// symbol for the state when the key has none of its own or one of the same kind.
+fn state_icon<'a>(own: &'a str, tint: bool, f: &'a crate::plugins::Face) -> (&'a str, bool) {
+    let Some(icon) = f.icon.as_deref() else { return (own, tint) };
+    let modern = crate::symbols::modernise(own);
+    let own_kind = modern.as_deref().unwrap_or(own);
+    if own.is_empty() {
+        (icon, true)
+    } else if STATE_SYMBOLS.contains(&own_kind) {
+        (icon, tint)
+    } else {
+        (own, tint)
+    }
+}
+
+fn wheel_page_canvas(r: &Renderer, wp: &crate::config::WheelPage, item: Option<usize>, rotation: f32, values: &[String]) -> Canvas {
+    let with_value = |i: usize| -> String {
+        let label = wp.items.get(i).map(|b| b.label.as_str()).unwrap_or("");
+        match values.get(i).map(String::as_str).unwrap_or("") {
+            "" => label.to_string(),
+            v if label.is_empty() => v.to_string(),
+            v => format!("{label}\n{v}"),
+        }
+    };
+    use crate::config::WheelLayout;
+    match wp.layout {
+        WheelLayout::Clock => return r.wheel_clock(&crate::util::clock::Local::now(), rotation),
+        WheelLayout::Info => return r.wheel_info(&crate::util::clock::Local::now(), rotation),
+        _ => {}
+    }
+    if wp.layout == WheelLayout::List {
+        let n = wp.items.len();
+        let i = item.unwrap_or(0).min(n.saturating_sub(1));
+        if n == 0 {
+            return r.wheel(&wp.name, "", rotation, "", false);
+        }
+        // a value goes in the line under it
+        let label = wp.items.get(i).map(|b| b.label.as_str()).unwrap_or("");
+        let under = match values.get(i).map(String::as_str).unwrap_or("") {
+            "" => format!("{} · {}/{}", wp.name, i + 1, n),
+            v => v.replace('\n', " · "),
+        };
+        return r.wheel_list(label, &under, rotation);
+    }
+    let labels: Vec<String> = (0..wp.layout.zones()).map(with_value).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    r.wheel_zones(wp.layout, &labels, item, rotation)
+}
+
+/// Waveform the console plays for a press: effect 1, a short firm click
+/// (the console's vibration command 0x1B takes one waveform number).
+pub const PRESS_BUZZ: u8 = 1;
+
+/// The colour of a key that shows a plug-in's state. `own`: the colour you chose;
+/// `cover`: a picture lies over it.
+fn face_color(own: [u8; 3], face: &crate::plugins::Face, cover: bool) -> [u8; 3] {
+    // can't reach it: what it last said no longer counts, so its own colour, dimmed
+    if face.problem.is_some() {
+        return render::darken(own, 0.4);
+    }
+    let color = face.tone.map_or(own, crate::plugins::Tone::color);
+    if face.on == Some(false) && !cover { render::darken(color, 0.4) } else { color }
+}
+
+impl Live {
+    /// What a touch key shows now, in words: its plug-in state (for the tap log).
+    fn key_state(&self, k: usize) -> String {
+        let Some(f) = crate::plugins::face(&format!("k{k}")) else { return "—".into() };
+        let mut parts = Vec::new();
+        match f.icon.as_deref() {
+            Some("tabler:player-pause") => parts.push("⏸ (plays)".to_string()),
+            Some("tabler:player-play") => parts.push("▶ (stopped)".to_string()),
+            Some(i) => parts.push(i.to_string()),
+            None => {}
+        }
+        if !f.text.is_empty() {
+            parts.push(format!("\"{}\"", f.text.replace('\n', " / ")));
+        }
+        if let Some(on) = f.on {
+            parts.push(if on { "on".into() } else { "off".into() });
+        }
+        if let Some(t) = f.tone {
+            parts.push(format!("{t:?}").to_lowercase());
+        }
+        if let Some(p) = f.problem {
+            parts.push(format!("problem: {p}"));
+        }
+        if parts.is_empty() { "—".into() } else { parts.join(", ") }
+    }
+
+    /// A tap on touch key k in the log: how long, how soon after the last one, what
+    /// it does and what the key showed; its changes after it follow (trace_tap_result).
+    fn log_tap(&mut self, k: usize, a: &Action, held: Option<Duration>, id: u8, now: Instant) {
+        let held = held.map(|d| format!("{} ms", d.as_millis())).unwrap_or_else(|| "?".into());
+        let since = self
+            .last_tap
+            .insert(k, now)
+            .map(|t| now.saturating_duration_since(t))
+            .filter(|d| *d < Duration::from_secs(10))
+            .map(|d| format!(", {} ms after the previous tap", d.as_millis()))
+            .unwrap_or_default();
+        let state = self.key_state(k);
+        let expected = match crate::plugins::face(&format!("k{k}")).and_then(|f| f.icon) {
+            Some(i) if i == "tabler:player-pause" => " → expected: pause",
+            Some(i) if i == "tabler:player-play" => " → expected: play",
+            _ => "",
+        };
+        self.logs.push(format!("Tap key {} (touch {id}, held {held}{since}): {} | shows: {state}{expected}", k + 1, a.describe()));
+        self.tap_trace = Some((k, now, state));
+    }
+
+    /// After a tap: each change the plug-in reports for that key, for 10 seconds.
+    fn trace_tap_result(&mut self) {
+        let Some((k, at, before)) = self.tap_trace.clone() else { return };
+        let after = at.elapsed();
+        if after > Duration::from_secs(10) {
+            self.tap_trace = None;
+            return;
+        }
+        let now = self.key_state(k);
+        if now != before {
+            self.logs.push(format!("Key {} {} ms after the tap: {now}", k + 1, after.as_millis()));
+            self.tap_trace = Some((k, at, now));
+        }
+    }
+
+    pub fn new(profiles: Vec<Profile>, brightness: u8, combined: bool, follow: bool) -> Live {
+        let page =
+            profiles.first().filter(|p| crate::lightroom::is_classic(&p.app)).map(|p| p.lightroom_page.min(p.pages.len().saturating_sub(1))).unwrap_or(0);
+        let knob_page = profiles[0].default_knobs(page);
+        Live {
+            drawing_shown: false,
+            profiles,
+            profile: 0,
+            page,
+            knob_page,
+            combined,
+            brightness,
+            follow,
+            trace: false,
+            pressed: HashSet::new(),
+            fn_held_by: None,
+            fn_down_at: None,
+            fn_combined: false,
+            fn_action_by: None,
+            holding: HashMap::new(),
+            flash: HashMap::new(),
+            touches: HashMap::new(),
+            touch_began: HashMap::new(),
+            last_tap: HashMap::new(),
+            tap_trace: None,
+            knob_rot: [0.0; 7],
+            wheel_note: (String::new(), String::new()),
+            wheel_icon: (String::new(), false),
+            serial: None,
+            version: None,
+            logs: Vec::new(),
+            generation: 1,
+            settings_changed: false,
+            vibrate: true,
+            crop: None,
+            wheel_page: None,
+            wheel_item: None,
+            wheel_touch: None,
+            wheel_ring: 0,
+            ignored_apps: Vec::new(),
+            lamp_brightness: 100,
+            keyboard_held: None,
+            keyboard_locked: false,
+            last_used: None,
+            back: Vec::new(),
+            why: String::new(),
+            front: None,
+            ghost_spots: Vec::new(),
+            show_hints: false,
+            letter_tiles: false,
+        }
+        .with_wheel_for_page()
+    }
+
+    /// Shows the wheel page that belongs to the current key page.
+    fn with_wheel_for_page(mut self) -> Live {
+        self.show_wheel_page(self.prof().default_wheel(self.page));
+        self
+    }
+
+    /// Switches the big wheel to a wheel page (None: the plain wheel).
+    pub fn show_wheel_page(&mut self, page: Option<usize>) {
+        let page = page.filter(|p| *p < self.prof().wheel_pages.len());
+        self.wheel_page = page;
+        // a list starts on its first slider, areas on "nothing picked"
+        self.wheel_item = page.and_then(|p| {
+            let wp = &self.prof().wheel_pages[p];
+            (wp.layout == crate::config::WheelLayout::List && !wp.items.is_empty()).then_some(0)
+        });
+    }
+
+    pub fn cur_wheel_page(&self) -> Option<&crate::config::WheelPage> {
+        self.wheel_page.and_then(|p| self.prof().wheel_pages.get(p))
+    }
+
+    pub fn prof(&self) -> &Profile {
+        &self.profiles[self.profile.min(self.profiles.len() - 1)]
+    }
+
+    pub fn cur_page(&self) -> &Page {
+        let p = self.prof();
+        &p.pages[self.page.min(p.pages.len() - 1)]
+    }
+
+    pub fn knob_page(&self) -> &Page {
+        &self.prof().knob_pages()[self.knob_page.min(self.prof().knob_pages().len() - 1)]
+    }
+
+    /// Horizontal swipes change keys; vertical swipes change both knob strips.
+    pub fn swipe(&mut self, dx: f32, dy: f32) -> bool {
+        if dx.abs().max(dy.abs()) < 30.0 {
+            return false;
+        }
+        let vertical = dy.abs() > dx.abs();
+        let current = if vertical { self.knob_page } else { self.page };
+        let delta = if (if vertical { dy } else { dx }) < 0.0 { 1 } else { -1 };
+        let count = if vertical { self.prof().knob_pages().len() } else { self.prof().pages.len() };
+        let next = (current as isize + delta).clamp(0, count as isize - 1) as usize;
+        if next == current {
+            return false;
+        }
+        if vertical {
+            self.knob_page = next;
+            self.wheel_note = (self.knob_page().name.clone(), format!("draaiknoppen {}", next + 1));
+            self.wheel_icon = Default::default();
+        } else {
+            // Swiping the keys leaves the knob bank in place.
+            let bank = self.knob_page;
+            self.set_page(next);
+            self.knob_page = bank;
+        }
+        true
+    }
+
+    /// Returns true when the page actually changed.
+    pub fn set_page(&mut self, p: usize) -> bool {
+        let n = self.prof().pages.len();
+        let p = p.min(n - 1);
+        if p == self.page {
+            return false;
+        }
+        self.page = p;
+        self.knob_page = self.prof().default_knobs(p);
+        // like the original's workspaces: each page brings its own wheel page
+        if !self.prof().wheel_pages.is_empty() {
+            self.show_wheel_page(self.prof().default_wheel(p));
+        }
+        let name = self.cur_page().name.clone();
+        self.wheel_note = (name, t!("page {p0} of {p1}", p0 = p + 1, p1 = n));
+        self.wheel_icon = Default::default();
+        true
+    }
+
+    pub fn set_profile(&mut self, i: usize) -> bool {
+        if i == self.profile || i >= self.profiles.len() {
+            return false;
+        }
+        self.profile = i;
+        self.page = if crate::lightroom::is_classic(&self.prof().app) { self.prof().lightroom_page.min(self.prof().pages.len() - 1) } else { 0 };
+        self.knob_page = self.prof().default_knobs(self.page);
+        self.show_wheel_page(self.prof().default_wheel(self.page));
+        self.touches.clear();
+        self.touch_began.clear();
+        // keyboard mode locked on: only a keyboard button can unlock it, so a profile
+        // without one would keep the round buttons Tab, Shift… for good
+        if self.keyboard_locked && !self.prof().square.iter().any(|k| k.action == Action::KeyboardMode) {
+            self.keyboard_locked = false;
+        }
+        self.wheel_note = (self.prof().name.clone(), t!("profile").into());
+        self.wheel_icon = Default::default();
+        let n = self.prof().name.clone();
+        self.logs.push(t!("Profile: {n}", n = n));
+        true
+    }
+
+    /// Picks the profile that belongs to the app in front.
+    pub fn follow_front(&mut self, front: &actions::FrontApp) -> bool {
+        let n = front.name.to_lowercase();
+        if !self.follow || n.contains("ctnext") || n.contains("paneel") {
+            return false;
+        }
+        // a helper popping up for a moment keeps the profile as it is
+        let path = front.path.to_lowercase();
+        if self.ignored_apps.iter().any(|a| {
+            let a = a.trim().to_lowercase();
+            !a.is_empty() && (n == a || path.ends_with(&format!("/{a}.app")))
+        }) {
+            return false;
+        }
+        let own = self.profiles.iter().position(|p| actions::app_matches(&p.app, front));
+        let target = own.or_else(|| self.profiles.iter().position(|p| p.app.trim().is_empty()));
+        let app = crate::catalog::app_display(&front.name);
+        match target {
+            Some(t) => {
+                self.why = if own.is_some() { t!("automatic: {app} in front", app = app) } else { t!("{app} in front, has no profile of its own", app = app) };
+                // (the window sees the new reason also when the profile stays)
+                self.set_profile(t)
+            }
+            None => false,
+        }
+    }
+
+    #[cfg(test)]
+    fn pages_key_action_for_test(&mut self, key: usize, a: Action) {
+        let (p, page) = (self.profile, self.page);
+        self.profiles[p].pages[page].keys[key].action = a;
+    }
+
+    pub fn keyboard_mode(&self) -> bool {
+        self.keyboard_held.is_some() || self.keyboard_locked
+    }
+
+    /// The lamp of a square button: its colour, off when it does nothing.
+    pub fn square_color(&self, i: usize) -> [u8; 3] {
+        let b = &self.prof().square[i];
+        if self.keyboard_mode() {
+            if dark_in_keyboard_mode(i as u8) {
+                return [0, 0, 0];
+            }
+            if keyboard_arrow(i as u8).is_some() {
+                return [255, 255, 255];
+            }
+            // the keyboard button: red while locked on, as on the original
+            if b.action == Action::KeyboardMode {
+                return if self.keyboard_locked { [255, 40, 30] } else { [255, 255, 255] };
+            }
+        }
+        if b.action == Action::None && b.fn_action == Action::None { [0, 0, 0] } else { b.color }
+    }
+
+    pub fn led_color(&self, i: usize) -> [u8; 3] {
+        // keyboard mode: 1-8 are keys, all soft white
+        if self.keyboard_mode() {
+            return [255, 255, 255];
+        }
+        let b = &self.prof().round[i];
+        match b.action {
+            // another page's button: half as bright as the one of the page you are on
+            Action::GotoPage { page } if page != self.page => render::darken(b.color, 0.5),
+            // the same for another profile
+            Action::GotoProfile { ref name } if *name != self.prof().name => render::darken(b.color, 0.5),
+            Action::None => [0, 0, 0],
+            _ => b.color,
+        }
+    }
+
+    pub fn key_canvas(&self, r: &Renderer, i: usize) -> Canvas {
+        self.key_picture(r, i, None, false)
+    }
+
+    /// A key as the console shows it, in another style if asked (the Inspector's choices);
+    /// `whole`: a block's whole picture instead of this key's part of it.
+    pub fn key_picture(&self, r: &Renderer, i: usize, style: Option<crate::config::KeyStyle>, whole: bool) -> Canvas {
+        // a key under a block shows its part of the block
+        let page = self.cur_page();
+        let o = page.key_owners()[i];
+        let (cols, rows) = page.block_size(o);
+        let owner = &page.keys[o];
+        if matches!(owner.action, Action::Info { .. }) && o != i {
+            return Canvas::new(90, 90, [0, 0, 0]);
+        }
+        let picture = matches!(owner.action, Action::Plugin { .. }).then(|| crate::plugins::image(&format!("k{o}"))).flatten();
+        if !matches!(owner.action, Action::Info { .. }) && ((cols, rows) != (1, 1) || picture.is_some()) {
+            let face = matches!(owner.action, Action::Plugin { .. }).then(|| crate::plugins::face(&format!("k{o}"))).flatten().unwrap_or_default();
+            // off: dimmed; not over a cover (paused, the colour you chose stays as it is,
+            // like the cover itself)
+            let color = face_color(page.key_color(owner), &face, picture.is_some());
+            let pressed = self.pressed.contains(&Control::Key(o as u8));
+            r.set_tiles(false);
+            // can't reach it: its own name only, dimmed, with a sign
+            let problem = face.problem.is_some();
+            let look = if problem {
+                render::Look { style: style.unwrap_or(owner.style), accent: owner.accent, level: None, on: None }
+            } else {
+                render::Look { style: style.unwrap_or(owner.style), accent: owner.accent, level: face.level, on: face.on }
+            };
+            let text = if problem { "" } else { face.text.as_str() };
+            let (icon, tint) = if problem { (owner.icon.as_str(), owner.icon_tint) } else { state_icon(&owner.icon, owner.icon_tint, &face) };
+            // a cover takes the icon's place (the Inspector greys the icon out), also while
+            // there is no cover
+            let icon = if crate::plugins::brings_picture(&owner.action) { "" } else { icon };
+            let mut c = r.block(
+                cols,
+                rows,
+                &owner.label,
+                color,
+                pressed,
+                icon,
+                tint,
+                picture.as_deref().filter(|_| !problem).map(|p| (p, owner.block.fit)),
+                text,
+                &look,
+            );
+            if problem {
+                r.problem_badge(&mut c);
+            }
+            // a picture's own bar (an album cover's progress: the plug-in's choice)
+            if picture.is_some()
+                && !problem
+                && owner.accent != crate::config::Accent::Value
+                && let Some(level) = face.level
+            {
+                r.level_bar(&mut c, level, color);
+            }
+            if whole {
+                return c;
+            }
+            return c.crop((i % 4 - o % 4) * 90, (i / 4 - o / 4) * 90, 90, 90);
+        }
+        let k = &page.keys[i];
+        let pressed = self.pressed.contains(&Control::Key(i as u8));
+        let color = if k.label.is_empty() && k.action == Action::None && k.icon.is_empty() { [0, 0, 0] } else { page.key_color(k) };
+        let mut look = render::Look { style: style.unwrap_or(k.style), accent: k.accent, level: None, on: None };
+        if let Action::Info { what } = &k.action {
+            return r.key_info(what, k.color, &crate::util::clock::Local::now());
+        }
+        // a plug-in's value on the key: a text under the name, dimmed when off, a bar
+        if let Action::Plugin { .. } = &k.action
+            && let Some(f) = crate::plugins::face(&format!("k{i}"))
+        {
+            // can't reach it: its own name only, dimmed, with a sign (the reason: in the Inspector)
+            if f.problem.is_some() {
+                r.set_tiles(false);
+                let mut c = r.key_styled(&k.label, face_color(color, &f, false), pressed, &k.icon, k.icon_tint, &look);
+                r.problem_badge(&mut c);
+                return c;
+            }
+            let color = face_color(color, &f, false);
+            let label = match (k.label.is_empty(), f.text.is_empty()) {
+                (_, true) => k.label.clone(),
+                (true, false) => f.text.clone(),
+                (false, false) => format!("{}\n{}", k.label, f.text),
+            };
+            r.set_tiles(false);
+            look.level = f.level;
+            look.on = f.on;
+            let (icon, tint) = state_icon(&k.icon, k.icon_tint, &f);
+            let icon = if crate::plugins::brings_picture(&k.action) { "" } else { icon };
+            return r.key_styled(&label, color, pressed, icon, tint, &look);
+        }
+        r.set_tiles(self.letter_tiles);
+        r.key_styled(&k.label, color, pressed, &k.icon, k.icon_tint, &look)
+    }
+
+    /// How often the console shows a clock now: every second (a clock with a
+    /// seconds hand on the wheel), every minute (time or date), or not at all.
+    pub fn clock_tick(&self) -> Option<Duration> {
+        use crate::config::WheelLayout;
+        let wheel = self.crop.is_none().then(|| self.cur_wheel_page()).flatten().map(|w| w.layout);
+        if wheel == Some(WheelLayout::Clock) {
+            return Some(Duration::from_secs(1));
+        }
+        if self.cur_page().keys.iter().any(|k| matches!(&k.action, Action::Info { what } if what == "seconds")) {
+            return Some(Duration::from_secs(1));
+        }
+        let keys = self.cur_page().keys.iter().any(|k| matches!(k.action, Action::Info { .. }));
+        (keys || wheel == Some(WheelLayout::Info)).then(|| Duration::from_secs(60))
+    }
+
+    /// The keys and knobs showing a plug-in action now, with the page's settings for it
+    /// (ids: "k0".."k11" for keys, "n0".."n5" for knobs).
+    pub fn plugin_watch(&self) -> Vec<crate::plugins::Watch> {
+        let settings = &self.cur_page().plugins;
+        let mut out = Vec::new();
+        let mut add = |id: String, a: &Action| {
+            if let Action::Plugin { plugin, action, params, .. } = a
+                && !plugin.is_empty()
+            {
+                out.push(crate::plugins::Watch {
+                    id,
+                    plugin: plugin.clone(),
+                    action: action.clone(),
+                    params: params.clone(),
+                    page: settings.get(plugin).cloned().unwrap_or_default(),
+                });
+            }
+        };
+        let owners = self.cur_page().key_owners();
+        for (i, k) in self.cur_page().keys.iter().enumerate() {
+            // a key under a block does nothing of its own
+            if owners.get(i) == Some(&i) {
+                add(format!("k{i}"), &k.action);
+            }
+        }
+        for (i, k) in self.knob_page().knobs.iter().enumerate() {
+            if let Some(a) = [&k.right, &k.press, &k.left].into_iter().find(|a| matches!(a, Action::Plugin { .. })) {
+                add(format!("n{i}"), a);
+            }
+        }
+        // the wheel: the items of its page shown now ("w0".."w3"), or the wheel itself
+        let plugin_of = |b: &KnobBinding| [&b.press, &b.right, &b.left].into_iter().find(|a| matches!(a, Action::Plugin { .. })).cloned();
+        if self.crop.is_none() {
+            match self.cur_wheel_page() {
+                Some(wp) => {
+                    for (z, it) in wp.items.iter().enumerate() {
+                        if let Some(a) = plugin_of(it) {
+                            add(format!("w{z}"), &a);
+                        }
+                    }
+                }
+                None => {
+                    if let Some(a) = plugin_of(&self.prof().wheel) {
+                        add("wheel".into(), &a);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The keys on this page with a plug-in action.
+    pub fn plugin_keys(&self) -> Vec<usize> {
+        let page = self.cur_page();
+        let owners = page.key_owners();
+        (0..page.keys.len().min(12)).filter(|&i| matches!(page.keys[owners[i]].action, Action::Plugin { .. })).collect()
+    }
+
+    /// The keys to draw again with these: whole blocks.
+    pub fn with_blocks(&self, keys: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let owners = self.cur_page().key_owners();
+        (0..12).filter(|&i| keys.iter().any(|&k| k < 12 && owners[k] == owners[i])).collect()
+    }
+
+    /// Indices of the keys on this page that show the time.
+    pub fn info_keys(&self) -> Vec<usize> {
+        self.cur_page().keys.iter().enumerate().filter(|(_, k)| matches!(k.action, Action::Info { .. })).map(|(i, _)| i).collect()
+    }
+
+    /// Where ghost touches came lately (a quirk of the console's wheel screen: always
+    /// about the same spot).
+    fn remember_ghost(&mut self, x: u16, y: u16, now: Instant) {
+        self.ghost_spots.retain(|(_, _, at)| now.duration_since(*at) < GHOST_SPOT_MEMORY);
+        if self.ghost_spots.len() >= 16 {
+            self.ghost_spots.remove(0);
+        }
+        self.ghost_spots.push((x, y, now));
+    }
+
+    /// A short still touch where ghosts came in the last minute.
+    fn ghost_spot_near(&self, sx: u16, sy: u16, x: u16, y: u16, held: Duration, now: Instant) -> bool {
+        let still = sx.abs_diff(x) <= 3 && sy.abs_diff(y) <= 3;
+        still
+            && held < GHOST_SPOT_HELD
+            && self.ghost_spots.iter().any(|(gx, gy, at)| now.duration_since(*at) < GHOST_SPOT_MEMORY && gx.abs_diff(sx) <= 4 && gy.abs_diff(sy) <= 4)
+    }
+
+    /// Notes a control used on the console (see `last_used`).
+    fn used(&mut self, c: Control) {
+        let n = self.last_used.map_or(1, |(_, n)| n + 1);
+        self.last_used = Some((c, n));
+    }
+
+    pub fn strip_canvas(&self, r: &Renderer, right: bool) -> Canvas {
+        let base = if right { 3 } else { 0 };
+        let k = &self.knob_page().knobs;
+        let active = (0..3).find(|i| self.pressed.contains(&Control::Knob((base + i) as u8)));
+        let cell = |i: usize| (k[base + i].label.as_str(), k[base + i].icon.as_str(), k[base + i].icon_tint, k[base + i].color);
+        let hints: [String; 3] = std::array::from_fn(|i| {
+            // a plug-in's value (the volume, say) comes before the hint
+            let face = crate::plugins::face(&format!("n{}", base + i)).filter(|f| !f.text.is_empty() || f.problem.is_some());
+            match face {
+                Some(f) if f.problem.is_some() => "⚠".to_string(),
+                Some(f) => f.text,
+                None if self.show_hints => knob_hint(&k[base + i]),
+                None => String::new(),
+            }
+        });
+        r.strip([cell(0), cell(1), cell(2)], [hints[0].as_str(), hints[1].as_str(), hints[2].as_str()], active)
+    }
+
+    /// Follows Lightroom: opening the crop tool shows the crop pages and turns the
+    /// wheel into the crop wheel; closing it returns to where you were.
+    pub fn follow_lightroom(&mut self, state: &crate::lightroom::LrState) -> bool {
+        if !crate::lightroom::is_classic(&self.prof().app) {
+            return self.crop.take().is_some();
+        }
+        // Brush and gradient tools live in the Masking panel since Lightroom 11.
+        let tool = if matches!(state.tool.as_str(), "localized" | "gradient" | "circularGradient") { "masking" } else { state.tool.as_str() };
+        if let Some(prefix) = tool_pages(tool) {
+            if let Some(c) = self.crop.as_mut().filter(|c| c.tool == tool) {
+                let changed = c.angle != state.angle;
+                c.angle = state.angle;
+                return changed;
+            }
+            // Switching straight from one tool to another keeps the way back.
+            let back = self.crop.as_ref().and_then(|c| c.back).unwrap_or((self.page, self.knob_page));
+            let page = self.prof().pages.iter().position(|p| p.name.starts_with(prefix));
+            if let Some(p) = page {
+                self.set_page(p);
+                self.knob_page = self.prof().default_knobs(p);
+            }
+            // The original's crop wheel starts on straighten, its brush wheel on feather.
+            self.crop = Some(ToolMode { tool: tool.into(), half: 0, angle: state.angle, back: page.map(|_| back) });
+            true
+        } else if let Some(c) = self.crop.take() {
+            if let Some((page, knobs)) = c.back {
+                self.set_page(page);
+                self.knob_page = knobs.min(self.prof().knob_pages().len() - 1);
+            }
+            self.wheel_note = Default::default();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn wheel_canvas(&self, r: &Renderer) -> Canvas {
+        let page_color = self.cur_page().keys.iter().map(|k| k.color).find(|c| *c != [0, 0, 0]).unwrap_or([150, 90, 255]);
+        // a wheel page with its own ring colour uses that
+        let ring = match self.cur_wheel_page().map(|w| w.ring).filter(|c| *c != [0, 0, 0]) {
+            Some(c) if self.crop.is_none() => render::Ring::Color(c),
+            _ => render::Ring::from_setting(self.wheel_ring, page_color),
+        };
+        r.set_ring(ring);
+        if let Some((c, titles)) = self.crop.as_ref().and_then(|c| wheel_titles(&c.tool).map(|t| (c, t))) {
+            let angle = c.angle.filter(|_| c.tool == "crop").map(|a| format!("{a:+.2}°")).unwrap_or_default();
+            return r.wheel_split(titles, [angle.as_str(), ""], c.half, self.knob_rot[6] / 40.0);
+        }
+        if let Some(wp) = self.cur_wheel_page() {
+            // values of plug-in actions in its items
+            let values: Vec<String> = (0..wp.items.len())
+                .map(|z| crate::plugins::face(&format!("w{z}")).map(|f| if f.problem.is_some() { "⚠".to_string() } else { f.text }).unwrap_or_default())
+                .collect();
+            let mut c = wheel_page_canvas(r, wp, self.wheel_item, self.knob_rot[6] / 40.0, &values);
+            if wp.tap_next
+                && let Some(i) = self.wheel_page
+            {
+                r.page_dots(&mut c, i, self.prof().wheel_pages.len());
+            }
+            return c;
+        }
+        let w = &self.prof().wheel;
+        let (t, s, icon) = if self.wheel_note.0.is_empty() {
+            // a plug-in's value (e.g. a volume) instead of the page's name
+            let under = crate::plugins::face("wheel")
+                .map(|f| if f.problem.is_some() { "⚠".to_string() } else { f.text })
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| self.cur_page().name.clone());
+            (w.label.clone(), under, (w.icon.clone(), w.icon_tint))
+        } else {
+            (self.wheel_note.0.clone(), self.wheel_note.1.clone(), self.wheel_icon.clone())
+        };
+        let mut c = r.wheel(&t, &s, self.knob_rot[6] / 40.0, &icon.0, icon.1);
+        if self.show_hints && self.wheel_note.0.is_empty() {
+            // the big wheel can't be pressed: only what turning does
+            let hint = knob_hint(&KnobBinding { press: Action::None, ..w.clone() }).replace('\n', "   ");
+            r.lines_in_box(&mut c, &hint, 40.0, 162.0, 160.0, 24.0, 16.0, [175, 175, 185]);
+        }
+        c
+    }
+
+    fn knob_binding(&self, c: Control) -> KnobBinding {
+        match c {
+            Control::Wheel => self.prof().wheel.clone(),
+            Control::Knob(i) => self.knob_page().knobs[i as usize].clone(),
+            _ => KnobBinding::default(),
+        }
+    }
+}
+
+pub enum EngineIn {
+    Dev(DeviceMsg),
+    Attach(crate::device::Link),
+    Redraw,
+    Brightness(u8),
+    /// The app in front changed (seen at that moment); None: macOS can't say now.
+    FrontApp(Option<actions::FrontApp>, Instant),
+    Run(Action),
+    Lightroom(crate::lightroom::LrState),
+    /// Lightroom couldn't do a command (its message).
+    LightroomError(String),
+    /// A console step of a running macro; the sender hears whether it was done.
+    /// It is only done while the macro is still on: not stopped since `stop`, the
+    /// profile still `profile` (when tied to it), and before `deadline`.
+    /// `done` answers whether it ran, and the profile right after it (in the same moment:
+    /// a switch by someone else a moment later is not taken for the macro's own).
+    Step {
+        action: Action,
+        done: Sender<Option<usize>>,
+        stop: u64,
+        profile: Option<usize>,
+        deadline: Instant,
+    },
+    /// A plug-in has new values to show.
+    PluginFaces,
+    /// A plug-in gives its signal: a short buzz.
+    PluginBuzz,
+}
+
+/// What one batch of messages asks for.
+#[derive(Default)]
+struct Fx {
+    /// What to do on the computer, in the order it was asked for: a key held with
+    /// Shift and let go again must reach the Mac as Shift down, key, Shift up.
+    ops: Vec<Op>,
+    /// The profile the input being handled now belongs to (set before each).
+    profile: usize,
+    /// The plug-in settings of the page it was on (plug-in actions take these along,
+    /// also when the page changes before they run).
+    plugin_page: BTreeMap<String, BTreeMap<String, String>>,
+    all: bool,
+    wheel: bool,
+    keys: BTreeSet<usize>,
+    strips: [bool; 2],
+    brightness: Option<u8>,
+    /// Play the press confirmation once this batch.
+    buzz: bool,
+    /// A plug-in's signal: buzzes also when the buzz for touches is off (it has its own
+    /// switch, per plug-in).
+    signal: bool,
+    /// Log how long redrawing takes (label, started).
+    timed: Option<(String, Instant)>,
+}
+
+/// One thing to do on the computer.
+#[derive(Debug, PartialEq)]
+enum Op {
+    /// An action, with the stop version when it was asked for: after a stop (or a
+    /// lost connection) in between, it is not done. A macro also carries the app that
+    /// was in front when it was asked for: its keys may only go there.
+    /// The last number is the profile it was asked for in (its Lightroom check uses
+    /// that one, also when the profile switched before it is done).
+    Run(Action, u64, Option<actions::FrontApp>, usize),
+    /// The Mac's Fn key going down (true) or up (false).
+    MacFn(bool),
+    /// A modifier key going down (true) or up (false).
+    Hold(String, bool),
+    /// Fn was tapped on its own: do what a short Globe/Fn press does on this Mac.
+    FnTap,
+}
+
+impl Fx {
+    /// From now on, input belongs to the profile and page on now.
+    fn at(&mut self, live: &Live) {
+        self.profile = live.profile;
+        self.plugin_page = live.cur_page().plugins.clone();
+    }
+    /// Plug-in actions (also in macros) get the settings of the page they were asked on.
+    fn fill_plugin_page(&self, a: &mut Action) {
+        a.walk_mut(&mut |x| {
+            if let Action::Plugin { plugin, page, .. } = x
+                && page.is_none()
+            {
+                *page = Some(self.plugin_page.get(plugin.as_str()).cloned().unwrap_or_default());
+            }
+        });
+    }
+    fn push_run(&mut self, mut a: Action) {
+        self.fill_plugin_page(&mut a);
+        self.ops.push(Op::Run(a, crate::macros::stop_version(), None, self.profile));
+    }
+    /// A macro, asked for while `front` was the app in front.
+    fn push_macro(&mut self, steps: Vec<Action>, front: Option<actions::FrontApp>) {
+        let mut a = Action::Sequence { steps };
+        self.fill_plugin_page(&mut a);
+        self.ops.push(Op::Run(a, crate::macros::stop_version(), front, self.profile));
+    }
+    fn push_mac_fn(&mut self, down: bool) {
+        self.ops.push(Op::MacFn(down));
+    }
+    fn push_hold(&mut self, key: (String, bool)) {
+        self.ops.push(Op::Hold(key.0, key.1));
+    }
+}
+
+#[cfg(test)]
+impl Fx {
+    fn run(&self) -> Vec<Action> {
+        self.ops.iter().filter_map(|o| if let Op::Run(a, _, _, _) = o { Some(a.clone()) } else { None }).collect()
+    }
+    fn mac_fn(&self) -> Vec<bool> {
+        self.ops.iter().filter_map(|o| if let Op::MacFn(d) = o { Some(*d) } else { None }).collect()
+    }
+    fn hold(&self) -> Vec<(String, bool)> {
+        self.ops.iter().filter_map(|o| if let Op::Hold(k, d) = o { Some((k.clone(), *d)) } else { None }).collect()
+    }
+    fn fn_tap(&self) -> bool {
+        self.ops.contains(&Op::FnTap)
+    }
+}
+
+/// What the console shows now (a fingerprint of each picture, the lamps, the brightness).
+#[derive(Default)]
+struct Shown {
+    keys: [u64; 12],
+    strips: [u64; 2],
+    wheel: u64,
+    /// 8 round buttons, then 12 square ones.
+    leds: [Option<[u8; 3]>; 20],
+    brightness: Option<u8>,
+}
+
+fn fingerprint(c: &Canvas) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    c.rgba.hash(&mut h);
+    // 0 means "nothing shown yet"
+    h.finish().max(1)
+}
+
+fn apply(live: &mut Live, a: Action, fx: &mut Fx) {
+    // where we are, for "Terug" (only when this action really moves)
+    let here = (live.profile, live.page);
+    let moves = matches!(a, Action::NextPage | Action::PrevPage | Action::GotoPage { .. } | Action::MainProfile | Action::GotoProfile { .. });
+    apply_here(live, a, fx);
+    if moves && (live.profile, live.page) != here {
+        live.back.push(here);
+        if live.back.len() > MAX_BACK {
+            live.back.remove(0);
+        }
+    }
+}
+
+/// How many steps "Terug" remembers.
+const MAX_BACK: usize = 20;
+
+fn apply_here(live: &mut Live, a: Action, fx: &mut Fx) {
+    match a {
+        Action::None => {}
+        Action::GotoProfile { name } => match live.profiles.iter().position(|p| p.name == name) {
+            Some(i) => {
+                live.why = t!("chosen on the console").into();
+                fx.all |= live.set_profile(i);
+            }
+            None => live.logs.push(t!("Profile \"{name}\" does not exist (any more)", name = name)),
+        },
+        Action::Back => {
+            live.why = t!("back, on the console").into();
+            // pages of a profile that is gone or shorter now are skipped
+            while let Some((profile, page)) = live.back.pop() {
+                if profile < live.profiles.len() && page < live.profiles[profile].pages.len() {
+                    fx.all |= live.set_profile(profile);
+                    fx.all |= live.set_page(page);
+                    break;
+                }
+            }
+        }
+        Action::NextPage => {
+            let n = live.prof().pages.len();
+            fx.all |= live.set_page((live.page + 1) % n);
+        }
+        Action::PrevPage => {
+            let n = live.prof().pages.len();
+            fx.all |= live.set_page((live.page + n - 1) % n);
+        }
+        Action::GotoPage { page } => fx.all |= live.set_page(page),
+        Action::GotoKnobPage { page } => {
+            live.knob_page = page.min(live.prof().knob_pages().len() - 1);
+            fx.all = true;
+        }
+        Action::MainProfile => {
+            live.why = t!("main profile, chosen on the console").into();
+            fx.all |= live.set_profile(0);
+        }
+        Action::GotoWheelPage { page } => {
+            live.show_wheel_page(Some(page));
+            fx.wheel = true;
+        }
+        Action::Brightness { step } => {
+            live.brightness = (live.brightness as i32 + step).clamp(0, 10) as u8;
+            live.wheel_note = (t!("Brightness").into(), format!("{} / 10", live.brightness));
+            live.wheel_icon = Default::default();
+            live.settings_changed = true;
+            fx.brightness = Some(live.brightness);
+            fx.wheel = true;
+        }
+        // one runner does all steps in order, also the console's (see macros.rs)
+        // the app in front now (as the worker knows it, in order with the input) is the
+        // one the macro's keys are for
+        Action::Sequence { steps } => {
+            if steps.iter().any(|s| *s != Action::None) {
+                fx.push_macro(steps, live.front.clone());
+            }
+        }
+        // a wait on its own also goes to a runner: the worker itself never waits
+        Action::Wait { .. } => fx.push_macro(vec![a], live.front.clone()),
+        other => fx.push_run(other),
+    }
+}

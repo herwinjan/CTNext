@@ -1,0 +1,25 @@
+#!/bin/zsh
+# All checks: Rust (unit tests and clippy), dependency licences, known security problems in the
+# dependencies and the Lightroom bridge (Lua).
+#   ./test.sh
+set -euo pipefail
+cd "${0:A:h}"
+# one layout for all code (app/rustfmt.toml); "cargo fmt --all" puts it right
+cargo fmt --all --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+# the edit window checks itself (what it does while you type or switch); it opens for a moment
+cargo build --locked
+shots=$(mktemp -d)
+target/debug/ctnext --inspector-shot "$shots/inspector" >/dev/null
+rm -rf "$shots"
+python3 -I check_licenses.py
+# known security problems in the libraries of Cargo.lock (needs the network for the list)
+cargo audit --version >/dev/null 2>&1 || { echo "cargo-audit is missing: cargo install cargo-audit --locked"; exit 1; }
+cargo audit
+cd ..
+for lua in lua luajit; do
+  command -v $lua >/dev/null || continue
+  for t in app/lightroom/test_*.lua; do $lua "$t"; done
+done
+echo "All tests passed"

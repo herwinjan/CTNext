@@ -1,0 +1,4 @@
+# One fixed layout, checked by test.sh (cargo fmt --check). Wide lines on purpose: a statement
+# stays on one line where it fits.
+max_width = 160
+use_small_heuristics = "Max"

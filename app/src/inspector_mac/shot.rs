@@ -1,0 +1,285 @@
+//! Pictures of the edit window for checking it, with the self-checks of what a picture cannot show (ctnext --inspector-shot).
+#![allow(unsafe_code)] // see AGENTS.md: system calls (AppKit)
+
+use super::*;
+
+/// Draws a window into a PNG (for checking it).
+pub(super) fn save_window(window: &NSWindow, path: &str) -> Result<(), String> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+    let content = window.contentView().ok_or("no content")?;
+    content.layoutSubtreeIfNeeded();
+    // SAFETY: read on the main thread; the content view's superview is the window's frame view, kept by the window.
+    let frame_view = unsafe { content.superview() }.unwrap_or(content);
+    frame_view.layoutSubtreeIfNeeded();
+    frame_view.displayIfNeeded();
+    let bounds = frame_view.bounds();
+    let rep: Retained<NSBitmapImageRep> = frame_view.bitmapImageRepForCachingDisplayInRect(bounds).ok_or("no picture")?;
+    frame_view.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+    // SAFETY: a bitmap rep we just made and a valid properties dictionary.
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) }.ok_or("no PNG")?;
+    if data.writeToFile_atomically(&ns(path), true) { Ok(()) } else { Err("writing failed".into()) }
+}
+
+/// `ctnext --inspector-shot <prefix>`: the Inspector with a touch key, drawn into PNGs
+/// (the Appearance tab, and the symbol sheet).
+/// Its self-checks (what a picture cannot show) end the run with an error when one is
+/// wrong, so `test.sh` can run it.
+pub fn inspector_shot(prefix: &str) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // the self-checks that came out wrong
+    let mut wrong: Vec<&str> = Vec::new();
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+    let r = crate::render::Renderer::new();
+    let look = |style| crate::render::Look { style, accent: Accent::Stripe, level: Some(0.6), on: Some(true) };
+    let key = |style| r.key_styled("Plak", [150, 90, 255], false, "tabler:clipboard", true, &look(style));
+    let shown = Shown {
+        act: None,
+        wheel: None,
+        standard: None,
+        problem: None,
+        key: "demo".into(),
+        kind: Kind::TouchKey,
+        title: "Schermtoets 2".into(),
+        subtitle: "op pagina \"Algemeen\"".into(),
+        name: "Plak".into(),
+        color: [150, 90, 255],
+        page_color: false,
+        icon: "tabler:clipboard".into(),
+        tint: true,
+        style: KeyStyle::Dark,
+        accent: Accent::Stripe,
+        plugin: true,
+        cover: false,
+        block: (1, 1, 3, 3, false),
+        action: "Sneltoets ⌘V".into(),
+        preview: Some(key(KeyStyle::Dark)),
+        styles: KeyStyle::ALL.iter().map(|s| key(*s)).collect(),
+    };
+    let mut w = Inspector::new(mtm, Arc::new(Mutex::new(Vec::new())), || {});
+    w.refresh(Some(shown.clone()));
+    w.window.setContentSize(NSSize::new(WIDTH, 760.0));
+    w.window.orderFrontRegardless();
+    match w.save_picture(&format!("{prefix}.png")) {
+        Ok(()) => println!("{prefix}.png"),
+        Err(e) => eprintln!("{e}"),
+    }
+    // the Action tab: a shortcut, and going to a page
+    let menu = vec![
+        (Pick::Header, "TOETSEN EN MUIS".to_string()),
+        (Pick::Kind(1), "⌘  Sneltoets".into()),
+        (Pick::Kind(2), "✏  Tekst typen".into()),
+        (Pick::Header, "CONSOLE".to_string()),
+        (Pick::Kind(11), "#  Naar pagina".into()),
+        (Pick::Header, "ANDERE".to_string()),
+        (Pick::Kind(19), "⛓  Meerdere acties".into()),
+        (Pick::Kind(20), "⏱  Wachten".into()),
+    ];
+    // a knob: turning left, right, pressing
+    {
+        let info = ActionInfo {
+            actions: vec![
+                (1, "Naar links draaien:".into(), Action::Volume { step: -2 }),
+                (2, "Naar rechts draaien:".into(), Action::Volume { step: 2 }),
+                (0, "Indrukken:".into(), Action::Mute),
+            ],
+            menu: vec![(Pick::Header, "MEDIA EN GELUID".to_string()), (Pick::Kind(6), "🔉  Volume".into()), (Pick::Kind(7), "🔇  Geluid aan/uit".into())],
+            ..Default::default()
+        };
+        w.target.ivars().tab.set(0);
+        let Some(mut k) = w.shown.clone() else { return };
+        k.act = Some(info);
+        k.kind = Kind::Knob;
+        k.title = "Draaiknop 1".into();
+        k.key = "demo-knob".into();
+        w.refresh(Some(k));
+        let path = format!("{prefix}-knob.png");
+        if w.save_picture(&path).is_ok() {
+            println!("{path}");
+        }
+    }
+    // a wheel page with four areas: Appearance, then Action
+    {
+        let wheel = WheelInfo {
+            pages: vec!["Lightroom".into(), "Thuis".into()],
+            edit: Some(1),
+            layouts: ["Lijst met schuiven", "2 vakken", "3 vakken", "4 vakken (raster)", "4 vakken (kruis)", "Klok", "Tijd, datum en maan"]
+                .map(String::from)
+                .to_vec(),
+            layout: 3,
+            ring: [0, 0, 0],
+            tap_next: false,
+            place: 1,
+            key_page: "Theatre".into(),
+            others: 0,
+            default_page: None,
+        };
+        let mut names = BTreeMap::new();
+        names.insert(10, (0, "Linksboven:".to_string(), "Solar".to_string()));
+        let info = ActionInfo {
+            actions: vec![
+                (10, "Bij tikken:".into(), Action::None),
+                (11, "Naar links:".into(), Action::None),
+                (12, "Naar rechts:".into(), Action::None),
+                (1, "Naar links draaien:".into(), Action::Scroll { dx: 0, dy: 3 }),
+                (2, "Naar rechts draaien:".into(), Action::Scroll { dx: 0, dy: -3 }),
+            ],
+            menu: vec![(Pick::Header, "TOETSEN EN MUIS".to_string()), (Pick::Kind(0), "∅  Niets".into()), (Pick::Kind(8), "↕  Scrollen".into())],
+            names,
+            ..Default::default()
+        };
+        let mut wheel_canvas = Canvas::new(240, 240, [0, 0, 0]);
+        wheel_canvas.disc(120.0, 120.0, 100.0, [40, 40, 60]);
+        let Some(mut k) = w.shown.clone() else { return };
+        k.act = Some(info);
+        k.wheel = Some(wheel);
+        k.kind = Kind::Wheel;
+        k.title = "Wiel".into();
+        k.name = "Thuis".into();
+        k.preview = Some(wheel_canvas);
+        for (tab, name) in [(1, "wheel"), (0, "wheel-action")] {
+            w.target.ivars().tab.set(tab);
+            k.key = format!("demo-{name}");
+            w.refresh(Some(k.clone()));
+            let path = format!("{prefix}-{name}.png");
+            if w.save_picture(&path).is_ok() {
+                println!("{path}");
+            }
+        }
+        // renaming the wheel page, letter by letter: the field stays (no rebuild while typing)
+        w.target.ivars().tab.set(1);
+        w.window.makeKeyAndOrderFront(None);
+        if let Some(f) = w.name.clone() {
+            w.window.makeFirstResponder(Some(&f));
+        }
+        let field_before = w.name.clone();
+        for typed in ["T", "Th", "Thu"] {
+            let mut r = k.clone();
+            r.name = typed.into();
+            if let Some(p) = r.wheel.as_mut().and_then(|wh| wh.pages.first_mut()) {
+                *p = typed.into();
+            }
+            w.refresh(Some(r));
+        }
+        let kept = match (&field_before, &w.name) {
+            (Some(a), Some(b)) => std::ptr::eq(&**a, &**b),
+            _ => false,
+        };
+        w.window.makeFirstResponder(None);
+        let mut r = k.clone();
+        r.name = "Thu".into();
+        if let Some(p) = r.wheel.as_mut().and_then(|wh| wh.pages.first_mut()) {
+            *p = "Thu".into();
+        }
+        w.refresh(Some(r));
+        let rebuilt = match (&field_before, &w.name) {
+            (Some(a), Some(b)) => !std::ptr::eq(&**a, &**b),
+            _ => false,
+        };
+        println!("renaming a wheel page: field kept while typing {kept}, lists rebuilt after typing {rebuilt}");
+        if !(kept && rebuilt) {
+            wrong.push("renaming a wheel page");
+        }
+    }
+    let mac = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+c".into() }, Action::Wait { ms: 300 }, Action::GotoPage { page: 2 }] };
+    for (name, action) in [("shortcut", Action::Shortcut { keys: "cmd+v".into() }), ("page", Action::GotoPage { page: 1 }), ("macro", mac)] {
+        let info = ActionInfo {
+            actions: vec![(0, "Als ik druk:".into(), action)],
+            menu: menu.clone(),
+            pages: vec!["Algemeen".into(), "Theatre".into(), "Media".into()],
+            ..Default::default()
+        };
+        w.target.ivars().tab.set(0);
+        let Some(mut s2) = w.shown.clone() else { return };
+        s2.act = Some(info);
+        s2.key = format!("demo-{name}");
+        w.refresh(Some(s2));
+        let path = format!("{prefix}-{name}.png");
+        match w.save_picture(&path) {
+            Ok(()) => println!("{path}"),
+            Err(e) => eprintln!("{e}"),
+        }
+    }
+    // the search sheet of a long list (Home Assistant items), "p1_meter" typed
+    {
+        let labels: Vec<String> = (1..=40).map(|i| format!("Sensor {i}")).chain(["P1 Meter Power".to_string(), "P1 Meter Energy".to_string()]).collect();
+        let values: Vec<String> =
+            (1..=40).map(|i| format!("sensor.s{i}")).chain(["sensor.p1_meter_power".to_string(), "sensor.p1_meter_energy".to_string()]).collect();
+        let sender = NSButton::new(mtm);
+        if let Some(c) = w.window.contentView() {
+            c.addSubview(&sender);
+        }
+        w.target.open_search(&sender, (0, None), Field::PluginParam("entity".into(), values, labels.clone()), labels);
+        if let Some(s) = w.target.ivars().search.borrow().as_ref() {
+            s.input.setStringValue(&ns("p1_meter"));
+        }
+        w.target.show_search_lines();
+        let sheet = w.target.ivars().sheet.borrow().as_ref().map(|(_, s)| s.clone());
+        if let Some(sheet) = sheet {
+            let path = format!("{prefix}-search.png");
+            match save_window(&sheet, &path) {
+                Ok(()) => println!("{path}"),
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+        // picking a line closes the sheet (this once crashed)
+        let first = w.target.ivars().search.borrow().as_ref().and_then(|s| s.shown.first().copied());
+        if let Some(i) = first {
+            w.target.search_pick(i);
+            let open = w.target.ivars().sheet.borrow().is_some();
+            println!("picked line {i}; sheet open: {open}");
+            if open {
+                wrong.push("picking a line closes the sheet");
+            }
+        }
+    }
+    // typing a name, then choosing another control: the name stays with the first
+    {
+        let mut a = shown.clone();
+        a.key = "round-4".into();
+        a.name = "Kopieer".into();
+        w.refresh(Some(a));
+        w.window.makeKeyAndOrderFront(None);
+        if let Some(f) = w.name.clone() {
+            w.window.makeFirstResponder(Some(&f));
+        }
+        w.take_edits();
+        w.take_late();
+        let mut b = shown.clone();
+        b.key = "key-2".into();
+        b.name = String::new();
+        w.refresh(Some(b));
+        let names = |v: Vec<Edit>| v.into_iter().filter_map(|e| if let Edit::Name(n) = e { Some(n) } else { None }).collect::<Vec<_>>();
+        let for_new = names(w.take_edits());
+        let for_old = names(w.take_late());
+        println!("switching while typing: for the new control {for_new:?}, for the old one {for_old:?}");
+        if !for_new.is_empty() || for_old != ["Kopieer"] {
+            wrong.push("a typed name stays with its own control");
+        }
+    }
+    // the symbol sheet open, or a shortcut being recorded, then another control: both stop
+    {
+        let mut a = shown.clone();
+        a.key = "sym-a".into();
+        w.refresh(Some(a));
+        w.pick_symbol();
+        let open_before = w.target.ivars().sheet.borrow().is_some();
+        let rec = NSButton::new(mtm);
+        w.target.record(&rec, (0, None));
+        let recording_before = w.target.ivars().recording.borrow().is_some();
+        let mut b = shown.clone();
+        b.key = "sym-b".into();
+        w.refresh(Some(b));
+        let (open_after, recording_after) = (w.target.ivars().sheet.borrow().is_some(), w.target.ivars().recording.borrow().is_some());
+        println!(
+            "switching with a sheet open ({open_before}) and recording ({recording_before}): sheet open after {open_after}, recording after {recording_after}"
+        );
+        if !open_before || !recording_before || open_after || recording_after {
+            wrong.push("another control closes the sheet and stops recording");
+        }
+    }
+    if !wrong.is_empty() {
+        eprintln!("SELF-CHECK FAILED: {}", wrong.join("; "));
+        std::process::exit(1);
+    }
+}

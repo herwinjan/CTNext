@@ -1,0 +1,1005 @@
+use super::*;
+use crate::config::Config;
+
+/// A finger that has been on the wheel screen for a moment (a real tap, no ghost).
+fn age_touch(l: &mut Live) {
+    if let Some(t) = l.wheel_touch.as_mut() {
+        t.2 -= Duration::from_millis(100);
+    }
+}
+
+#[test]
+fn ghosts_seen_on_the_console() {
+    let ms = Duration::from_millis;
+    for (x, y, t) in [(46, 194, 11), (44, 195, 11), (164, 227, 10), (45, 195, 30), (51, 190, 11), (45, 195, 90)] {
+        assert!(is_ghost(x, y, x, y, ms(t)), "{x},{y} {t} ms");
+    }
+    // real taps: in the middle, or on the rim but longer, or moving
+    assert!(!is_ghost(120, 200, 120, 200, ms(60)));
+    assert!(!is_ghost(45, 195, 45, 195, ms(150)));
+    assert!(!is_ghost(45, 195, 60, 180, ms(80)));
+}
+
+#[test]
+fn a_longer_touch_at_the_ghost_spot_is_a_ghost_too() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    // nothing seen there yet: a 126 ms still touch on the rim is a real tap
+    assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(126), now));
+    l.remember_ghost(45, 195, now);
+    // after ghosts there, the same touch (as seen on 22 Nov 12:39) is a ghost
+    assert!(l.ghost_spot_near(46, 194, 46, 194, ms(126), now));
+    // but not a longer press, a moving finger, another spot, or long after
+    assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(400), now));
+    assert!(!l.ghost_spot_near(45, 195, 70, 170, ms(126), now));
+    assert!(!l.ghost_spot_near(120, 200, 120, 200, ms(126), now));
+    assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(126), now + Duration::from_secs(61)));
+}
+
+#[test]
+fn ghost_touches_of_the_wheel_screen_are_ignored() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let mut p = crate::config::Profile::general();
+    let go = KnobBinding { press: Action::Shortcut { keys: "a".into() }, ..Default::default() };
+    p.wheel_pages =
+        vec![WheelPage { name: "K".into(), layout: WheelLayout::Halves, items: vec![go.clone(), go], turn: Default::default(), ..Default::default() }];
+    p.wheel_default = Some(0);
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    // ~10 ms: what the console reports on its own now and then
+    handle_input(&mut l, InputEvent::WheelTouch { x: 46, y: 194, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 46, y: 194, id: 0, ended: true }, &mut fx);
+    assert!(fx.run().is_empty() && !fx.buzz);
+    // a real tap
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 1, ended: false }, &mut fx);
+    age_touch(&mut l);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 1, ended: true }, &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "a".into() }]);
+}
+
+#[test]
+fn fn_actions_of_fixed_buttons() {
+    let mut p = crate::config::Profile::general();
+    p.square[2].action = Action::Shortcut { keys: "cmd+z".into() };
+    p.square[2].fn_action = Action::Shortcut { keys: "cmd+shift+z".into() };
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(2)), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "cmd+shift+z".into() }]);
+    // the Mac's Fn goes up for the Fn action and comes back after it
+    handle_input(&mut l, InputEvent::Released(Control::Square(2)), &mut fx);
+    assert_eq!(fx.mac_fn(), vec![true, false, true]);
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    // without Fn: the normal action; a button without Fn action keeps the Mac's Fn
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(2)), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "cmd+z".into() }]);
+}
+
+#[test]
+fn hold_key_while_pressed() {
+    let mut p = crate::config::Profile::general();
+    p.round[3].action = Action::HoldKey { key: "alt".into() };
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(3)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Round(3)), &mut fx);
+    assert_eq!(fx.hold(), vec![("alt".to_string(), true), ("alt".to_string(), false)]);
+    assert!(fx.run().is_empty());
+}
+
+#[test]
+fn resting_on_the_wheel_screen_while_turning_is_no_tap() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let mut p = crate::config::Profile::general();
+    let lr = |d| Action::Lightroom { parameter: "Exposure2012".into(), direction: d };
+    p.wheel_pages = vec![WheelPage {
+        name: "L".into(),
+        layout: WheelLayout::List,
+        items: vec![KnobBinding { left: lr(-1), right: lr(1), ..Default::default() }; 3],
+        turn: Default::default(),
+        ..Default::default()
+    }];
+    p.wheel_default = Some(0);
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 0, ended: true }, &mut fx);
+    assert!(!fx.buzz);
+    assert_eq!(l.wheel_item, Some(0));
+}
+
+#[test]
+fn helper_apps_keep_the_profile() {
+    let mut safari = crate::config::Profile::general();
+    safari.name = "Safari".into();
+    safari.app = "Safari".into();
+    let mut l = Live::new(vec![crate::config::Profile::general(), safari], 8, false, true);
+    l.ignored_apps = crate::config::helper_apps();
+    let app = |name: &str, path: &str| actions::FrontApp { name: name.into(), path: path.into(), ..Default::default() };
+    assert!(l.follow_front(&app("Safari", "/Applications/Safari.app")));
+    assert_eq!(l.profile, 1);
+    // Raycast pops up: the Safari profile stays
+    assert!(!l.follow_front(&app("Raycast", "/Applications/Raycast.app")));
+    assert_eq!(l.profile, 1);
+    // with the option off it switches as before
+    l.ignored_apps.clear();
+    assert!(l.follow_front(&app("Raycast", "/Applications/Raycast.app")));
+    assert_eq!(l.profile, 0);
+}
+
+#[test]
+fn keyboard_mode_held_and_locked() {
+    let mut l = Live::new(vec![crate::config::Profile::general()], 8, false, false);
+    let mut fx = Fx::default();
+    // hold the keyboard button: 1 = Tab, 5 = Cmd held, Undo rests, lamps white
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(4)), &mut fx);
+    assert!(l.keyboard_mode());
+    assert_eq!(l.led_color(0), [255, 255, 255]);
+    assert_eq!(l.square_color(2), [0, 0, 0]);
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(4)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    assert_eq!(fx.hold(), vec![("cmd".to_string(), true)]);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "tab".into() }]);
+    handle_input(&mut l, InputEvent::Released(Control::Round(4)), &mut fx);
+    assert_eq!(fx.hold().last(), Some(&("cmd".to_string(), false)));
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(2)), &mut fx);
+    assert!(fx.run().is_empty(), "Undo rests in keyboard mode");
+    // A-D are the arrows
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(8)), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "left".into() }]);
+    assert_eq!(l.square_color(8), [255, 255, 255]);
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Released(Control::Square(4)), &mut fx);
+    assert!(!l.keyboard_mode());
+    // Fn + keyboard button: stays on (red), a tap turns it off
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(4)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(4)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert!(l.keyboard_locked);
+    assert_eq!(l.square_color(4), [255, 40, 30]);
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(4)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(4)), &mut fx);
+    assert!(!l.keyboard_mode());
+    // normal mode: 1 goes to a page again
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(1)), &mut fx);
+    assert_eq!(l.page, 1);
+}
+
+#[test]
+fn wheel_pages_list_and_areas() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let lr = |p: &str, d| Action::Lightroom { parameter: p.into(), direction: d };
+    let slider = |p: &str| KnobBinding { label: p.into(), left: lr(p, -1), right: lr(p, 1), press: lr(p, 0), ..Default::default() };
+    let mut p = crate::config::Profile::general();
+    p.wheel_pages = vec![
+        WheelPage {
+            name: "Lijst".into(),
+            layout: WheelLayout::List,
+            items: vec![slider("Exposure2012"), slider("Contrast2012")],
+            turn: Default::default(),
+            ..Default::default()
+        },
+        WheelPage {
+            name: "Kruis".into(),
+            layout: WheelLayout::Cross,
+            items: vec![KnobBinding { label: "Naar lijst".into(), press: Action::GotoWheelPage { page: 0 }, ..Default::default() }, slider("Texture")],
+            turn: KnobBinding { left: Action::Shortcut { keys: "left".into() }, right: Action::Shortcut { keys: "right".into() }, ..Default::default() },
+            ..Default::default()
+        },
+    ];
+    p.wheel_defaults.insert(1, 1);
+    let mut l = Live::new(vec![p], 8, false, false);
+    assert_eq!(l.wheel_page, None);
+    l.set_page(1);
+    assert_eq!(l.wheel_page, Some(1));
+    let mut fx = Fx::default();
+    // areas: turning does the page's own turn until an area is picked
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "right".into() }]);
+    // tap the right arm (a slider): turning now changes it
+    handle_input(&mut l, InputEvent::WheelTouch { x: 220, y: 120, id: 0, ended: false }, &mut fx);
+    age_touch(&mut l);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 220, y: 120, id: 0, ended: true }, &mut fx);
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, -1), &mut fx);
+    assert_eq!(fx.run(), vec![lr("Texture", -1)]);
+    // tap the top: go to the list page
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 40, id: 1, ended: false }, &mut fx);
+    age_touch(&mut l);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 40, id: 1, ended: true }, &mut fx);
+    assert_eq!(l.wheel_page, Some(0));
+    assert_eq!(l.wheel_item, Some(0));
+    // list: tap the bottom for the next slider, turn it, press to reset
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 2, ended: false }, &mut fx);
+    // a moving finger is still one tap
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 210, id: 2, ended: false }, &mut fx);
+    age_touch(&mut l);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 210, id: 2, ended: true }, &mut fx);
+    assert_eq!(l.wheel_item, Some(1));
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 2), &mut fx);
+    assert_eq!(fx.run(), vec![lr("Contrast2012", 1), lr("Contrast2012", 1)]);
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Pressed(Control::Wheel), &mut fx);
+    assert_eq!(fx.run(), vec![lr("Contrast2012", 0)]);
+}
+
+#[test]
+fn a_macro_asked_for_in_the_same_round_as_a_loss_never_starts() {
+    let _turn = crate::macros::test_lock();
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[0].action = Action::Sequence { steps: vec![Action::Shortcut { keys: "a".into() }] };
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    let mut fx = Fx::default();
+    // shift held and the macro button pressed, then the console is lost in the same round
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(3)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    assert_eq!(fx.run().len(), 1);
+    forget_input(&mut l, &mut fx);
+    assert!(fx.run().is_empty(), "the macro must not start");
+    assert_eq!(fx.hold().last(), Some(&("shift".to_string(), false)), "the release stays");
+    // and an action asked for before a stop carries the old stop version
+    let mut fx = Fx::default();
+    fx.push_run(Action::Mute);
+    crate::macros::stop_all();
+    assert!(matches!(fx.ops[0], Op::Run(_, v, _, _) if v != crate::macros::stop_version()));
+}
+
+#[test]
+fn a_lost_release_with_nothing_after_it_still_lets_go() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    let (link, _woken) = crate::device::Link::new();
+    let mut fx = Fx::default();
+    // shift goes down and is handled
+    link.push_input(InputEvent::Pressed(Control::Round(3)));
+    handle_taken(&mut l, link.take_input(MAX_BATCH), &mut fx);
+    assert_eq!(fx.hold(), vec![("shift".to_string(), true)]);
+    // the engine is busy: the queue fills up; its release is left out; then silence
+    let mut wakes = 0;
+    for _ in 0..crate::device::INPUT_CAP {
+        if link.push_input(InputEvent::Turned(Control::Knob(0), 1)) {
+            wakes += 1;
+        }
+    }
+    if link.push_input(InputEvent::Released(Control::Round(3))) {
+        wakes += 1;
+    }
+    // one wake-up was sent while it filled: that is enough for the engine to come
+    assert_eq!(wakes, 1);
+    let mut fx = Fx::default();
+    handle_taken(&mut l, link.take_input(MAX_BATCH), &mut fx);
+    assert_eq!(fx.hold(), vec![("shift".to_string(), false)]);
+    assert!(l.holding.is_empty());
+}
+
+#[test]
+fn input_left_out_never_leaves_a_key_held() {
+    let _turn = crate::macros::test_lock();
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(3)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    assert!(fx.mac_fn().contains(&true));
+    // its releases were among what was left out
+    let mut fx = Fx::default();
+    let stop = crate::macros::stop_version();
+    forget_input(&mut l, &mut fx);
+    assert_eq!(fx.hold(), vec![("shift".to_string(), false)]);
+    assert_eq!(fx.mac_fn(), vec![false]);
+    assert!(l.pressed.is_empty() && l.holding.is_empty() && l.fn_held_by.is_none());
+    assert_ne!(crate::macros::stop_version(), stop);
+}
+
+#[test]
+fn a_held_modifier_and_a_key_in_one_batch_keep_their_order() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    l.profiles[0].pages[0].keys[0].action = Action::Shortcut { keys: "a".into() };
+    let mut fx = Fx::default();
+    for ev in [
+        InputEvent::Pressed(Control::Round(3)),
+        InputEvent::Touch { x: 100, y: 40, id: 1, ended: false },
+        InputEvent::Touch { x: 100, y: 40, id: 1, ended: true },
+        InputEvent::Released(Control::Round(3)),
+    ] {
+        handle_input(&mut l, ev, &mut fx);
+    }
+    let order: Vec<String> = fx
+        .ops
+        .iter()
+        .map(|o| match o {
+            Op::Hold(k, d) => format!("{k} {}", if *d { "neer" } else { "op" }),
+            Op::Run(a, _, _, _) => a.describe(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(order, ["shift neer", "Key a", "shift op"]);
+}
+
+#[test]
+fn hints_are_short() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let k = KnobBinding { left: sc("cmd+-"), right: sc("cmd+="), press: sc("cmd+0"), ..Default::default() };
+    assert_eq!(knob_hint(&k), "Cmd -/=\n● Cmd+0");
+    let k = KnobBinding { left: sc("left"), right: sc("right"), press: Action::Mute, ..Default::default() };
+    assert_eq!(knob_hint(&k), "←/→\n● mute");
+    // a slider with reset; a long Raycast name says nothing extra
+    let lr = |d| Action::Lightroom { parameter: "Exposure2012".into(), direction: d };
+    assert_eq!(knob_hint(&KnobBinding { left: lr(-1), right: lr(1), press: lr(0), ..Default::default() }), "● reset");
+    assert_eq!(
+        knob_hint(&KnobBinding { press: Action::RaycastScript { path: "/x".into(), title: "Theatre afspelen/pauze".into() }, ..Default::default() }),
+        ""
+    );
+}
+
+#[test]
+fn a_tap_goes_to_the_next_wheel_page_when_set() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    for n in 0..3 {
+        l.profiles[0].wheel_pages.push(crate::config::WheelPage { name: format!("W{n}"), tap_next: n != 1, ..Default::default() });
+    }
+    l.profiles[0].wheel_pages[2].ring = [255, 0, 0];
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let tap = |l: &mut Live, fx: &mut Fx| {
+        handle_input(l, InputEvent::WheelTouch { x: 120, y: 120, id: 0, ended: false }, fx);
+        age_touch(l);
+        handle_input(l, InputEvent::WheelTouch { x: 120, y: 120, id: 0, ended: true }, fx);
+    };
+    tap(&mut l, &mut fx);
+    assert_eq!(l.wheel_page, Some(1));
+    // page 2 is not set to it: a tap stays on the page
+    tap(&mut l, &mut fx);
+    assert_eq!(l.wheel_page, Some(1));
+    // the last one goes round to the first
+    l.show_wheel_page(Some(2));
+    tap(&mut l, &mut fx);
+    assert_eq!(l.wheel_page, Some(0));
+}
+
+#[test]
+fn a_macro_whose_profile_switched_before_it_began_does_nothing() {
+    let _turn = crate::macros::test_lock();
+    // pressed in profile 1; by the time the runner begins, profile 0 is on
+    let live = Arc::new(Mutex::new(Live::new(Config::default().profiles, 8, false, false)));
+    let (me, sent) = mpsc::channel();
+    let notes = actions::FrontApp { name: "Notes".into(), path: String::new(), ..Default::default() };
+    let mut w = MacroWorld::new(live.clone(), me, false, crate::macros::stop_version(), Some(notes), 1);
+    // a console step after the wait: had it run, it would have been sent to the console
+    let not_run = [Action::Wait { ms: 10 }, Action::GotoPage { page: 1 }];
+    assert_eq!(crate::macros::run(&not_run, &mut w), crate::macros::End::Cancelled);
+    assert!(sent.try_recv().is_err(), "no step may run");
+    let marker = std::env::temp_dir().join(format!("ctnext-tied-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let steps = [Action::Wait { ms: 10 }, Action::Shell { command: format!("touch '{}'", marker.display()) }];
+    // in its own profile it goes
+    let (me, _rx) = mpsc::channel();
+    let mut w = MacroWorld::new(live, me, false, crate::macros::stop_version(), None, 0);
+    assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::Done);
+    let start = Instant::now();
+    while !marker.exists() && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(marker.exists());
+    let _ = std::fs::remove_file(&marker);
+}
+
+/// "Open app" with an app that isn't there (a real failing `open`): the macro stops
+/// before the next step.
+#[test]
+fn a_macro_stops_when_open_app_really_fails() {
+    let _turn = crate::macros::test_lock();
+    let live = Arc::new(Mutex::new(Live::new(Config::default().profiles, 8, false, false)));
+    let (me, sent) = mpsc::channel();
+    let mut w = MacroWorld::new(live, me, false, crate::macros::stop_version(), None, 0);
+    // the step after it is a console step: had it run, it would have been sent
+    let steps = [Action::OpenApp { name: "CTnext test app that does not exist 7f3a".into() }, Action::GotoPage { page: 1 }];
+    assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::OpenFailed);
+    assert!(sent.try_recv().is_err(), "the step after a failed Open app ran");
+}
+
+#[test]
+fn a_macro_asked_for_while_the_front_app_is_unknown_has_no_app_for_its_keys() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[0].action = Action::Sequence { steps: vec![Action::Shortcut { keys: "a".into() }] };
+    let mut fx = Fx::default();
+    front_changed(&mut l, Some(actions::FrontApp { name: "Notes".into(), path: String::new(), ..Default::default() }), &mut fx);
+    // then macOS can't say which app is in front
+    front_changed(&mut l, None, &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    assert!(matches!(fx.ops.last(), Some(Op::Run(Action::Sequence { .. }, _, None, _))), "no start app: its keys won't go anywhere");
+}
+
+#[test]
+fn an_action_is_checked_against_the_profile_it_was_asked_in() {
+    let lr_app = "Adobe Lightroom Classic";
+    let lr = |f: &str| actions::FrontApp { name: f.into(), path: String::new(), ..Default::default() };
+    let slider = Action::Lightroom { parameter: "Exposure2012".into(), direction: 1 };
+    let key = Action::Shortcut { keys: "a".into() };
+    // pressed in the Lightroom profile, Lightroom still in front: goes, as Lightroom control
+    assert_eq!(lightroom_gate(lr_app, Some(&lr(lr_app)), &slider), Some(true));
+    // pressed in another profile, Lightroom now in front: an ordinary key still goes
+    assert_eq!(lightroom_gate("", Some(&lr(lr_app)), &key), Some(false));
+    // a Lightroom action asked for in another profile never goes
+    assert_eq!(lightroom_gate("", Some(&lr(lr_app)), &slider), None);
+    // Lightroom profile, but Lightroom no longer in front: not sent elsewhere
+    assert_eq!(lightroom_gate(lr_app, Some(&lr("Finder")), &key), None);
+    // and the profile is the one of the press, also when the switch is handled in the same round
+    let mut profiles = Config::default().profiles;
+    let mut lrp = Profile::general();
+    lrp.name = "LrC".into();
+    lrp.app = lr_app.into();
+    lrp.round[0].action = slider.clone();
+    profiles.push(lrp);
+    let mut l = Live::new(profiles, 8, false, true);
+    l.set_profile(1);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    front_changed(&mut l, Some(lr("Finder")), &mut fx);
+    assert_eq!(l.profile, 0);
+    assert!(matches!(fx.ops.last(), Some(Op::Run(a, _, _, 1)) if *a == slider));
+}
+
+/// A plug-in key takes its page's settings (which device) along: a page change
+/// handled before it runs doesn't give it another page's.
+#[test]
+fn a_plugin_action_keeps_the_page_it_was_pressed_on() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let dev = |d: &str| BTreeMap::from([("bo".to_string(), BTreeMap::from([("device".to_string(), d.to_string())]))]);
+    l.profiles[0].pages[0].plugins = dev("theatre");
+    l.profiles[0].pages[1].plugins = dev("premiere");
+    l.profiles[0].pages[0].keys[0].action = Action::Plugin { plugin: "bo".into(), action: "mute".into(), params: BTreeMap::new(), page: None };
+    l.profiles[0].pages[0].keys[1].action = Action::GotoPage { page: 1 };
+    let mut fx = Fx::default();
+    // key 0, then key 1 (touches on the key screen), in one round
+    for (id, x) in [(1, 100), (2, 190)] {
+        for ended in [false, true] {
+            handle_input(&mut l, InputEvent::Touch { x, y: 40, id, ended }, &mut fx);
+        }
+    }
+    assert_eq!(l.page, 1);
+    let run = fx.run();
+    assert!(matches!(&run[..], [Action::Plugin { page: Some(p), .. }] if p["device"] == "theatre"), "{run:?}");
+}
+
+/// A block: a touch on a key under it does the block's action, and each key shows its
+/// own part of the one picture.
+#[test]
+fn a_block_acts_and_shows_as_one() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let page = &mut l.profiles[0].pages[0];
+    page.keys[0] = crate::config::KeyBinding {
+        label: "Groot".into(),
+        color: [200, 60, 60],
+        action: Action::Shortcut { keys: "a".into() },
+        block: crate::config::Block { w: 2, h: 1, fit: false },
+        ..Default::default()
+    };
+    page.keys[1].action = Action::Shortcut { keys: "b".into() };
+    let mut fx = Fx::default();
+    // a touch on key 1 (under the block)
+    for ended in [false, true] {
+        handle_input(&mut l, InputEvent::Touch { x: 190, y: 40, id: 1, ended }, &mut fx);
+    }
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "a".into() }]);
+    // both keys are drawn again, and show different halves of one picture
+    assert_eq!(l.with_blocks(&BTreeSet::from([0])), BTreeSet::from([0, 1]));
+    let r = Renderer::new();
+    let (a, b) = (l.key_canvas(&r, 0), l.key_canvas(&r, 1));
+    assert_eq!((a.w, a.h, b.w, b.h), (90, 90, 90, 90));
+    assert_ne!(a.rgba, b.rgba);
+    let lit = |c: &Canvas| c.rgba.chunks(4).filter(|p| p[0] > 20).count();
+    assert!(lit(&a) > 1000 && lit(&b) > 1000, "both parts of the block are drawn");
+    // the key under it is not watched for a plug-in of its own
+    l.profiles[0].pages[0].keys[1].action = Action::Plugin { plugin: "bo".into(), action: "mute".into(), params: BTreeMap::new(), page: None };
+    assert!(l.plugin_watch().is_empty());
+}
+
+/// A plug-in action in an item of a wheel page (or on the wheel itself) is watched, so
+/// its value shows on the wheel's screen.
+#[test]
+fn plugin_values_on_the_wheel() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let ha = Action::Plugin { plugin: "home-assistant".into(), action: "state".into(), params: BTreeMap::new(), page: None };
+    let item = KnobBinding { label: "Solar".into(), press: ha.clone(), ..Default::default() };
+    l.profiles[0].wheel_pages = vec![crate::config::WheelPage {
+        name: "Thuis".into(),
+        layout: crate::config::WheelLayout::Grid,
+        items: vec![KnobBinding::default(), item],
+        ..Default::default()
+    }];
+    l.show_wheel_page(Some(0));
+    let ids: Vec<String> = l.plugin_watch().into_iter().map(|w| w.id).collect();
+    assert!(ids.contains(&"w1".to_string()), "{ids:?}");
+    // the wheel without a page: its own turn
+    l.show_wheel_page(None);
+    l.profiles[0].wheel.right = ha;
+    let ids: Vec<String> = l.plugin_watch().into_iter().map(|w| w.id).collect();
+    assert!(ids.contains(&"wheel".to_string()), "{ids:?}");
+    // a value goes under the name in its zone
+    let r = Renderer::new();
+    let wp = l.profiles[0].wheel_pages[0].clone();
+    let with = wheel_page_canvas(&r, &wp, None, 0.0, &["".into(), "212 W".into()]);
+    let without = wheel_page_canvas(&r, &wp, None, 0.0, &[]);
+    assert_ne!(with.rgba, without.rgba);
+}
+
+#[test]
+fn profile_buttons_and_back() {
+    let mut profiles = Config::default().profiles;
+    let mut other = Profile::general();
+    other.name = "Foto".into();
+    profiles.push(other);
+    let mut l = Live::new(profiles, 8, false, false);
+    l.profiles[0].round[0].action = Action::GotoProfile { name: "Foto".into() };
+    l.profiles[0].round[0].color = [200, 100, 0];
+    l.profiles[1].round[0].action = Action::Back;
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(1)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Round(1)), &mut fx);
+    assert_eq!(l.page, 1);
+    // the lamp of another profile's button is half as bright
+    assert_eq!(l.led_color(0), render::darken([200, 100, 0], 0.5));
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Round(0)), &mut fx);
+    assert_eq!(l.prof().name, "Foto");
+    // "Terug": the profile and page it came from
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Round(0)), &mut fx);
+    assert_eq!((l.profile, l.page), (0, 1));
+    // renaming the profile keeps the button working
+    crate::config::rename_profile(&mut l.profiles, 1, "Fotografie");
+    assert_eq!(l.profiles[0].round[0].action, Action::GotoProfile { name: "Fotografie".into() });
+}
+
+#[test]
+fn a_macro_goes_whole_to_one_runner() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let raycast = Action::RaycastScript { path: "/tmp/theatre.sh".into(), title: "Theatre".into() };
+    let pause = Action::Media { command: "pause".into() };
+    let steps = vec![raycast, Action::Wait { ms: 200 }, pause, Action::GotoPage { page: 2 }, Action::Mute];
+    l.profiles[0].round[0].action = Action::Sequence { steps: steps.clone() };
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    // the page turns only when the runner gets there, after the wait (see macros.rs)
+    assert_eq!(l.page, 0);
+    assert_eq!(fx.run(), vec![Action::Sequence { steps }]);
+    // a real button gives no buzz (as the original); only touches do
+    assert!(!fx.buzz);
+    let saved: Action = serde_json::from_str(&serde_json::to_string(&l.profiles[0].round[0].action).unwrap()).unwrap();
+    assert_eq!(saved, l.profiles[0].round[0].action);
+}
+
+#[test]
+fn fn_button_holds_the_mac_fn_key_until_released() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    assert_eq!(l.profiles[0].square[5].action, Action::MacFn);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    // A ▲ has no Fn action of its own: the Mac's Fn stays down (Fn+up = Page Up)
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(6)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(6)), &mut fx);
+    assert_eq!(fx.mac_fn(), vec![true]);
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert_eq!(fx.mac_fn(), vec![true, false]);
+    assert!(fx.run().iter().all(|a| *a != Action::MacFn));
+    assert!(!fx.fn_tap(), "used together with another button: no tap");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(10)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(10)), &mut fx);
+    assert!(fx.fn_tap(), "a short press on its own is a tap");
+}
+
+#[test]
+fn empty_fn_buttons_are_linked_to_the_mac_fn_key_once() {
+    let mut p = crate::config::Profile::general();
+    p.mac_fn_linked = false;
+    p.square[5].action = Action::None;
+    p.square[10].action = Action::None;
+    p.square[10].label = "Eigen".into();
+    p.normalise();
+    assert_eq!(p.square[5].action, Action::MacFn);
+    assert_eq!(p.square[10].action, Action::None);
+    // a later choice for "niets" stays
+    p.square[5].action = Action::None;
+    p.normalise();
+    assert_eq!(p.square[5].action, Action::None);
+}
+
+#[test]
+fn only_touches_buzz_not_the_real_buttons() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[0].action = Action::Volume { step: 1 };
+    l.pages_key_action_for_test(0, Action::Volume { step: 1 });
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(0)), &mut fx);
+    assert!(!fx.buzz, "a real button: no buzz, as the original");
+    // a touch key with an action buzzes
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 0, ended: true }, &mut fx);
+    assert!(fx.buzz);
+}
+
+#[test]
+fn crop_tool_switches_pages_and_wheel_then_returns() {
+    let mut p = crate::config::Profile::general();
+    p.app = "Lightroom Classic".into();
+    let mut crop = Page::empty("Crop Overlay · Crop Main Page", [0, 0, 0]);
+    crop.keys[0].label = "Herstel".into();
+    p.pages.push(crop);
+    let crop_page = p.pages.len() - 1;
+    let mut l = Live::new(vec![p], 8, false, false);
+    l.set_page(1);
+    let state = |tool: &str, angle| crate::lightroom::LrState { tool: tool.into(), angle };
+    assert!(l.follow_lightroom(&state("crop", Some(1.5))));
+    assert_eq!(l.page, crop_page);
+    assert!(!l.follow_lightroom(&state("crop", Some(1.5))));
+    assert!(l.follow_lightroom(&state("crop", Some(2.0))));
+
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Lightroom { parameter: "CropRotate".into(), direction: 1 }]);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 0, ended: false }, &mut fx);
+    // a tap counts when the finger lifts
+    assert!(!fx.buzz);
+    age_touch(&mut l);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 0, ended: true }, &mut fx);
+    assert!(fx.buzz);
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, -3), &mut fx);
+    assert_eq!(fx.run().len(), 3);
+    assert!(fx.run().iter().all(|a| *a == Action::Lightroom { parameter: "CropSize".into(), direction: -2 }));
+    handle_input(&mut l, InputEvent::Pressed(Control::Wheel), &mut fx);
+    assert_eq!(l.crop.as_ref().unwrap().half, 0);
+
+    assert!(l.follow_lightroom(&state("loupe", None)));
+    assert!(l.crop.is_none());
+    assert_eq!(l.page, 1);
+}
+
+#[test]
+fn masking_brings_mask_pages_and_brush_wheel() {
+    let mut p = crate::config::Profile::general();
+    p.app = "Lightroom Classic".into();
+    p.pages.push(Page::empty("Masking · Masking", [0, 0, 0]));
+    p.pages.push(Page::empty("Crop Overlay · Crop Main Page", [0, 0, 0]));
+    let mut l = Live::new(vec![p], 8, false, false);
+    l.set_page(2);
+    let state = |tool: &str| crate::lightroom::LrState { tool: tool.into(), angle: None };
+    assert!(l.follow_lightroom(&state("masking")));
+    assert_eq!(l.page, 3);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "shift+]".into() }]);
+    handle_input(&mut l, InputEvent::Pressed(Control::Wheel), &mut fx);
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, -2), &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "[".into() }; 2]);
+    // Straight from masking to crop, then back to the photo: the first page returns.
+    assert!(l.follow_lightroom(&state("crop")));
+    assert_eq!(l.page, 4);
+    assert!(l.follow_lightroom(&state("loupe")));
+    assert_eq!(l.page, 2);
+    // Tools without their own wheel still bring their pages, the wheel stays.
+    assert!(l.follow_lightroom(&state("dust")));
+    fx.ops.clear();
+    handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
+    assert!(fx.run().iter().all(|a| !matches!(a, Action::Lightroom { .. })));
+}
+
+#[test]
+fn swipes_navigate_independent_banks_and_respect_edges() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    assert!(l.swipe(-80.0, 2.0));
+    assert_eq!((l.page, l.knob_page), (1, 0));
+    assert!(l.swipe(1.0, -80.0));
+    assert_eq!((l.page, l.knob_page), (1, 1));
+    assert!(l.swipe(80.0, 0.0));
+    assert_eq!((l.page, l.knob_page), (0, 1));
+    assert!(l.swipe(0.0, 80.0));
+    assert_eq!((l.page, l.knob_page), (0, 0));
+    assert!(!l.swipe(80.0, 0.0));
+    assert!(!l.swipe(0.0, 80.0));
+    assert!(!l.swipe(-10.0, -10.0));
+}
+
+#[test]
+fn touch_swipe_never_executes_key_and_tap_waits_for_release() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].pages[0].keys[0].action = Action::Volume { step: 1 };
+    let mut fx = Fx::default();
+    for (x, ended) in [(100, false), (95, false), (98, true)] {
+        handle_input(&mut l, InputEvent::Touch { x, y: 40, id: 1, ended }, &mut fx);
+        assert_eq!(fx.run().len(), usize::from(ended));
+    }
+    fx.ops.clear();
+    for (x, ended) in [(100, false), (65, false), (30, true)] {
+        handle_input(&mut l, InputEvent::Touch { x, y: 40, id: 1, ended }, &mut fx);
+    }
+    assert!(fx.run().is_empty());
+    assert_eq!(l.page, 1);
+    for (y, ended) in [(180, false), (80, true)] {
+        handle_input(&mut l, InputEvent::Touch { x: 440, y, id: 2, ended }, &mut fx);
+    }
+    assert_eq!(l.knob_page, 1);
+    assert!(fx.run().is_empty());
+}
+
+#[test]
+fn original_lightroom_banks_navigate_and_execute_independently() {
+    let mut p = crate::config::Profile::general();
+    p.app = "Lightroom Classic".into();
+    let first = crate::lightroom::prepare(&mut p).unwrap();
+    let mut live = Live::new(vec![p], 8, false, false);
+    assert_eq!(live.page, first);
+    let bank = live.knob_page;
+    live.swipe(-60.0, 0.0);
+    assert_eq!(live.knob_page, bank);
+    let key_page = live.page;
+    live.swipe(0.0, -60.0);
+    assert_eq!(live.page, key_page);
+    assert_ne!(live.knob_page, bank);
+    let mut fx = Fx::default();
+    apply(&mut live, Action::GotoKnobPage { page: bank }, &mut fx);
+    assert!(fx.all);
+    assert_eq!(live.page, key_page);
+    assert_eq!(live.knob_page().knobs[0].right, Action::Lightroom { parameter: "Temperature".into(), direction: 1 });
+    live.set_page(first + 2);
+    assert_eq!(live.knob_page, live.prof().default_knobs(first + 2));
+}
+
+/// A press made in profile A, with the switch to profile B reported after it but
+/// handled first, still does what A says.
+#[test]
+fn a_press_before_a_profile_switch_belongs_to_the_old_profile() {
+    let _turn = crate::macros::test_lock();
+    let dir = std::env::temp_dir().join(format!("ctnext-order-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    let mut cfg = Config::default();
+    cfg.profiles[0].round[0].action = Action::Shell { command: format!("touch '{}'", a.display()) };
+    let mut other = Profile::general();
+    other.name = "B".into();
+    other.app = "Some App".into();
+    other.round[0].action = Action::Shell { command: format!("touch '{}'", b.display()) };
+    cfg.profiles.push(other);
+    let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, true)));
+    let (ui_tx, _ui_rx) = mpsc::channel();
+    let engine = Engine::start(live.clone(), ui_tx, || {});
+    let (link, _woken) = crate::device::Link::new();
+    engine.send(EngineIn::Attach(link.clone()));
+    std::thread::sleep(Duration::from_millis(50));
+    // the press comes in (the engine is not woken for it yet), then the switch
+    link.push_input(InputEvent::Pressed(Control::Round(0)));
+    std::thread::sleep(Duration::from_millis(5));
+    engine.send(EngineIn::FrontApp(Some(actions::FrontApp { name: "Some App".into(), path: String::new(), ..Default::default() }), Instant::now()));
+    let start = Instant::now();
+    while !(a.exists() || b.exists()) && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(a.exists() && !b.exists(), "the press must do what the old profile says");
+    assert_eq!(live.lk().profile, 1, "and the switch still happens");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Knob turns are carried out by the worker alone, with no window at all.
+#[test]
+fn worker_runs_knob_actions_without_window() {
+    let _turn = crate::macros::test_lock();
+    let marker = std::env::temp_dir().join(format!("paneel-knob-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let mut cfg = Config::default();
+    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: format!("touch '{}'", marker.display()) };
+    let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, false)));
+    let (ui_tx, _ui_rx) = mpsc::channel();
+    let engine = Engine::start(live.clone(), ui_tx, || {});
+    // the way the reader hands input over: the link's bounded queue, then a wake-up
+    let (link, _woken) = crate::device::Link::new();
+    engine.send(EngineIn::Attach(link.clone()));
+    link.push_input(InputEvent::Turned(Control::Knob(1), 1));
+    link.push_input(InputEvent::Pressed(Control::Round(1)));
+    engine.send(EngineIn::Dev(DeviceMsg::InputReady));
+    let start = Instant::now();
+    while !marker.exists() && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(marker.exists(), "knob action did not run");
+    // round button 2 goes to page 2
+    assert_eq!(live.lk().page, 1);
+    let _ = std::fs::remove_file(&marker);
+}
+
+#[test]
+fn play_and_pause_follow_the_state() {
+    let f = crate::plugins::Face { icon: Some("tabler:player-pause".into()), ..Default::default() };
+    // none of its own, or the play symbol: the plug-in's, for what a press does
+    assert_eq!(super::state_icon("", false, &f), ("tabler:player-pause", true));
+    assert_eq!(super::state_icon("tabler:player-play", true, &f), ("tabler:player-pause", true));
+    // a picture chosen on purpose stays
+    assert_eq!(super::state_icon("tabler:music", true, &f), ("tabler:music", true));
+    // no state known: its own
+    assert_eq!(super::state_icon("tabler:player-play", true, &Default::default()), ("tabler:player-play", true));
+}
+
+#[test]
+fn a_tone_colours_the_key_until_the_plugin_cant_reach_its_thing() {
+    use crate::plugins::{Face, Tone};
+    let own = [90, 90, 90];
+    let plain = super::face_color(own, &Face::default(), false);
+    let tones: Vec<[u8; 3]> =
+        [Tone::Good, Tone::Alert, Tone::Busy].into_iter().map(|t| super::face_color(own, &Face { tone: Some(t), ..Default::default() }, false)).collect();
+    assert!(tones.iter().all(|t| *t != plain), "a tone takes the place of the key's own colour");
+    assert!(tones[0] != tones[1] && tones[1] != tones[2] && tones[0] != tones[2]);
+    // a problem: the last tone says nothing any more
+    let lost = |tone| super::face_color(own, &Face { tone, problem: Some("gone".into()), ..Default::default() }, false);
+    assert_eq!(lost(Some(Tone::Alert)), lost(None));
+    assert_ne!(lost(None), plain, "dimmed");
+}
+
+#[test]
+fn taps_on_keys_are_logged_with_their_timing() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let mut fx = Fx::default();
+    for (id, ended) in [(1, false), (1, true), (2, false), (2, true)] {
+        handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id, ended }, &mut fx);
+    }
+    let taps: Vec<&String> = l.logs.iter().filter(|t| t.starts_with("Tap key 1 ")).collect();
+    assert_eq!(taps.len(), 2, "{:?}", l.logs);
+    // the second says how soon it came: a double tap shows itself
+    assert!(taps[1].contains("ms after the previous tap"), "{}", taps[1]);
+    assert!(l.touch_began.is_empty());
+}
+
+/// Whatever bytes the console sends, framing, decoding and handling them never
+/// panics (rule 18: the console's frames are hostile input too).
+#[test]
+fn damaged_console_bytes_are_survived() {
+    crate::util::hostile::must_finish("console input", || {
+        let good: Vec<u8> = [
+            &[0x82u8, 0x05, 0x05, 0x00, 0x00, 0x07, 0x00][..],                   // round button 1 down
+            &[0x82, 0x05, 0x05, 0x01, 0x00, 0x01, 0xff],                         // knob turned
+            &[0x82, 0x09, 0x09, 0x4d, 0x00, 0x00, 0x00, 0x64, 0x00, 0x28, 0x01], // touch
+            &[0x82, 0x09, 0x09, 0x6d, 0x00, 0x00, 0x00, 0x64, 0x00, 0x28, 0x01], // touch ended
+            &[0x82, 0x09, 0x09, 0x52, 0x00, 0x00, 0x00, 0x78, 0x00, 0x78, 0x02], // wheel touch
+        ]
+        .concat();
+        let mut l = Live::new(Config::default().profiles, 8, false, false);
+        for bytes in crate::util::hostile::variants(&good) {
+            let mut parser = protocol::FrameParser::default();
+            let mut fx = Fx::default();
+            for payload in parser.push(&bytes) {
+                if let Some(ev) = protocol::decode(&payload) {
+                    handle_input(&mut l, ev, &mut fx);
+                }
+            }
+        }
+        // every coordinate and id, also far outside the screens
+        let mut fx = Fx::default();
+        for (x, y) in [(0, 0), (59, 269), (60, 270), (419, 0), (420, 269), (u16::MAX, u16::MAX), (480, 0)] {
+            for ended in [false, true] {
+                handle_input(&mut l, InputEvent::Touch { x, y, id: 255, ended }, &mut fx);
+                handle_input(&mut l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+            }
+        }
+    });
+}
+
+/// The "connection closed" of an older connection, arriving after a newer one was
+/// attached, leaves the newer one in use (its input still runs actions).
+#[test]
+fn late_news_of_an_old_connection_keeps_the_new_one() {
+    let _turn = crate::macros::test_lock();
+    let marker = std::env::temp_dir().join(format!("ctnext-late-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let mut cfg = Config::default();
+    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: format!("touch '{}'", marker.display()) };
+    let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, false)));
+    let (ui_tx, _ui_rx) = mpsc::channel();
+    let engine = Engine::start(live.clone(), ui_tx, || {});
+    let (old, _w1) = crate::device::Link::new();
+    let (new, _w2) = crate::device::Link::new();
+    engine.send(EngineIn::Attach(old.clone()));
+    engine.send(EngineIn::Attach(new.clone()));
+    engine.send(EngineIn::Dev(DeviceMsg::Disconnected { why: "closed".into(), busy: false, link: old.id() }));
+    new.push_input(InputEvent::Turned(Control::Knob(1), 1));
+    engine.send(EngineIn::Dev(DeviceMsg::InputReady));
+    let start = Instant::now();
+    while !marker.exists() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(marker.exists(), "the new connection was dropped");
+    let _ = std::fs::remove_file(&marker);
+}
+
+/// A macro that switches the profile itself goes on in the new profile.
+#[test]
+fn a_macro_goes_on_after_its_own_profile_switch() {
+    let _turn = crate::macros::test_lock();
+    let marker = std::env::temp_dir().join(format!("ctnext-own-switch-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let mut cfg = Config::default();
+    let mut other = Profile::general();
+    other.name = "B".into();
+    cfg.profiles.push(other);
+    let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, false)));
+    let (ui_tx, _ui_rx) = mpsc::channel();
+    let engine = Engine::start(live.clone(), ui_tx, || {});
+    let mut w = MacroWorld::new(live.clone(), engine.tx.clone(), false, crate::macros::stop_version(), None, 0);
+    let steps = [Action::GotoProfile { name: "B".into() }, Action::Shell { command: format!("touch '{}'", marker.display()) }];
+    assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::Done);
+    assert_eq!(live.lk().profile, 1);
+    let start = Instant::now();
+    while !marker.exists() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(marker.exists(), "the step after the switch did not run");
+    let _ = std::fs::remove_file(&marker);
+}
+
+/// Keyboard mode locked on, then a profile without a keyboard button: it goes off
+/// (nothing there could unlock it); with one, it stays.
+#[test]
+fn a_locked_keyboard_mode_goes_off_where_nothing_can_unlock_it() {
+    let mut cfg = Config::default();
+    let mut without = Profile::general();
+    without.name = "Zonder".into();
+    for k in &mut without.square {
+        if k.action == Action::KeyboardMode {
+            k.action = Action::None;
+        }
+    }
+    cfg.profiles.push(without);
+    let mut l = Live::new(cfg.profiles, 8, false, false);
+    let with_button = l.profiles[0].square.iter().any(|k| k.action == Action::KeyboardMode);
+    l.keyboard_locked = true;
+    assert!(l.set_profile(1));
+    assert!(!l.keyboard_locked, "stuck in keyboard mode");
+    l.keyboard_locked = true;
+    assert!(l.set_profile(0));
+    assert_eq!(l.keyboard_locked, with_button);
+}
+
+/// A macro switches A → B; right after that, before it goes on, something else
+/// switches to C. The macro must see that as "another profile" and stop: it belongs to
+/// the profile its own step made, not to whatever is on when it looks.
+#[test]
+fn a_macro_stops_when_someone_else_switches_right_after_its_own_switch() {
+    let _turn = crate::macros::test_lock();
+    let mut cfg = Config::default();
+    for name in ["B", "C"] {
+        let mut p = Profile::general();
+        p.name = name.into();
+        cfg.profiles.push(p);
+    }
+    let live = Arc::new(Mutex::new(Live::new(cfg.profiles, 8, false, false)));
+    let (me, steps_in) = mpsc::channel::<EngineIn>();
+    // the console worker, as it answers: the macro's switch to B, and at once C by someone else
+    let worker_live = live.clone();
+    let worker = std::thread::spawn(move || {
+        let mut answered = 0;
+        while let Ok(EngineIn::Step { done, .. }) = steps_in.recv_timeout(Duration::from_secs(2)) {
+            answered += 1;
+            let mut l = worker_live.lk();
+            l.set_profile(1);
+            let made = l.profile;
+            l.set_profile(2);
+            let _ = done.send(Some(made));
+        }
+        answered
+    });
+    let mut w = MacroWorld::new(live.clone(), me, false, crate::macros::stop_version(), None, 0);
+    let steps = [Action::GotoProfile { name: "B".into() }, Action::GotoPage { page: 1 }];
+    assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::Cancelled);
+    drop(w);
+    assert_eq!(worker.join().unwrap_or(0), 1, "the step after the switch ran in someone else's profile");
+}

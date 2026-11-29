@@ -1,0 +1,17 @@
+[package]
+name = "ctnext-music-assistant"
+version = "1.0.6"
+edition = "2024"
+description = "CTnext plug-in: Music Assistant (now playing, cover, time, playback, volume)"
+license = "MIT"
+
+[[bin]]
+name = "music-assistant"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1.0.154"
+ctnext-plugin-kit = { path = "../../plugin-kit" }

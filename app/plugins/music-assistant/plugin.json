@@ -1,0 +1,274 @@
+{
+  "id": "music-assistant",
+  "name": "Music Assistant",
+  "version": "1.0.6",
+  "author": "CTnext",
+  "description": "What plays on your Music Assistant players: title and artist, the album cover (over a block of keys), the time in the song, and play/pause, next, volume. Works with one or more Music Assistant servers in your home network.",
+  "program": "music-assistant",
+  "protocol": 1,
+  "permissions": [
+    "network"
+  ],
+  "connections": {
+    "name": "Server",
+    "fields": [
+      {
+        "id": "address",
+        "name": "Address (http://…:8095)",
+        "type": "text",
+        "choices": "servers"
+      },
+      {
+        "id": "token",
+        "name": "Long-lived token (Music Assistant: Settings → Profile)",
+        "type": "secret"
+      }
+    ]
+  },
+  "page_settings": [
+    {
+      "id": "connection",
+      "name": "Music Assistant server",
+      "choices": "@connections"
+    },
+    {
+      "id": "player",
+      "name": "Player",
+      "choices": "players"
+    }
+  ],
+  "actions": [
+    {
+      "id": "now_playing",
+      "name": "Now playing",
+      "shows": true,
+      "description": "Shows the title and artist. Pressing it plays or pauses."
+    },
+    {
+      "id": "cover",
+      "name": "Album cover",
+      "shows": true,
+      "picture": true,
+      "description": "Shows the cover of what plays. Best as a block of 2 × 2 or 3 × 3 keys (Size, under the key). Pressing it plays or pauses.",
+      "params": [
+        {
+          "id": "text",
+          "name": "Text on it",
+          "type": "choice",
+          "default": "time",
+          "options": [
+            {
+              "value": "time",
+              "label": "Time in the song"
+            },
+            {
+              "value": "title",
+              "label": "Title"
+            },
+            {
+              "value": "none",
+              "label": "None"
+            }
+          ]
+        },
+        {
+          "id": "bar",
+          "name": "Progress bar",
+          "type": "choice",
+          "default": "on",
+          "options": [
+            {
+              "value": "on",
+              "label": "Show"
+            },
+            {
+              "value": "off",
+              "label": "Hide"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "time",
+      "name": "Time in the song",
+      "shows": true,
+      "description": "Where the song is, as text and as a bar. Pressing it plays or pauses.",
+      "params": [
+        {
+          "id": "format",
+          "name": "Show",
+          "type": "choice",
+          "default": "both",
+          "options": [
+            {
+              "value": "both",
+              "label": "1:23 / 3:45"
+            },
+            {
+              "value": "elapsed",
+              "label": "1:23"
+            },
+            {
+              "value": "remaining",
+              "label": "-2:22"
+            }
+          ]
+        },
+        {
+          "id": "bar",
+          "name": "Progress bar",
+          "type": "choice",
+          "default": "on",
+          "options": [
+            {
+              "value": "on",
+              "label": "Show"
+            },
+            {
+              "value": "off",
+              "label": "Hide"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "playback",
+      "name": "Play/pause, next…",
+      "shows": true,
+      "params": [
+        {
+          "id": "command",
+          "name": "What",
+          "type": "choice",
+          "default": "play_pause",
+          "options": [
+            {
+              "value": "play_pause",
+              "label": "Play/pause"
+            },
+            {
+              "value": "play",
+              "label": "Play"
+            },
+            {
+              "value": "pause",
+              "label": "Pause"
+            },
+            {
+              "value": "stop",
+              "label": "Stop"
+            },
+            {
+              "value": "next",
+              "label": "Next"
+            },
+            {
+              "value": "previous",
+              "label": "Previous"
+            }
+          ]
+        },
+        {
+          "id": "text",
+          "name": "Text on it",
+          "type": "choice",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "label": "None"
+            },
+            {
+              "value": "title",
+              "label": "Title"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "volume",
+      "name": "Volume up/down",
+      "shows": true,
+      "description": "For a knob. The key or knob shows the volume.",
+      "params": [
+        {
+          "id": "step",
+          "name": "Step",
+          "type": "number",
+          "min": -10,
+          "max": 10,
+          "default": "2"
+        }
+      ]
+    },
+    {
+      "id": "mute",
+      "name": "Mute",
+      "shows": true,
+      "params": [
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            {
+              "value": "toggle",
+              "label": "Mute/unmute"
+            },
+            {
+              "value": "on",
+              "label": "Mute"
+            },
+            {
+              "value": "off",
+              "label": "Unmute"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "translations": {
+    "nl": {
+      "What plays on your Music Assistant players: title and artist, the album cover (over a block of keys), the time in the song, and play/pause, next, volume. Works with one or more Music Assistant servers in your home network.": "Wat er speelt op je Music Assistant-spelers: titel en artiest, de albumhoes (over een blok toetsen), de tijd in het nummer, en afspelen/pauze, volgende, volume. Werkt met een of meer Music Assistant-servers in je thuisnetwerk.",
+      "Server": "Server",
+      "Address (http://…:8095)": "Adres (http://…:8095)",
+      "Long-lived token (Music Assistant: Settings → Profile)": "Sleutel voor lange tijd (Music Assistant: Instellingen → Profiel)",
+      "Music Assistant server": "Music Assistant-server",
+      "Player": "Speler",
+      "Now playing": "Wat speelt er",
+      "Shows the title and artist. Pressing it plays or pauses.": "Toont titel en artiest. Indrukken speelt of pauzeert.",
+      "Album cover": "Albumhoes",
+      "Shows the cover of what plays. Best as a block of 2 × 2 or 3 × 3 keys (Size, under the key). Pressing it plays or pauses.": "Toont de hoes van wat er speelt. Het mooist als blok van 2 × 2 of 3 × 3 toetsen (Grootte, onder de toets). Indrukken speelt of pauzeert.",
+      "Text on it": "Tekst erop",
+      "Time in the song": "Tijd in het nummer",
+      "Title": "Titel",
+      "None": "Geen",
+      "Progress bar": "Voortgangsbalk",
+      "Show": "Tonen",
+      "Hide": "Verbergen",
+      "Where the song is, as text and as a bar. Pressing it plays or pauses.": "Waar het nummer is, als tekst en als balk. Indrukken speelt of pauzeert.",
+      "1:23 / 3:45": "1:23 / 3:45",
+      "1:23": "1:23",
+      "-2:22": "-2:22",
+      "Play/pause, next…": "Afspelen/pauze, volgende…",
+      "What": "Wat",
+      "Play/pause": "Afspelen/pauze",
+      "Play": "Afspelen",
+      "Pause": "Pauze",
+      "Stop": "Stop",
+      "Next": "Volgende",
+      "Previous": "Vorige",
+      "Volume up/down": "Volume hoger/lager",
+      "For a knob. The key or knob shows the volume.": "Voor een draaiknop. De toets of knop toont het volume.",
+      "Step": "Stap",
+      "Mute": "Dempen",
+      "Mute/unmute": "Dempen aan/uit",
+      "Unmute": "Dempen uit"
+    }
+  }
+}

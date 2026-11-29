@@ -1,0 +1,645 @@
+//! The parts around the drawing: top bar, profile and page list, editor panel and log.
+
+use super::*;
+
+// the rename field: Enter or clicking elsewhere keeps the name, Esc keeps the old one
+fn rename_field(ui: &mut egui::Ui, text: &mut String, focus: &mut bool) -> Option<bool> {
+    // (read before the field: it would take Esc as "done")
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let r = ui.add_sized([ui.available_width(), 28.0], egui::TextEdit::singleline(text));
+    // focus once, when renaming starts (asking every frame never let go of it)
+    if std::mem::take(focus) {
+        r.request_focus();
+        return None;
+    }
+    if escape {
+        return Some(false);
+    }
+    (r.lost_focus() || !r.has_focus()).then_some(true)
+}
+
+/// How renaming ended in this frame: the new name (of a profile or a page, its number,
+/// the text), and whether it was cancelled.
+type RenameEnd = (Option<(bool, usize, String)>, bool);
+
+impl CtnextApp {
+    /// The window's title strip (the title bar and the toolbar are one, as in Finder):
+    /// room for the window buttons, the name, the status; drag it to move the window.
+    pub(super) fn top_bar(&mut self, ui: &mut egui::Ui, now: f64) {
+        let strip = ui.max_rect();
+        let drag = ui.interact(strip, ui.scope_id().with("title-drag"), Sense::click_and_drag());
+        if drag.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        }
+        ui.horizontal_centered(|ui| {
+            // the red, yellow and green window buttons sit here
+            ui.add_space(72.0);
+            ui.label(egui::RichText::new("CTnext").size(13.5).strong().color(Color32::from_gray(200)));
+            // which profile the console shows, and why (quietly, beside the name)
+            if let Some(p) = self.cfg.profiles.get(self.profile) {
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new(&p.name).size(12.5).color(Color32::from_gray(175)));
+                if !self.profile_why.is_empty() {
+                    ui.label(egui::RichText::new(format!("·  {}", self.profile_why)).size(12.0).color(Color32::from_gray(120)));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(6.0);
+                let (dot, text) = self.status_short();
+                ui.label(egui::RichText::new(text).color(Color32::from_gray(200)));
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.5, dot);
+                if self.cfg.advanced {
+                    ui.add_space(12.0);
+                    if self.device.is_some() {
+                        if ui.small_button(t!("Disconnect")).clicked() {
+                            self.disconnect();
+                        }
+                    } else if ui.add_enabled(self.port_sel.is_some(), egui::Button::new(t!("Connect")).small()).clicked()
+                        && let Some(p) = self.port_sel.clone()
+                    {
+                        self.connect(p, now);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Something needs you: shown under the title strip only while it lasts.
+    pub(super) fn has_warning(&self) -> bool {
+        self.port_busy || !self.perm_ok || self.save_failed.is_some() || self.cfg.load_problem.is_some()
+    }
+
+    pub(super) fn warning_bar(&mut self, ui: &mut egui::Ui, now: f64) {
+        let text = Color32::from_rgb(40, 28, 8);
+        if self.port_busy {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(t!("⚠  The console is still held by the Logi service.")).color(text).strong());
+                if ui.button(t!("Take over the console")).clicked() {
+                    self.take_over(now);
+                }
+            });
+        }
+        if !self.perm_ok {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("⚠  {}", crate::i18n::tr(actions::PERMISSION_HELP))).color(text).strong());
+                if ui.button(t!("Open Settings")).clicked() {
+                    actions::open_permission_settings();
+                }
+            });
+        }
+        if let Some(e) = &self.save_failed {
+            ui.label(egui::RichText::new(t!("⚠  Changes not saved yet ({e}). CTnext tries again every 10 seconds.", e = e)).color(text).strong());
+        }
+        if let Some(problem) = self.cfg.load_problem.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(format!("⚠  {problem}")).color(text).strong());
+                if ui.button(t!("Understood")).clicked() {
+                    self.cfg.load_problem = None;
+                }
+            });
+        }
+    }
+
+    pub(super) fn left_panel(&mut self, ui: &mut egui::Ui, now: f64) {
+        let rename = self.profile_list(ui, now);
+        self.profile_settings(ui, now);
+        self.page_list(ui, now, rename);
+        self.page_plugin_settings(ui, now);
+        self.knob_page_choice(ui, now);
+    }
+
+    /// The profiles, with the buttons to add and remove one. Gives back a rename that
+    /// ended in this frame; the page list carries it out, with its own.
+    fn profile_list(&mut self, ui: &mut egui::Ui, now: f64) -> RenameEnd {
+        // ---------- profiles ----------
+        section(ui, t!("PROFILES"));
+        let mut pick = None;
+        let mut rename_done = None;
+        let mut profile_rows: Vec<(usize, Rect)> = Vec::new();
+        let mut rename_cancel = false;
+        for i in 0..self.cfg.profiles.len() {
+            let (name, app) = (self.cfg.profiles[i].name.clone(), self.cfg.profiles[i].app.clone());
+            if let Some((true, j, text)) = &mut self.renaming
+                && *j == i
+            {
+                match rename_field(ui, text, &mut self.rename_focus) {
+                    Some(true) => rename_done = Some((true, i, text.clone())),
+                    Some(false) => rename_cancel = true,
+                    None => {}
+                }
+                continue;
+            }
+            let icon = self.app_icon_texture(ui, &app);
+            let r = sidebar_row(ui, i == self.profile, icon.as_ref(), None, &name).on_hover_text(if app.trim().is_empty() {
+                t!("For all apps").to_string()
+            } else {
+                t!("For {p0}", p0 = catalog::app_display(&app))
+            });
+            profile_rows.push((i, r.rect));
+            if r.drag_started() {
+                self.dragging = Some((true, i));
+            }
+            if r.double_clicked() {
+                self.renaming = Some((true, i, name));
+                self.rename_focus = true;
+            } else if r.clicked() {
+                pick = Some(i);
+            }
+        }
+        if let Some((true, from)) = self.dragging
+            && let Some((from, to)) = drag_rows(ui, from, &profile_rows)
+        {
+            self.dragging = None;
+            self.move_profile(from, to, now);
+        }
+        if let Some(i) = pick {
+            self.set_profile(i);
+        }
+        let mut new_profile = None;
+        let mut remove_profile = false;
+        ui.horizontal(|ui| {
+            ui.menu_button(egui::RichText::new("+").size(16.0), |ui| {
+                if ui.button(t!("Empty profile")).clicked() {
+                    let mut p = Profile::general();
+                    p.name = t!("Profile {p0}", p0 = self.cfg.profiles.len() + 1);
+                    p.app = String::new();
+                    new_profile = Some(p);
+                    ui.close();
+                }
+                if ui.button(t!("Copy of this profile")).clicked() {
+                    let mut p = self.prof().clone();
+                    p.name = t!("{p0} (copy)", p0 = p.name);
+                    new_profile = Some(p);
+                    ui.close();
+                }
+                ui.separator();
+                ui.label(egui::RichText::new(t!("Ready-made for")).small().color(Color32::GRAY));
+                for t in crate::templates::all() {
+                    if ui.button(&t.name).clicked() {
+                        new_profile = Some(t);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(t!("New profile"));
+            if ui
+                .add_enabled(self.cfg.profiles.len() > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
+                .on_hover_text(t!("Delete this profile (⌘Z undoes it)"))
+                .clicked()
+            {
+                remove_profile = true;
+            }
+        });
+        if let Some(mut p) = new_profile {
+            p.name = crate::config::unique_name(&self.cfg.profiles, &p.name, None);
+            // a Lightroom profile needs its link in Lightroom now, not at the next start
+            if crate::lightroom::is_classic(&p.app)
+                && let Err(e) = crate::lightroom::install()
+            {
+                self.log(e);
+            }
+            self.cfg.profiles.push(p);
+            let n = self.cfg.profiles.len() - 1;
+            self.set_profile(n);
+            self.changed(now);
+        }
+        if remove_profile {
+            self.cfg.profiles.remove(self.profile);
+            self.profile = 0;
+            self.page = 0;
+            self.changed(now);
+        }
+        (rename_done, rename_cancel)
+    }
+
+    /// What this profile is for (its app, its Lightroom link, its overview).
+    fn profile_settings(&mut self, ui: &mut egui::Ui, now: f64) {
+        // what this profile is for
+        ui.add_space(4.0);
+        let mut changed = false;
+        let pi = self.profile;
+        egui::CollapsingHeader::new(egui::RichText::new(t!("Profile settings")).color(Color32::from_gray(200)))
+            .id_salt("profile-settings")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(t!("For app"));
+                let previous_app = self.cfg.profiles[pi].app.clone();
+                changed |= app_picker(ui, "profile-app", &mut self.cfg.profiles[pi].app, &self.catalog, Some(t!("All apps")));
+                let front = self.front_app.lk().clone();
+                if let Some(f) = &front
+                    && ui.button(t!("Use the active app ({p0})", p0 = f.name)).clicked()
+                {
+                    self.cfg.profiles[pi].app = if f.path.is_empty() { f.name.clone() } else { f.path.clone() };
+                    changed = true;
+                }
+                let linked = crate::lightroom::is_classic(&self.cfg.profiles[pi].app);
+                if linked && previous_app != self.cfg.profiles[pi].app {
+                    if let Some(page) = crate::lightroom::prepare(&mut self.cfg.profiles[pi]) {
+                        self.page = page;
+                    }
+                    self.cfg.follow_front_app = true;
+                    if let Err(e) = crate::lightroom::install() {
+                        self.log(e);
+                    }
+                    changed = true;
+                }
+                changed |= ui.checkbox(&mut self.cfg.follow_front_app, t!("Switch along with the active app")).changed();
+                if ui.button(t!("Overview of all assignments")).clicked() {
+                    self.profile_overview_open = true;
+                }
+                if linked {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(crate::lightroom::status()).small().color(Color32::GRAY));
+                    if ui.button(t!("Your original Loupedeck profile")).clicked() {
+                        self.profile_reader.open = true;
+                    }
+                    if !crate::lightroom::ready() {
+                        if ui.button(t!("Show plug-in in Lightroom")).clicked()
+                            && let Err(e) = crate::lightroom::show_plugin()
+                        {
+                            self.log(e);
+                        }
+                        if ui.button(t!("Prepare the link again")).clicked()
+                            && let Err(e) = crate::lightroom::install()
+                        {
+                            self.log(e);
+                        }
+                    }
+                }
+            });
+        if changed {
+            self.changed(now);
+        }
+        let mut overview_open = self.profile_overview_open;
+        egui::Window::new(t!("Profile assignments")).open(&mut overview_open).default_size([620.0, 540.0]).show(ui.ctx(), |ui| {
+            let overview = self.prof().assignment_summary();
+            if ui.button(t!("Copy overview")).clicked() {
+                ui.ctx().copy_text(overview.clone());
+            }
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.label(egui::RichText::new(overview).monospace());
+            });
+        });
+        self.profile_overview_open = overview_open;
+    }
+
+    /// The pages of the profile: choose, drag to reorder, rename, add, duplicate, remove.
+    fn page_list(&mut self, ui: &mut egui::Ui, now: f64, rename: RenameEnd) {
+        let (mut rename_done, mut rename_cancel) = rename;
+        // ---------- pages ----------
+        ui.add_space(10.0);
+        section(ui, t!("PAGES"));
+        let mut goto = None;
+        let mut page_clip: Option<(usize, bool)> = None;
+        let mut duplicate: Option<usize> = None;
+        let n_pages = self.prof().pages.len();
+        let mut page_rows: Vec<(usize, Rect)> = Vec::new();
+        egui::ScrollArea::vertical().id_salt("touch-pages").max_height(320.0).show(ui, |ui| {
+            for i in 0..n_pages {
+                let p = &self.cfg.profiles[self.profile].pages[i];
+                let (name, color) = (p.name.clone(), p.keys.first().map(|k| k.color).unwrap_or(PALETTE[0]));
+                if let Some((false, j, text)) = &mut self.renaming
+                    && *j == i
+                {
+                    match rename_field(ui, text, &mut self.rename_focus) {
+                        Some(true) => rename_done = Some((false, i, text.clone())),
+                        Some(false) => rename_cancel = true,
+                        None => {}
+                    }
+                    continue;
+                }
+                let r = sidebar_row(ui, i == self.page, None, Some(c32(color)), &name);
+                page_rows.push((i, r.rect));
+                if r.drag_started() {
+                    self.dragging = Some((false, i));
+                }
+                if r.double_clicked() {
+                    self.renaming = Some((false, i, name.clone()));
+                    self.rename_focus = true;
+                } else if r.clicked() {
+                    goto = Some(i);
+                }
+                r.context_menu(|ui| {
+                    if ui.button(t!("Copy page")).clicked() {
+                        page_clip = Some((i, true));
+                        ui.close();
+                    }
+                    if ui.button(t!("Paste as a new page after this one")).clicked() {
+                        page_clip = Some((i, false));
+                        ui.close();
+                    }
+                    if ui.button(t!("Duplicate page")).clicked() {
+                        duplicate = Some(i);
+                        ui.close();
+                    }
+                    if ui.button(t!("Rename")).clicked() {
+                        self.renaming = Some((false, i, name.clone()));
+                        self.rename_focus = true;
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if let Some((false, from)) = self.dragging
+            && let Some((from, to)) = drag_rows(ui, from, &page_rows)
+        {
+            self.dragging = None;
+            self.move_page(from, to, now);
+        }
+        if let Some(i) = goto {
+            self.set_page(i);
+        }
+        // let go somewhere else (outside the window, say): nothing moves
+        if self.dragging.is_some() && ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+            self.dragging = None;
+        }
+        match page_clip {
+            Some((i, true)) => self.copy_page(i),
+            Some((i, false)) => self.paste_page(i, now),
+            None => {}
+        }
+        ui.horizontal(|ui| {
+            if ui.button(egui::RichText::new("+").size(16.0)).on_hover_text(t!("New page")).clicked() {
+                let color = PALETTE[n_pages % PALETTE.len()];
+                let p = Page::empty(&t!("Page {p0}", p0 = n_pages + 1), color);
+                self.prof_mut().pages.push(p);
+                self.set_page(n_pages);
+                self.changed(now);
+            }
+            if ui.button(egui::RichText::new("⧉").size(15.0)).on_hover_text(t!("Duplicate this page")).clicked() {
+                duplicate = Some(self.page);
+            }
+            if ui
+                .add_enabled(n_pages > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
+                .on_hover_text(t!("Delete this page (⌘Z undoes it)"))
+                .clicked()
+            {
+                let pg = self.page;
+                self.prof_mut().remove_page(pg);
+                self.page = pg.saturating_sub(1);
+                self.changed(now);
+            }
+        });
+        if let Some(i) = duplicate {
+            match self.prof_mut().duplicate_page(i) {
+                Some(at) => {
+                    self.set_page(at);
+                    self.changed(now);
+                    self.log(t!("Page duplicated"));
+                }
+                None => self.log(t!("Not duplicated: at most {p0} pages", p0 = crate::config::MAX_PAGES)),
+            }
+        }
+        if rename_cancel {
+            self.renaming = None;
+        }
+        if let Some((profile, i, text)) = rename_done {
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                if profile {
+                    crate::config::rename_profile(&mut self.cfg.profiles, i, &text);
+                } else {
+                    self.cfg.profiles[self.profile].pages[i].name = text;
+                }
+                self.changed(now);
+            }
+            self.renaming = None;
+        }
+        ui.label(egui::RichText::new(t!("Double-click a name to change it.")).small().color(Color32::from_gray(120)));
+    }
+
+    /// Which knob settings the knobs have now.
+    fn knob_page_choice(&mut self, ui: &mut egui::Ui, now: f64) {
+        if !self.prof().knob_pages.is_empty() {
+            ui.add_space(10.0);
+            section(ui, t!("KNOBS"));
+            let mut bank = self.knob_bank();
+            let before = bank;
+            egui::ComboBox::from_id_salt("encoder-page-select").width(ui.available_width()).selected_text(&self.prof().knob_pages()[bank].name).show_ui(
+                ui,
+                |ui| {
+                    for (i, page) in self.prof().knob_pages().iter().enumerate() {
+                        ui.selectable_value(&mut bank, i, &page.name);
+                    }
+                },
+            );
+            if bank != before {
+                self.run_action(Action::GotoKnobPage { page: bank }, now);
+            }
+        }
+    }
+
+    /// The icon of the app a profile is for (a grid for "all apps"), cached.
+    pub(super) fn app_icon_texture(&mut self, ui: &egui::Ui, app: &str) -> Option<egui::TextureHandle> {
+        let file = self
+            .app_icon_files
+            .entry(app.to_string())
+            .or_insert_with(|| {
+                if app.trim().is_empty() {
+                    return Some(("tabler:layout-grid".to_string(), true));
+                }
+                let path = if let Some(id) = actions::bundle_of(app) {
+                    let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
+                    actions::app_path_for_bundle(id, &paths)
+                } else if app.starts_with('/') {
+                    Some(app.to_string())
+                } else {
+                    self.catalog
+                        .apps
+                        .iter()
+                        .find(|a| a.name.eq_ignore_ascii_case(app) || catalog::app_display(&a.path).eq_ignore_ascii_case(app))
+                        .map(|a| a.path.clone())
+                };
+                path.and_then(|p| crate::icons::app_icon(&p).ok()).map(|p| (p, false))
+            })
+            .clone()?;
+        icon_texture(ui, &file.0, file.1)
+    }
+
+    pub(super) fn log_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(t!("Events")).strong());
+            ui.label(egui::RichText::new(t!("what the console reports and what CTnext does")).small().color(Color32::GRAY));
+        });
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            for l in &self.log {
+                ui.label(egui::RichText::new(l).monospace().size(12.0));
+            }
+        });
+    }
+
+    /// Saves the current profile as a file.
+    pub(super) fn export_profile(&mut self) {
+        let p = self.prof().clone();
+        let name = format!("{}.ctnext.json", p.name.replace(['/', ':'], "-"));
+        let Some(path) = rfd::FileDialog::new().set_file_name(name).add_filter(t!("CTnext profile"), &["json"]).save_file() else { return };
+        // with its own pictures and app icons in it: on another Mac they are not there
+        let result = crate::config::export_text(&p).and_then(|j| std::fs::write(&path, j).map_err(|e| e.to_string()));
+        match result {
+            Ok(()) => self.log(t!("Profile \"{p0}\" exported to {p1}", p0 = p.name, p1 = path.display())),
+            Err(e) => self.log(t!("Exporting failed: {e}", e = e)),
+        }
+    }
+
+    /// Adds profiles from a file: one exported profile, or a whole settings file.
+    pub(super) fn import_profile(&mut self, now: f64) {
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("CTnext profile"), &["json"]).pick_file() else { return };
+        // look at the size before reading it all
+        // the same limit export keeps to: CTnext always takes back its own export
+        const MAX_FILE: u64 = crate::config::MAX_PROFILE_FILE;
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE) {
+            return self.log(t!("Importing failed: the file is too large for a CTnext profile"));
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => return self.log(t!("Importing failed: {e}", e = e)),
+        };
+        let found = match crate::config::profiles_from_file(&text) {
+            Ok(found) => found,
+            Err(why) => return self.log(why),
+        };
+        let from = path.display().to_string();
+        self.receive(super::clipboard::Incoming::Profiles(found.profiles, from, found.pictures), now);
+    }
+
+    /// File → Import Original Loupedeck Profile: makes a Lightroom Classic profile from
+    /// a profile exported from the original software (.lp5), as the person's own
+    /// layout; the file itself is kept so the layout can be read back.
+    pub(super) fn import_original(&mut self, now: f64) {
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("Loupedeck profile"), &["lp5"]).pick_file() else { return };
+        let original = match crate::lp5::read(&path) {
+            Ok(o) => o,
+            Err(e) => return self.log(t!("Importing failed: {e}", e = e)),
+        };
+        if !original.plugin.eq_ignore_ascii_case("Lightroom") {
+            return self.log(t!("For now only profiles for Lightroom Classic can be taken over (this one: {name})", name = original.name));
+        }
+        if let Err(e) = crate::lrc_layout::set_original(&original) {
+            return self.log(t!("Importing failed: {e}", e = e));
+        }
+        let mut p = Profile::general();
+        p.name = original.name.clone();
+        p.app = "Lightroom Classic".into();
+        p.pages.clear();
+        crate::lightroom::prepare(&mut p);
+        p.normalise();
+        if let Err(e) = crate::lightroom::install() {
+            self.log(e);
+        }
+        self.profile_reader.reload();
+        let name = p.name.clone();
+        crate::config::add_profiles(&mut self.cfg.profiles, vec![p]);
+        let last = self.cfg.profiles.len() - 1;
+        self.set_profile(last);
+        self.changed(now);
+        self.log(t!("Profile \"{name}\" made from your original Loupedeck profile", name = name));
+    }
+
+    /// File → Add Basic Profiles: the general profile and the ready-made ones that are
+    /// missing (none of yours is changed).
+    pub(super) fn add_basics(&mut self, now: f64) {
+        let mut new = vec![Profile::general()];
+        for t in crate::templates::all() {
+            if !self.cfg.profiles.iter().any(|p| p.app == t.app || p.name == t.name) {
+                new.push(t);
+            }
+        }
+        let n = new.len();
+        crate::config::add_profiles(&mut self.cfg.profiles, new);
+        self.changed(now);
+        self.log(t!("{n} basic profile(s) added", n = n));
+    }
+
+    /// Adds imported profiles (already checked) and shows the last one.
+    pub(super) fn add_profiles(&mut self, found: Vec<Profile>, from: &str, now: f64) {
+        let n = found.len();
+        crate::config::add_profiles(&mut self.cfg.profiles, found);
+        let last = self.cfg.profiles.len() - 1;
+        self.set_profile(last);
+        self.changed(now);
+        self.log(t!("{n} profile(s) imported from {from}", n = n, from = from));
+    }
+
+    /// The list of automatic backups, with a button to put one back.
+    pub(super) fn backups_window(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(list) = self.backups.clone() else { return };
+        let mut open = true;
+        let mut chosen = None;
+        egui::Window::new(t!("Backups")).open(&mut open).collapsible(false).default_width(380.0).show(ctx, |ui| {
+            ui.label(t!("Every hour in which you change something, CTnext keeps a copy of all your settings. Choose a moment to put your profiles back. You can still undo it afterwards (⌘Z)."));
+            ui.add_space(6.0);
+            if list.is_empty() {
+                ui.label(egui::RichText::new(t!("No backups yet: they appear by themselves as soon as you change something.")).color(Color32::GRAY));
+            }
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for b in &list {
+                    ui.horizontal(|ui| {
+                        ui.label(&b.when);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(t!("Restore")).clicked() {
+                                chosen = Some(b.clone());
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(6.0);
+            if ui.button(t!("Open folder")).clicked() {
+                let _ = std::fs::create_dir_all(crate::config::backup::dir());
+                let _ = std::process::Command::new("open").arg(crate::config::backup::dir()).spawn();
+            }
+        });
+        if let Some(b) = chosen {
+            match crate::config::backup::read(&b) {
+                Ok(c) => {
+                    // keep the present state too, whatever happens
+                    self.save_settings(now);
+                    if let Err(e) = crate::config::backup::make(&crate::config::Config::path()) {
+                        self.log(t!("Note: making a copy of the present settings did not work ({e})", e = e));
+                    }
+                    // an undo step, like any other change
+                    self.history.edited(now);
+                    self.restore_profiles(c.profiles, now, &t!("Backup of {p0} restored", p0 = b.when));
+                    open = false;
+                }
+                Err(e) => self.log(e),
+            }
+        }
+        if !open {
+            self.backups = None;
+        }
+    }
+
+    /// Help → "Wat is CTnext?": what it does and how to start.
+    pub(super) fn help_window(&mut self, ctx: &egui::Context, now: f64) {
+        let mut open = self.help_shown;
+        egui::Window::new(t!("What is CTnext?")).open(&mut open).collapsible(false).default_width(460.0).show(ctx, |ui| {
+            ui.label(t!("With CTnext you set what the buttons and knobs of your Loupedeck do, without Logitech's software."));
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(t!("Setting up a button")).strong());
+            ui.label(t!("1. Choose a profile on the left: the settings for an app. The profile switches by itself with the app in front."));
+            ui.label(t!("2. Click a button, knob or the wheel in the drawing."));
+            ui.label(t!("3. Choose on the right what it does. Everything is saved right away; ⌘Z undoes a change."));
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Lightroom Classic").strong());
+            ui.label(t!(
+                "The profile for Lightroom Classic has the layout of your old Loupedeck profile: touch keys, knobs, wheel pages, macros and Fn actions."
+            ));
+        });
+        if open != self.help_shown {
+            self.help_shown = open;
+            if !open && self.cfg.help_open {
+                // shown once at the start; after closing only via the Help menu
+                self.cfg.help_open = false;
+                self.save_at = Some(now + 0.8);
+            }
+        }
+    }
+}

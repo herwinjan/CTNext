@@ -1,0 +1,20 @@
+[package]
+name = "ctnext-plugin-kit"
+version = "1.1.0"
+edition = "2024"
+description = "Shared parts of CTnext's plug-ins: talking with CTnext, HTTP, Bonjour, pictures"
+license = "MIT"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1.0.154"
+png = "0.18.1"
+zune-jpeg = "0.5.15"
+zune-core = "0.5.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSObject", "NSString", "NSData", "NSError", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSDate", "NSOperation", "NSDictionary"] }
