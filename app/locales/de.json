@@ -916,7 +916,6 @@
  "No original profile imported yet. Choose File → Import Original Loupedeck Profile… and pick the .lp5 file you exported from the Loupedeck software.": "Noch kein Originalprofil importiert. Wähle Ablage → Originales Loupedeck-Profil importieren… und wähle die .lp5-Datei, die du aus der Loupedeck-Software exportiert hast.",
  "What the buttons of your original profile do. Search for 'Exposure', for example, and pick a part on the left to read it on the right. Looking at this changes nothing.": "Was die Knöpfe deines Originalprofils tun. Suche zum Beispiel nach 'Exposure' und wähle links einen Teil, um ihn rechts zu lesen. Das Ansehen ändert nichts.",
  "Loupedeck profile": "Loupedeck-Profil",
- "For now only profiles for Lightroom Classic can be taken over (this one: {name})": "Vorerst können nur Profile für Lightroom Classic übernommen werden (dieses ist: {name})",
  "Profile \"{name}\" made from your original Loupedeck profile": "Profil \"{name}\" aus deinem originalen Loupedeck-Profil erstellt",
  "{n} basic profile(s) added": "{n} Basisprofil(e) hinzugefügt",
  "{name} and its data are removed. Buttons that use it stay, but do nothing until you add it again.": "{name} und seine Daten werden entfernt. Knöpfe, die es verwenden, bleiben bestehen, tun aber nichts, bis du es wieder hinzufügst.",
@@ -1181,5 +1180,12 @@
  "Console: {name}": "Konsole: {name}",
  "The one that is connected": "Die angeschlossene",
  "Console:": "Konsole:",
- "A Loupedeck Live or Razer Stream Controller is the CT without wheel and square buttons. New and not tried on one yet: tell us how it goes.": "Ein Loupedeck Live oder Razer Stream Controller ist das CT ohne Rad und quadratische Knöpfe. Neu und noch nicht an einem solchen Gerät ausprobiert: Sag uns, wie es läuft."
+ "A Loupedeck Live or Razer Stream Controller is the CT without wheel and square buttons. New and not tried on one yet: tell us how it goes.": "Ein Loupedeck Live oder Razer Stream Controller ist das CT ohne Rad und quadratische Knöpfe. Neu und noch nicht an einem solchen Gerät ausprobiert: Sag uns, wie es läuft.",
+ "This profile was not taken over": "Dieses Profil wurde nicht übernommen",
+ "\"{name}\" was made from your Loupedeck profile: {pages} key page(s), {knobs} knob page(s) and {wheels} wheel page(s).\n\n{working} actions work as they are. {open} are shown in amber: the profile only holds the name of those commands, not what they did. Select such a control and give it a shortcut of your own.": "\"{name}\" wurde aus deinem Loupedeck-Profil erstellt: {pages} Tastenseite(n), {knobs} Drehreglerseite(n) und {wheels} Radseite(n).\n\n{working} Aktionen funktionieren sofort. {open} werden in Orange angezeigt: Das Profil enthält von diesen Befehlen nur den Namen, nicht was sie taten. Wähle ein solches Bedienelement aus und gib ihm selbst ein Tastenkürzel.",
+ "Final Cut Pro was not found on this Mac, so the keys of its commands could not be looked up.": "Final Cut Pro wurde auf diesem Mac nicht gefunden, daher konnten die Tasten seiner Befehle nicht nachgeschlagen werden.",
+ "Check under Profile settings → For app that the right app is chosen.": "Prüfe unter Profileinstellungen → Für App, ob die richtige App gewählt ist.",
+ "Profile taken over": "Profil übernommen",
+ "Page": "Seite",
+ "Knobs": "Drehregler"
 }

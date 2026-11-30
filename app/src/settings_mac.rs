@@ -659,6 +659,7 @@ pub fn settings_shot(prefix: &str) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+    crate::tray::dark_looks(mtm);
     let model = Arc::new(Mutex::new(Model {
         panel_name: "CTnext".into(),
         brightness: 8,

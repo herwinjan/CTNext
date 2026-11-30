@@ -15,13 +15,16 @@ other products are used only to say what CTnext works with.
 
 ## What it does
 
-- A profile per app: CTnext switches when another app comes to the front.
+- A profile per app: CTnext switches when another app comes to the front. For an app
+  CTnext has no ready-made profile for: click **+** under the profiles, then choose the
+  app under **Profile settings → For app**.
 - Key pages, knob pages and wheel pages, with swipes to move between them.
 - Actions: shortcuts, text, macros, opening apps, volume and media keys, shell commands.
 - **Lightroom Classic**: sliders on the knobs and the wheel, tools, masks, crop, ratings
   and presets, through a small Lightroom plug-in that CTnext installs itself.
 - Your old layout: a profile exported from the Loupedeck software (`.lp5`) can be
-  imported (File → Import Original Loupedeck Profile…).
+  imported (File → Import Original Loupedeck Profile…). See
+  [Bringing your old profiles along](#bringing-your-old-profiles-along).
 - Plug-ins that run in a sandbox. Four come with CTnext: Home Assistant, Music Assistant,
   Bang & Olufsen and AI agents. [app/plugins/README.md](app/plugins/README.md) says how
   to write one.
@@ -108,6 +111,27 @@ After an update of CTnext the plug-in renews itself; Lightroom does not have to 
 Coming from the Loupedeck software? Export your Lightroom profile there (`.lp5`) and
 choose **File → Import Original Loupedeck Profile…** in CTnext to take your pages along.
 Commands CTnext cannot do yet show up in amber.
+
+## Bringing your old profiles along
+
+In the Loupedeck software, export the profile (`.lp5`). In CTnext choose **File → Import
+Original Loupedeck Profile…** and pick that file. CTnext makes a new profile from it and
+tells you what it took over.
+
+- **Lightroom Classic**: the fullest import, see above.
+- **Any other app** (Final Cut Pro, Premiere Pro, Photoshop, your own profiles…): the
+  pages, their names and how they link to each other, the knob and wheel pages, your own
+  shortcuts and macros all come over and work.
+- The commands of the app's Loupedeck plug-in ("Trim start") are another matter: the file
+  only holds their *name*, not what they did. They land on the right key under that name,
+  in amber. Select such a key and give it a shortcut of your own.
+- **Final Cut Pro** does better: most of its commands are Final Cut's own, and CTnext
+  looks up their keys in the Final Cut Pro on your Mac. Dials that turned a colour wheel
+  or a slider stay amber.
+- Pictures on the keys are not in the file; choose a symbol in the Inspector.
+
+This part is new. If a profile comes in wrong, please
+[report it](https://github.com/herwinjan/CTNext/issues) and attach the `.lp5` file.
 
 ## Letting an AI agent set up your console
 

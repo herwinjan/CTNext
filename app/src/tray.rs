@@ -262,3 +262,20 @@ fn icon_rgba(n: u32) -> Vec<u8> {
     }
     out
 }
+
+/// Gives every native window of this app the dark look, whatever the Mac is set to.
+/// CTnext draws its main window and the Inspector on a dark background of its own, so
+/// with the Mac in the light look their labels came out black on dark and the white
+/// symbols of the symbol sheet white on white. Call it once, before a window is made.
+pub fn dark_looks(mtm: objc2::MainThreadMarker) {
+    // (CTNEXT_TEST_LOOKS=light: to see in a picture what the light look would give)
+    let name = if std::env::var("CTNEXT_TEST_LOOKS").is_ok_and(|v| v == "light") {
+        // SAFETY: a constant string of AppKit, valid for the life of the program.
+        unsafe { objc2_app_kit::NSAppearanceNameAqua }
+    } else {
+        // SAFETY: a constant string of AppKit, valid for the life of the program.
+        unsafe { objc2_app_kit::NSAppearanceNameDarkAqua }
+    };
+    let looks = objc2_app_kit::NSAppearance::appearanceNamed(name);
+    objc2_app_kit::NSApplication::sharedApplication(mtm).setAppearance(looks.as_deref());
+}

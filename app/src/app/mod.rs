@@ -235,6 +235,9 @@ impl CtnextApp {
         let ctx = &cc.egui_ctx;
         ctx.set_theme(egui::Theme::Dark);
         mac_look(ctx);
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            crate::tray::dark_looks(mtm);
+        }
 
         // (CTNEXT_SHOT_REAL=1: a screenshot with your own settings; it never saves)
         let real = screenshot.is_none() || std::env::var("CTNEXT_SHOT_REAL").is_ok();

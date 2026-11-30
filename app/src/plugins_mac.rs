@@ -921,6 +921,7 @@ pub fn plugins_shot(prefix: &str) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+    crate::tray::dark_looks(mtm);
     let c =
         |id: &str, name: &str, addr: &str| plugins::Connection { id: id.into(), name: name.into(), values: [("address".to_string(), addr.to_string())].into() };
     let mut setup = BTreeMap::new();

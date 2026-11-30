@@ -9,6 +9,10 @@ A summary per version. Small fixes are grouped under the version they belong to.
   every change can be undone.
 - The Loupedeck Live and the Razer Stream Controller, as a test version: built from public
   descriptions, not yet tried on a real one.
+- 0.41.2: original Loupedeck profiles of other apps than Lightroom Classic can be
+  imported (pages, your own shortcuts and macros; for Final Cut Pro also most of its
+  commands); readable text and symbols on a Mac in the light look; an app that runs
+  inside the app you chose for a profile now switches to that profile.
 
 ## 0.40 — November 2026
 

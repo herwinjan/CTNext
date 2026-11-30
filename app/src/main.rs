@@ -16,6 +16,7 @@ mod lrc_layout;
 mod macros;
 mod mcp;
 mod menubar;
+mod original_import;
 mod plugins;
 mod plugins_mac;
 mod profile_reader;
@@ -56,6 +57,13 @@ fn main() -> eframe::Result<()> {
     // list through the real way (its sandbox and all) and prints it.
     if let Some(pos) = args.iter().position(|a| a == "--plugin-choices") {
         plugin_choices(&args[pos + 1..]);
+        return Ok(());
+    }
+    // `ctnext --import-check <file.lp5>`: what importing an original Loupedeck profile of
+    // another app than Lightroom would make, in words; it changes nothing.
+    if let Some(file) = arg_value(&args, "--import-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        print!("{}", original_import::check(std::path::Path::new(&file)));
         return Ok(());
     }
     if args.iter().any(|a| a == "--probe") {

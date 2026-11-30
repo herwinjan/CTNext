@@ -513,16 +513,16 @@ impl CtnextApp {
     /// a profile exported from the original software (.lp5), as the person's own
     /// layout; the file itself is kept so the layout can be read back.
     pub(super) fn import_original(&mut self, now: f64) {
-        let Some(path) = rfd::FileDialog::new().add_filter(t!("Loupedeck profile"), &["lp5"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("Loupedeck profile"), &["lp5", "lp4"]).pick_file() else { return };
         let original = match crate::lp5::read(&path) {
             Ok(o) => o,
-            Err(e) => return self.log(t!("Importing failed: {e}", e = e)),
+            Err(e) => return self.not_imported(t!("Importing failed: {e}", e = e), e),
         };
         if !original.plugin.eq_ignore_ascii_case("Lightroom") {
-            return self.log(t!("For now only profiles for Lightroom Classic can be taken over (this one: {name})", name = original.name));
+            return self.import_other_original(&original, now);
         }
         if let Err(e) = crate::lrc_layout::set_original(&original) {
-            return self.log(t!("Importing failed: {e}", e = e));
+            return self.not_imported(t!("Importing failed: {e}", e = e), e);
         }
         let mut p = Profile::general();
         p.name = original.name.clone();
@@ -540,6 +540,49 @@ impl CtnextApp {
         self.set_profile(last);
         self.changed(now);
         self.log(t!("Profile \"{name}\" made from your original Loupedeck profile", name = name));
+    }
+
+    /// An original profile of another app than Lightroom Classic: its pages, its own
+    /// shortcuts and macros work; the commands of the app's plug-in come in by name.
+    fn import_other_original(&mut self, original: &crate::lp5::Original, now: f64) {
+        let final_cut = original.plugin == "FinalCutPro";
+        let keys = if final_cut {
+            let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
+            crate::original_import::final_cut_keys(&paths)
+        } else {
+            Default::default()
+        };
+        let made = crate::original_import::profile_from(original, &|raw| crate::original_import::final_cut_shortcut(&keys, raw));
+        let (pages, knobs, wheels) = (made.profile.pages.len(), made.profile.knob_pages.len(), made.profile.wheel_pages.len());
+        crate::config::add_profiles(&mut self.cfg.profiles, vec![made.profile]);
+        let last = self.cfg.profiles.len() - 1;
+        let name = self.cfg.profiles[last].name.clone();
+        self.set_profile(last);
+        self.changed(now);
+        self.log(t!("Profile \"{name}\" made from your original Loupedeck profile", name = name));
+        let mut text = t!(
+            "\"{name}\" was made from your Loupedeck profile: {pages} key page(s), {knobs} knob page(s) and {wheels} wheel page(s).\n\n{working} actions work as they are. {open} are shown in amber: the profile only holds the name of those commands, not what they did. Select such a control and give it a shortcut of your own.",
+            name = name,
+            pages = pages,
+            knobs = knobs,
+            wheels = wheels,
+            working = made.working,
+            open = made.open
+        );
+        if final_cut && keys.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(t!("Final Cut Pro was not found on this Mac, so the keys of its commands could not be looked up."));
+        }
+        text.push_str("\n\n");
+        text.push_str(t!("Check under Profile settings → For app that the right app is chosen."));
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Info).set_title(t!("Profile taken over")).set_description(text).show();
+    }
+
+    /// An original profile that was not taken over: in the log, and in a dialog, because
+    /// a line in the log goes unseen and it then looks as if nothing happened.
+    fn not_imported(&mut self, line: String, why: String) {
+        self.log(line);
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(t!("This profile was not taken over")).set_description(why).show();
     }
 
     /// File → Add Basic Profiles: the general profile and the ready-made ones that are

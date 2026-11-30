@@ -26,6 +26,10 @@ pub struct Original {
     pub name: String,
     /// The plug-in it was made for ("Lightroom" for Lightroom Classic).
     pub plugin: String,
+    /// The name of the app it was made for, as the original showed it ("Final Cut Pro");
+    /// empty when the file does not say.
+    #[serde(default)]
+    pub app: String,
     pub parts: Vec<Part>,
 }
 
@@ -61,7 +65,17 @@ pub fn read(path: &std::path::Path) -> Result<Original, String> {
     }
     let mut text = String::new();
     entry.take(MAX_SIZE).read_to_string(&mut text).map_err(|e| e.to_string())?;
-    from_profile_info(&text)
+    let mut original = from_profile_info(&text)?;
+    // the app's name is in a small file of its own; without it the import still works
+    if let Ok(entry) = zip.by_name("ApplicationInfo.json") {
+        let mut info = String::new();
+        if entry.take(1_000_000).read_to_string(&mut info).is_ok()
+            && let Ok(v) = serde_json::from_str::<Value>(info.trim_start_matches('\u{feff}'))
+        {
+            original.app = v["displayName"].as_str().unwrap_or("").chars().take(80).collect();
+        }
+    }
+    Ok(original)
 }
 
 /// The parts of a `ProfileInfo.json`, in the order the import expects.
@@ -95,6 +109,7 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
     Ok(Original {
         name: info["displayName"].as_str().unwrap_or("Loupedeck").to_string(),
         plugin: info["nativePluginName"].as_str().unwrap_or("").to_string(),
+        app: String::new(),
         parts,
     })
 }

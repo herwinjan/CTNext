@@ -30,6 +30,7 @@ pub fn inspector_shot(prefix: &str) {
     let mut wrong: Vec<&str> = Vec::new();
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+    crate::tray::dark_looks(mtm);
     let r = crate::render::Renderer::new();
     let look = |style| crate::render::Look { style, accent: Accent::Stripe, level: Some(0.6), on: Some(true) };
     let key = |style| r.key_styled("Plak", [150, 90, 255], false, "tabler:clipboard", true, &look(style));

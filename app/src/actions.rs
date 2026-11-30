@@ -1211,6 +1211,10 @@ pub fn app_matches(wanted: &str, front: &FrontApp) -> bool {
     }
     (crate::lightroom::is_classic(w) && (crate::lightroom::is_classic(&front.name) || crate::lightroom::is_classic(&front.path)))
         || (!front.path.is_empty() && w == front.path)
+        // the app that runs is inside the one that was chosen: an iPhone or iPad app on
+        // a Mac runs as "/Applications/X.app/Wrapper/Y.app", and some apps start a
+        // helper app of their own that is the one in front
+        || (w.ends_with(".app") && front.path.strip_prefix(w).is_some_and(|rest| rest.starts_with('/')))
         || w.eq_ignore_ascii_case(&front.name)
         || crate::catalog::app_display(w).eq_ignore_ascii_case(&front.name)
         || (!front.path.is_empty() && crate::catalog::app_display(w).eq_ignore_ascii_case(&crate::catalog::app_display(&front.path)))
@@ -1462,5 +1466,17 @@ mod tests {
         assert!(app_matches("cmux", &f));
         assert!(!app_matches("Safari", &f));
         println!("live front app: {:?}", front_app());
+    }
+
+    #[test]
+    fn an_app_running_inside_the_chosen_app_counts_as_that_app() {
+        // (an iPad app on a Mac: the chosen one is the wrapper, the running one is inside it under another name)
+        let inside = FrontApp { name: "Dream".into(), path: "/Applications/CineDream.app/Wrapper/Dream.app".into(), ..Default::default() };
+        assert!(app_matches("/Applications/CineDream.app", &inside));
+        // not: another app whose path only starts with the same letters
+        let other = FrontApp { name: "Dream".into(), path: "/Applications/CineDream.app2/Dream.app".into(), ..Default::default() };
+        assert!(!app_matches("/Applications/CineDream.app", &other));
+        let beside = FrontApp { name: "Dream".into(), path: "/Applications/Dream.app".into(), ..Default::default() };
+        assert!(!app_matches("/Applications/CineDream.app", &beside));
     }
 }

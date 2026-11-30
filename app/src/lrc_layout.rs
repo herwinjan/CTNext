@@ -50,7 +50,7 @@ fn read_stored(text: &str) -> Option<crate::lp5::Original> {
             Some(crate::lp5::Part { mode: e.mode, kind: e.kind, name: e.name, raw })
         })
         .collect();
-    Some(crate::lp5::Original { name: "Lightroom Classic".into(), plugin: "Lightroom".into(), parts })
+    Some(crate::lp5::Original { name: "Lightroom Classic".into(), plugin: "Lightroom".into(), app: String::new(), parts })
 }
 
 fn all_parts() -> Parts {
@@ -412,7 +412,7 @@ fn command(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Sourc
 
 /// "ControlOrCommand+Shift+KeyD___1043___Cmd+Shift+D___" -> "cmd+shift+d".
 /// None for a lone modifier ("AltOrOption+None"), which CTnext can't hold down.
-fn keyboard_key(spec: &str) -> Option<String> {
+pub(crate) fn keyboard_key(spec: &str) -> Option<String> {
     let combo = spec.split("___").next()?;
     let mut parts = Vec::new();
     for part in combo.split('+') {
@@ -446,7 +446,7 @@ fn keyboard_key(spec: &str) -> Option<String> {
 }
 
 /// "AltOrOption+None___…": a modifier key on its own, to hold down.
-fn lone_modifier(spec: &str) -> Option<&'static str> {
+pub(crate) fn lone_modifier(spec: &str) -> Option<&'static str> {
     match spec.split("___").next()? {
         "AltOrOption+None" => Some("alt"),
         "ControlOrCommand+None" => Some("cmd"),
