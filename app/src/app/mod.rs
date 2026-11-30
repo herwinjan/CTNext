@@ -1,5 +1,6 @@
 //! The window: a drawing of the console you can click on, plus editors.
 
+mod agents;
 mod clipboard;
 mod console_view;
 mod editors;
@@ -156,6 +157,12 @@ pub struct CtnextApp {
     quitting: bool,
     native: Option<crate::settings_mac::NativeSettings>,
     smodel: Arc<Mutex<crate::settings_mac::Model>>,
+    /// The door for AI agents, while it is switched on (see `agents.rs`).
+    agents: Option<crate::mcp::server::Server>,
+    /// Opening that door failed (said once).
+    agents_failed: bool,
+    /// When the settings were last kept aside before an agent's change.
+    agent_backup_at: Option<f64>,
 }
 
 /// One look at the app in front, from reading to telling the worker, under one lock:
@@ -258,9 +265,17 @@ impl CtnextApp {
         }
         slow(t!("Lightroom"), t);
         let t = std::time::Instant::now();
+        // (CTNEXT_SHOT_MODEL=live: a screenshot of the window for a Loupedeck Live)
+        if screenshot.is_some() && std::env::var("CTNEXT_SHOT_MODEL").is_ok_and(|m| m == "live") {
+            cfg.model_choice = Some(protocol::Model::Live);
+        }
         let (dev_tx, dev_rx) = mpsc::channel();
         let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), cfg.brightness, cfg.combined_screen, cfg.follow_front_app)));
         let wake_ctx = ctx.clone();
+        let model = cfg.model_choice.unwrap_or(cfg.last_model);
+        live.lk().model = model;
+        // (a Live has one screen, whatever the setting for the CT's firmware says)
+        live.lk().combined = cfg.combined_screen || !model.has_lower_half();
         live.lk().vibrate = cfg.vibrate;
         live.lk().show_hints = cfg.show_hints;
         live.lk().letter_tiles = cfg.letter_tiles;
@@ -442,6 +457,9 @@ impl CtnextApp {
             quitting: false,
             native: None,
             smodel: Arc::new(Mutex::new(Default::default())),
+            agents: None,
+            agents_failed: false,
+            agent_backup_at: None,
         };
         app.log(t!("CTnext started"));
         if app.screenshot.is_none() {
@@ -506,6 +524,12 @@ impl CtnextApp {
         while self.log.len() > 300 {
             self.log.pop_front();
         }
+    }
+
+    /// The console CTnext is for now: the one chosen in Settings, else the one that is
+    /// (or was last) connected.
+    pub(super) fn model(&self) -> protocol::Model {
+        self.cfg.model_choice.unwrap_or(self.cfg.last_model)
     }
 
     fn prof(&self) -> &Profile {
@@ -652,6 +676,8 @@ impl CtnextApp {
         actions::release_all();
         // release the console (sends its "goodbye") and stop for real
         self.device = None;
+        // (and the door for agents: its socket goes with it)
+        self.agents = None;
         std::thread::sleep(std::time::Duration::from_millis(200));
         std::process::exit(0);
     }
@@ -729,7 +755,9 @@ impl CtnextApp {
         l.profile = self.profile.min(l.profiles.len() - 1);
         l.page = self.page;
         l.knob_page = l.knob_page.min(l.prof().knob_pages().len() - 1);
-        l.combined = self.cfg.combined_screen;
+        l.model = self.cfg.model_choice.unwrap_or(self.cfg.last_model);
+        // (a Live has one screen, whatever the setting for the CT's firmware says)
+        l.combined = self.cfg.combined_screen || !l.model.has_lower_half();
         l.follow = self.cfg.follow_front_app;
         l.trace = self.cfg.advanced;
         l.vibrate = self.cfg.vibrate;
@@ -879,6 +907,14 @@ impl CtnextApp {
         self.last_connect_try = now;
         self.conn = Conn::Connecting(port.clone());
         self.cfg.last_port = Some(port.clone());
+        // which console it is: the window draws that one from now on
+        if let Some(m) = self.ports.iter().find(|p| p.name == port).and_then(|p| p.model)
+            && m != self.cfg.last_model
+        {
+            self.cfg.last_model = m;
+            self.log(t!("Console: {name}", name = m.name()));
+            self.settings_changed(now);
+        }
         let etx = self.engine.tx.clone();
         let dev = Device::connect(port, move |m| {
             let _ = etx.send(EngineIn::Dev(m));
@@ -1064,6 +1100,15 @@ impl CtnextApp {
             self.cfg.auto_connect = r.auto_connect;
             self.cfg.take_over = r.take_over;
             self.cfg.combined_screen = r.combined;
+            let choice = match r.console {
+                1 => Some(protocol::Model::Ct),
+                2 => Some(protocol::Model::Live),
+                _ => None,
+            };
+            if choice != self.cfg.model_choice {
+                self.cfg.model_choice = choice;
+                self.engine.send(EngineIn::Redraw);
+            }
             self.cfg.vibrate = r.vibrate;
             if (self.cfg.show_hints, self.cfg.letter_tiles) != (r.show_hints, r.letter_tiles) {
                 self.cfg.show_hints = r.show_hints;
@@ -1105,6 +1150,11 @@ impl CtnextApp {
                 actions::open_permission_settings();
             }
             self.cfg.language = r.language.clone();
+            if self.cfg.agent_access != r.agent_access {
+                self.cfg.agent_access = r.agent_access;
+                // switched on again: a failed try is tried once more
+                self.agents_failed = false;
+            }
             // settings, not profiles: nothing for Undo (an empty step would undo nothing)
             self.settings_changed(now);
             if r.restart_now {
@@ -1132,9 +1182,16 @@ impl CtnextApp {
             m.auto_connect = self.cfg.auto_connect;
             m.take_over = self.cfg.take_over;
             m.combined = self.cfg.combined_screen;
+            m.console = match self.cfg.model_choice {
+                None => 0,
+                Some(protocol::Model::Ct) => 1,
+                Some(protocol::Model::Live) => 2,
+            };
+            m.one_screen_only = !self.model().has_lower_half();
             m.vibrate = self.cfg.vibrate;
             m.show_hints = self.cfg.show_hints;
             m.language = self.cfg.language.clone();
+            m.agent_access = self.cfg.agent_access;
             m.letter_tiles = self.cfg.letter_tiles;
             m.wheel_ring = self.cfg.wheel_ring;
             m.lamp_brightness = self.cfg.lamp_brightness;
@@ -1361,6 +1418,7 @@ impl eframe::App for CtnextApp {
         crate::plugins::stop_all();
         actions::release_all();
         self.device = None;
+        self.agents = None;
     }
 
     /// Runs every pass, also while the main window is hidden (eframe then skips
@@ -1373,6 +1431,7 @@ impl eframe::App for CtnextApp {
         self.menu_bar(&ctx, now);
         // a native window of its own: it must answer also while the main window is closed
         self.plugins_window(&ctx, now);
+        self.agent_calls(&ctx, now);
 
         if self.screenshot.is_none() && self.hide_at_start > 0 {
             // eframe always shows the window after its first frame; put it away

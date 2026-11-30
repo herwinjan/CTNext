@@ -31,6 +31,14 @@ other products are used only to say what CTnext works with.
 ## What you need
 
 - A Loupedeck CT, connected by USB.
+- **A Loupedeck Live or Razer Stream Controller: a test version.** CTnext treats it as a
+  CT without the wheel and the square buttons, and draws it that way. This was built
+  from public descriptions of the device: nobody has tried it on a real one yet. If you
+  have one, please connect it and
+  [tell us what happens](https://github.com/herwinjan/CTNext/issues): do the keys show,
+  do the knobs and the eight round buttons work, do the lamps light? If CTnext does not
+  see which console it is, choose it under **Settings → Device → Console**. The Live S
+  and the Loupedeck+ are other devices and do not work.
 - A Mac with Apple silicon and macOS 13 or newer. CTnext is built and used on the current
   macOS only: older versions are untested, so tell us what you find.
 - **A Mac with an Intel processor: a test version.** There is a separate download for
@@ -100,6 +108,63 @@ After an update of CTnext the plug-in renews itself; Lightroom does not have to 
 Coming from the Loupedeck software? Export your Lightroom profile there (`.lp5`) and
 choose **File → Import Original Loupedeck Profile…** in CTnext to take your pages along.
 Commands CTnext cannot do yet show up in amber.
+
+## Letting an AI agent set up your console
+
+CTnext has an MCP server built in, so an AI agent (Claude, Codex and others that speak the
+Model Context Protocol) can lay out your console for you: *"make a page for Photoshop
+with my ten most used tools"*.
+
+1. In CTnext, open **Settings → General** and turn on **Let AI agents on this Mac set up
+   the console**. It is off until you do.
+2. Give your agent CTnext as an MCP server. The command is shown under that switch. For
+   Claude Code:
+
+   ```sh
+   claude mcp add ctnext -- /Applications/CTnext.app/Contents/MacOS/ctnext --mcp
+   ```
+
+   For an agent with a settings file:
+
+   ```json
+   { "mcpServers": { "ctnext": { "command": "/Applications/CTnext.app/Contents/MacOS/ctnext", "args": ["--mcp"] } } }
+   ```
+
+3. Start a new conversation with your agent (in Claude Code, `/mcp` should now list
+   **ctnext** as connected) and ask for what you want. CTnext must be running.
+
+Three things to try, with CTnext's window open so you see them happen:
+
+- *"Which profiles and pages does my CTnext have?"* Your agent only reads.
+- *"Add a page 'Test' to the General profile, with Copy on key 1 and Paste on key 2,
+  each with a fitting icon."* The page appears; ⌘Z in CTnext takes it away again.
+- *"Put a key on that page that opens Safari."* CTnext asks you first.
+
+Not working?
+
+- *"CTnext is not running, or agents are switched off"*: the switch of step 1 is off, or
+  CTnext was quit.
+- **ctnext** is not listed by your agent: the conversation was started before step 2,
+  or (Claude Code) you added it in another folder; add `--scope user` after `add` to
+  have it everywhere.
+
+To stop: turn the switch off in CTnext (nothing can reach it then), and remove it from
+your agent (`claude mcp remove ctnext`).
+
+What an agent can do: read your profiles and pages; set the name, colour, icon and action
+of keys, knobs, buttons and the wheel; add a page or a profile.
+
+What it cannot do: press anything, remove a page or a profile, or read passwords and
+tokens (those are in the keychain, not in the profiles).
+
+An action that starts an app, a command, a script or a link, types text in a macro, or
+works through a plug-in is shown to you in CTnext first: you allow or refuse it. Every
+change can be undone with ⌘Z in CTnext's window, and CTnext keeps a backup of your
+settings before an agent's first change.
+
+Only programs you run on this Mac can reach CTnext this way; nothing is opened to the
+network. This part is new and has been tried with Claude Code only, so tell us how it
+goes with your agent.
 
 ## Building it yourself
 

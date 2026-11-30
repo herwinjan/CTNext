@@ -426,6 +426,11 @@ fn mute() -> Result<(), String> {
     sound::send(sound::Op::Mute)
 }
 
+/// Whether `name` is a key CTnext can press ("a", "left", "f5"…).
+pub fn is_key_name(name: &str) -> bool {
+    mac::key_code(name).is_some()
+}
+
 /// Parses "cmd+shift+z" into modifiers and the key name.
 pub fn parse_shortcut(keys: &str) -> (Vec<String>, String) {
     let parts: Vec<String> = keys.split('+').map(|s| s.trim().to_lowercase()).collect();

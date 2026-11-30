@@ -59,7 +59,14 @@ impl CtnextApp {
     pub(super) fn device_view(&mut self, ui: &mut egui::Ui, now: f64) {
         let avail = ui.available_rect_before_wrap();
         const W: f32 = 1000.0;
-        const H: f32 = 1076.0;
+        // a Live is the CT's upper half: it ends under the round buttons
+        let lower_half = self.model().has_lower_half();
+        #[allow(non_snake_case)]
+        let H: f32 = if lower_half { 1076.0 } else { 640.0 };
+        // a control this console does not have cannot be the one being edited
+        if self.selected.is_some_and(|c| !self.model().has(c)) {
+            self.selected = None;
+        }
         let s = ((avail.width() - 20.0) / W).min((avail.height() - 20.0) / H).max(0.1);
         let origin = Pos2::new(avail.center().x - W * s / 2.0, avail.center().y - H * s / 2.0);
         let p = |x: f32, y: f32| origin + Vec2::new(x * s, y * s);
@@ -85,8 +92,10 @@ impl CtnextApp {
         self.draw_screens(ui, &mut d);
         self.draw_knobs(ui, &mut d);
         self.draw_round_buttons(ui, &mut d);
-        self.draw_square_buttons(ui, &mut d);
-        self.draw_wheel(ui, &mut d);
+        if lower_half {
+            self.draw_square_buttons(ui, &mut d);
+            self.draw_wheel(ui, &mut d);
+        }
         self.hold_and_move(ui, &d.painter, &d.spots, now);
         if let Some(c) = d.clicked
             && self.moving.is_none()
@@ -252,7 +261,10 @@ impl CtnextApp {
                 FontId::proportional(26.0 * s),
                 if led == Color32::BLACK { Color32::GRAY } else { led },
             );
-            d.painter.text(p(x, 611.0), egui::Align2::CENTER_CENTER, *sub, FontId::proportional(22.0 * s), Color32::from_rgb(210, 210, 215));
+            if self.model().has_lower_half() {
+                // (the keys they are in keyboard mode, which the Keyboard button turns on)
+                d.painter.text(p(x, 611.0), egui::Align2::CENTER_CENTER, *sub, FontId::proportional(22.0 * s), Color32::from_rgb(210, 210, 215));
+            }
             self.outline(&d.painter, r, 40.0 * s, c, resp.hovered(), false);
             if resp.clicked() {
                 d.clicked = Some(c);

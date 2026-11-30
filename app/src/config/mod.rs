@@ -889,6 +889,16 @@ pub struct Config {
     /// Per plug-in: allowed or not, and its defaults.
     #[serde(default)]
     pub plugins: BTreeMap<String, crate::plugins::Setup>,
+    /// Which console CTnext is for, chosen by hand (None: the one that is connected).
+    #[serde(default)]
+    pub model_choice: Option<crate::protocol::Model>,
+    /// The console that was last connected: what the window draws while none is.
+    #[serde(default)]
+    pub last_model: crate::protocol::Model,
+    /// AI agents on this Mac may read and change the profiles (see the mcp module).
+    /// Off until the owner turns it on.
+    #[serde(default)]
+    pub agent_access: bool,
 }
 
 fn yes() -> bool {

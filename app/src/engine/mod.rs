@@ -29,7 +29,10 @@ pub struct Live {
     pub profile: usize,
     pub page: usize,
     pub knob_page: usize,
+    /// Keys and strips are one screen (newer firmware; always on a Live).
     pub combined: bool,
+    /// Which console this is for: a Live gets nothing for a wheel or square buttons.
+    pub model: protocol::Model,
     pub brightness: u8,
     pub follow: bool,
     /// "Advanced view" is on: traces for finding faults go to the log too.
@@ -380,6 +383,7 @@ impl Live {
             page,
             knob_page,
             combined,
+            model: Default::default(),
             brightness,
             follow,
             trace: false,

@@ -69,6 +69,8 @@ pub struct PortInfo {
     pub name: String,
     pub label: String,
     pub is_console: bool,
+    /// Which console it is, when it is one.
+    pub model: Option<protocol::Model>,
 }
 
 /// Lists serial ports, consoles first.
@@ -78,14 +80,14 @@ pub fn list_ports() -> Vec<PortInfo> {
         .into_iter()
         .filter(|p| !p.port_name.starts_with("/dev/tty."))
         .map(|p| {
-            let (label, is_console) = match &p.port_type {
+            let (label, model) = match &p.port_type {
                 serialport::SerialPortType::UsbPort(u) => {
                     let product = u.product.clone().unwrap_or_else(|| t!("USB device").into());
-                    (format!("{product} ({})", p.port_name), u.vid == protocol::VENDOR_ID)
+                    (format!("{product} ({})", p.port_name), protocol::Model::from_usb(u.vid, u.pid))
                 }
-                _ => (p.port_name.clone(), false),
+                _ => (p.port_name.clone(), None),
             };
-            PortInfo { name: p.port_name, label, is_console }
+            PortInfo { name: p.port_name, label, is_console: model.is_some(), model }
         })
         .collect();
     out.sort_by_key(|p| !p.is_console);
@@ -265,6 +267,14 @@ impl Link {
             self.0.stop.store(true, Ordering::SeqCst);
         }
         let _ = self.0.wake.try_send(());
+    }
+
+    /// What waits to go to the console: the screens of its pictures, and the buttons
+    /// whose lamps are set (for tests of the engine).
+    #[cfg(test)]
+    pub fn waiting(&self) -> (Vec<[u8; 2]>, Vec<u8>) {
+        let w = self.0.wanted.lk();
+        (w.pictures.iter().map(|p| p.display.id).collect(), w.colors.keys().copied().collect())
     }
 
     /// As the reader does it (for tests of the engine).

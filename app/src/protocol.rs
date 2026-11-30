@@ -9,6 +9,52 @@
 //! Every payload is `[length, command, transaction id, data...]`.
 
 pub const VENDOR_ID: u16 = 0x2ec2;
+/// The Loupedeck Live as sold under another name (the Razer Stream Controller).
+const RAZER_VENDOR_ID: u16 = 0x1532;
+const RAZER_LIVE: u16 = 0x0d06;
+const LIVE: u16 = 0x0004;
+
+/// Which console. They speak the same protocol, with the same numbers for the knobs and
+/// the round buttons; the Live is the top half of the CT: no wheel, no square buttons,
+/// and always one screen (`DISPLAY_MAIN`).
+///
+/// The Live part is built from public descriptions of the device, not tried on one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Model {
+    #[default]
+    Ct,
+    Live,
+}
+
+impl Model {
+    /// The console a USB device is, by its maker and product numbers; None: not a console.
+    /// Any other product of the maker counts as a CT, as before there were models.
+    pub fn from_usb(vendor: u16, product: u16) -> Option<Model> {
+        match (vendor, product) {
+            (VENDOR_ID, LIVE) | (RAZER_VENDOR_ID, RAZER_LIVE) => Some(Model::Live),
+            (VENDOR_ID, _) => Some(Model::Ct),
+            _ => None,
+        }
+    }
+
+    /// The big wheel with its screen, and the twelve square buttons: the CT's lower half.
+    pub fn has_lower_half(self) -> bool {
+        self == Model::Ct
+    }
+
+    /// Does this console have that control?
+    pub fn has(self, c: Control) -> bool {
+        self.has_lower_half() || !matches!(c, Control::Wheel | Control::Square(_))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::Ct => "Loupedeck CT",
+            Model::Live => "Loupedeck Live",
+        }
+    }
+}
 
 pub const UPGRADE_REQUEST: &[u8] = b"GET /index.html\nHTTP/1.1\nConnection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Key: 123abc\n\n";
 pub const CLOSE_FRAME: [u8; 6] = [0x88, 0x80, 0x00, 0x00, 0x00, 0x00];

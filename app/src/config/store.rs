@@ -33,6 +33,9 @@ impl Default for Config {
             letter_tiles: true,
             plugins: BTreeMap::new(),
             language: String::new(),
+            agent_access: false,
+            model_choice: None,
+            last_model: Default::default(),
             load_problem: None,
             save_blocked: false,
         }

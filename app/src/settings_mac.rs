@@ -29,11 +29,17 @@ pub struct Model {
     pub auto_connect: bool,
     pub take_over: bool,
     pub combined: bool,
+    /// The console chosen: 0 the one connected, 1 Loupedeck CT, 2 Loupedeck Live.
+    pub console: u8,
+    /// This console always has one screen (a Live): the choice above is not one.
+    pub one_screen_only: bool,
     pub vibrate: bool,
     pub show_hints: bool,
     pub letter_tiles: bool,
     /// The chosen language ("" = the one of macOS).
     pub language: String,
+    /// AI agents may set up the console.
+    pub agent_access: bool,
     pub restart_now: bool,
     pub wheel_ring: u8,
     pub lamp_brightness: u8,
@@ -86,6 +92,8 @@ mod tag {
     pub const TILES: isize = 29;
     pub const LANGUAGE: isize = 30;
     pub const RESTART: isize = 31;
+    pub const AGENTS: isize = 32;
+    pub const CONSOLE: isize = 33;
 }
 
 pub struct Ivars {
@@ -127,6 +135,7 @@ define_class!(
                     tag::VIBRATE => m.vibrate = on(),
                     tag::HINTS => m.show_hints = on(),
                     tag::TILES => m.letter_tiles = on(),
+                    tag::AGENTS => m.agent_access = on(),
                     tag::LANGUAGE => {
                         let i = crate::controls_mac::chosen(sender);
                         // item 0 is "the language of macOS", then the languages in order
@@ -137,6 +146,7 @@ define_class!(
                         ask_restart = crate::i18n::needs_restart(&m.language);
                     }
                     tag::RESTART => m.restart_now = true,
+                    tag::CONSOLE => m.console = crate::controls_mac::chosen(sender).clamp(0, 2) as u8,
                     tag::RING => {
                         let i = crate::controls_mac::chosen(sender);
                         m.wheel_ring = i.clamp(0, 3) as u8;
@@ -225,6 +235,8 @@ pub struct NativeSettings {
     port: Retained<NSTextField>,
     perm: Retained<NSTextField>,
     perm_btn: Retained<NSButton>,
+    /// The ring around the wheel: greyed out for a console without a wheel.
+    ring: Retained<NSPopUpButton>,
     shown: Model,
 }
 
@@ -325,6 +337,16 @@ impl NativeSettings {
                 vec![empty(mtm), check(t!("Ignore helper apps that pop up briefly"), tag::IGNORE, m.ignore_helpers).as_view()],
                 vec![empty(mtm), helpers.as_view()],
                 vec![empty(mtm), note(t!("With these apps the profile stays as it is. Separate names with a comma.")).as_view()],
+                vec![label(t!("AI agents:")).as_view(), check(t!("Let AI agents on this Mac set up the console"), tag::AGENTS, m.agent_access).as_view()],
+                vec![
+                    empty(mtm),
+                    note(t!(
+                        "An agent can then read your pages and change keys, knobs and buttons. It cannot press anything. Actions that start something are shown to you first. Undo with ⌘Z."
+                    ))
+                    .as_view(),
+                ],
+                vec![empty(mtm), note(t!("Give your agent this command as an MCP server:")).as_view()],
+                vec![empty(mtm), info(&agent_command()).as_view()],
             ],
         );
 
@@ -376,11 +398,28 @@ impl NativeSettings {
             ring.setTarget(Some(tgt));
             ring.setAction(Some(sel!(changed:)));
         }
+        let console = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(220.0, 26.0)), false);
+        for item in [t!("The one that is connected"), "Loupedeck CT", "Loupedeck Live"] {
+            console.addItemWithTitle(&ns(item));
+        }
+        console.selectItemAtIndex(m.console.min(2) as isize);
+        console.setTag(tag::CONSOLE);
+        // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+        unsafe {
+            console.setTarget(Some(tgt));
+            console.setAction(Some(sel!(changed:)));
+        }
         let perm_row = hstack(mtm, &[perm.as_view(), perm_btn.as_view()]);
         let device = grid(
             mtm,
             vec![
                 vec![label(t!("Device:")).as_view(), product.as_view()],
+                vec![label(t!("Console:")).as_view(), console.as_view()],
+                vec![
+                    empty(mtm),
+                    note(t!("A Loupedeck Live or Razer Stream Controller is the CT without wheel and square buttons. New and not tried on one yet: tell us how it goes."))
+                        .as_view(),
+                ],
                 vec![label(t!("Serial number:")).as_view(), serial.as_view()],
                 vec![label(t!("Firmware:")).as_view(), firmware.as_view()],
                 vec![label(t!("Port:")).as_view(), port.as_view()],
@@ -442,6 +481,7 @@ impl NativeSettings {
             port,
             perm,
             perm_btn,
+            ring,
             shown: Model::default(),
         };
         s.refresh(&m);
@@ -497,6 +537,7 @@ impl NativeSettings {
         }
         self.perm.setStringValue(&ns(if m.perm_ok { t!("Allowed") } else { t!("Not allowed yet") }));
         self.perm_btn.setHidden(m.perm_ok);
+        self.ring.setEnabled(!m.one_screen_only);
         if old.brightness != m.brightness {
             self.bright.setIntValue(m.brightness as i32);
         }
@@ -516,10 +557,15 @@ impl NativeSettings {
                 tag::ADVANCED => m.advanced,
                 tag::AUTO => m.auto_connect,
                 tag::TAKE_OVER => m.take_over,
-                tag::COMBINED => m.combined,
+                // (a Live has one screen anyway: shown on, and not to be changed)
+                tag::COMBINED => {
+                    b.setEnabled(!m.one_screen_only);
+                    m.combined || m.one_screen_only
+                }
                 tag::VIBRATE => m.vibrate,
                 tag::HINTS => m.show_hints,
                 tag::TILES => m.letter_tiles,
+                tag::AGENTS => m.agent_access,
                 _ => continue,
             };
             if (b.state() != 0) != v {
@@ -528,6 +574,12 @@ impl NativeSettings {
         }
         self.shown = m.clone();
     }
+}
+
+/// The command an agent starts to reach this CTnext.
+fn agent_command() -> String {
+    let program = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/Applications/CTnext.app/Contents/MacOS/ctnext".into());
+    format!("\"{program}\" --mcp")
 }
 
 pub(crate) fn empty(mtm: MainThreadMarker) -> Retained<NSView> {
@@ -618,7 +670,7 @@ pub fn settings_shot(prefix: &str) {
         ports: vec!["Loupedeck CT (/dev/cu.usbmodem111201)".into()],
         port_index: Some(0),
         product: "Loupedeck CT".into(),
-        serial: "LDD1903012119520700149B0002".into(),
+        serial: "12345678".into(),
         firmware: "0.2.5 / 0.9.0 / 1.0.10".into(),
         port: "/dev/cu.usbmodem111201".into(),
         perm_ok: true,

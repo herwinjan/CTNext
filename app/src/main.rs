@@ -14,6 +14,7 @@ mod lightroom;
 mod lp5;
 mod lrc_layout;
 mod macros;
+mod mcp;
 mod menubar;
 mod plugins;
 mod plugins_mac;
@@ -35,6 +36,13 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    // `ctnext --mcp`: the program an AI agent starts to set up the console (see the mcp
+    // module). Before everything else: it must not stop the CTnext that runs, nor write
+    // anything but its answers.
+    if args.iter().any(|a| a == "--mcp") {
+        mcp::stdio::run();
+        return Ok(());
+    }
     // the language first: everything after it speaks it
     // (CTNEXT_LANG=en overrides it, for trying a language out)
     i18n::init(&std::env::var("CTNEXT_LANG").unwrap_or_else(|_| config::Config::language_setting()));

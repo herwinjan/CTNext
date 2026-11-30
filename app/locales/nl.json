@@ -1165,5 +1165,21 @@
  "May give the console a short buzz as a signal.": "Mag de console kort laten trillen als seintje.",
  "Keeps running while one of your profiles uses it, also when none of its keys is in view.": "Blijft aan staan zolang een van je profielen het gebruikt, ook als geen van zijn toetsen in beeld is.",
  "A short buzz of the console": "Een korte trilling van de console",
- "Signal:": "Seintje:"
+ "Signal:": "Seintje:",
+ "AI agents:": "AI-agents:",
+ "Let AI agents on this Mac set up the console": "Laat AI-agents op deze Mac de console indelen",
+ "An agent can then read your pages and change keys, knobs and buttons. It cannot press anything. Actions that start something are shown to you first. Undo with ⌘Z.": "Een agent kan dan je pagina's lezen en toetsen, draaiknoppen en knoppen aanpassen. Hij kan niets indrukken. Acties die iets starten krijg je eerst te zien. Ongedaan maken met ⌘Z.",
+ "Give your agent this command as an MCP server:": "Geef je agent dit commando als MCP-server:",
+ "AI agents can set up the console now": "AI-agents kunnen de console nu indelen",
+ "AI agents cannot reach CTnext: {e}": "AI-agents kunnen CTnext niet bereiken: {e}",
+ "AI agent: actions that start something were refused": "AI-agent: acties die iets starten zijn geweigerd",
+ "An AI agent changed profile \"{name}\" (undo with ⌘Z)": "Een AI-agent heeft profiel \"{name}\" aangepast (ongedaan maken met ⌘Z)",
+ "An AI agent wants to set {n} action(s) that start an app, command, script or link, type text, or work through a plug-in. Below is what really happens. Only allow them if you know what they do.": "Een AI-agent wil {n} actie(s) instellen die een app, commando, script of link starten, tekst typen of via een plug-in werken. Hieronder staat wat er echt gebeurt. Sta ze alleen toe als je weet wat ze doen.",
+ "Refuse: nothing of this request of the agent is set.": "Weigeren: van dit verzoek van de agent wordt niets ingesteld.",
+ "Refuse": "Weigeren",
+ "An AI agent wants to set actions that start something": "Een AI-agent wil acties instellen die iets starten",
+ "Console: {name}": "Console: {name}",
+ "The one that is connected": "Die aangesloten is",
+ "Console:": "Console:",
+ "A Loupedeck Live or Razer Stream Controller is the CT without wheel and square buttons. New and not tried on one yet: tell us how it goes.": "Een Loupedeck Live of Razer Stream Controller is de CT zonder wiel en vierkante knoppen. Nieuw en nog niet op zo'n apparaat geprobeerd: laat weten hoe het gaat."
 }

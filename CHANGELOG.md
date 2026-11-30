@@ -2,6 +2,14 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.41 — November 2026
+
+- An AI agent can set up your console: CTnext has an MCP server built in. It is off until
+  you turn it on in Settings; actions that start something are shown to you first, and
+  every change can be undone.
+- The Loupedeck Live and the Razer Stream Controller, as a test version: built from public
+  descriptions, not yet tried on a real one.
+
 ## 0.40 — November 2026
 
 - First public version: readme, MIT licence, a disk image to install from.

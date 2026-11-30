@@ -1165,5 +1165,21 @@
  "May give the console a short buzz as a signal.": "Darf die Konsole als Signal kurz vibrieren lassen.",
  "Keeps running while one of your profiles uses it, also when none of its keys is in view.": "Läuft weiter, solange eines deiner Profile es verwendet, auch wenn keine seiner Tasten zu sehen ist.",
  "A short buzz of the console": "Eine kurze Vibration der Konsole",
- "Signal:": "Signal:"
+ "Signal:": "Signal:",
+ "AI agents:": "KI-Agenten:",
+ "Let AI agents on this Mac set up the console": "KI-Agenten auf diesem Mac dürfen die Konsole einrichten",
+ "An agent can then read your pages and change keys, knobs and buttons. It cannot press anything. Actions that start something are shown to you first. Undo with ⌘Z.": "Ein Agent kann dann deine Seiten lesen und Tasten, Drehregler und Knöpfe ändern. Er kann nichts drücken. Aktionen, die etwas starten, werden dir zuerst gezeigt. Widerrufen mit ⌘Z.",
+ "Give your agent this command as an MCP server:": "Gib deinem Agenten diesen Befehl als MCP-Server:",
+ "AI agents can set up the console now": "KI-Agenten können die Konsole jetzt einrichten",
+ "AI agents cannot reach CTnext: {e}": "KI-Agenten können CTnext nicht erreichen: {e}",
+ "AI agent: actions that start something were refused": "KI-Agent: Aktionen, die etwas starten, wurden abgelehnt",
+ "An AI agent changed profile \"{name}\" (undo with ⌘Z)": "Ein KI-Agent hat das Profil \"{name}\" geändert (Widerrufen mit ⌘Z)",
+ "An AI agent wants to set {n} action(s) that start an app, command, script or link, type text, or work through a plug-in. Below is what really happens. Only allow them if you know what they do.": "Ein KI-Agent möchte {n} Aktion(en) einstellen, die eine App, einen Befehl, ein Skript oder einen Link starten, Text tippen oder über ein Plug-in arbeiten. Unten steht, was wirklich passiert. Erlaube sie nur, wenn du weißt, was sie tun.",
+ "Refuse: nothing of this request of the agent is set.": "Ablehnen: Von dieser Anfrage des Agenten wird nichts eingestellt.",
+ "Refuse": "Ablehnen",
+ "An AI agent wants to set actions that start something": "Ein KI-Agent möchte Aktionen einstellen, die etwas starten",
+ "Console: {name}": "Konsole: {name}",
+ "The one that is connected": "Die angeschlossene",
+ "Console:": "Konsole:",
+ "A Loupedeck Live or Razer Stream Controller is the CT without wheel and square buttons. New and not tried on one yet: tell us how it goes.": "Ein Loupedeck Live oder Razer Stream Controller ist das CT ohne Rad und quadratische Knöpfe. Neu und noch nicht an einem solchen Gerät ausprobiert: Sag uns, wie es läuft."
 }

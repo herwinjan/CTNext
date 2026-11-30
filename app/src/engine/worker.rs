@@ -391,7 +391,10 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         } else {
             draw_changed(d, &l, &renderer, &mut shown, &fx);
         }
-        if fx.wheel || wheel_pending {
+        if !l.model.has_lower_half() {
+            // (a console without a wheel: nothing to show on one)
+            wheel_pending = false;
+        } else if fx.wheel || wheel_pending {
             if fx.all || last_wheel.elapsed() >= WHEEL_GAP {
                 let c = l.wheel_canvas(&renderer);
                 let mark = fingerprint(&c);
@@ -489,6 +492,10 @@ pub(super) fn send_lamps(d: &crate::device::Link, l: &Live, shown: &mut Shown) {
         d.send(DeviceCmd::Brightness(l.brightness));
     }
     for (i, led) in shown.leds.iter_mut().enumerate() {
+        if i >= 8 && !l.model.has_lower_half() {
+            // (no square buttons on this console)
+            break;
+        }
         let (control, color) = if i < 8 { (Control::Round(i as u8), l.led_color(i)) } else { (Control::Square((i - 8) as u8), l.square_color(i - 8)) };
         // the lamps at the chosen strength
         let pct = l.lamp_brightness.min(100) as u32;
@@ -537,7 +544,7 @@ pub(super) fn draw_whole_page(d: &crate::device::Link, l: &Live, renderer: &Rend
     }
     let wheel = l.wheel_canvas(renderer);
     let wheel_mark = fingerprint(&wheel);
-    if wheel_mark != shown.wheel {
+    if wheel_mark != shown.wheel && l.model.has_lower_half() {
         pictures.push(picture(protocol::DISPLAY_WHEEL, 0, wheel));
         shown.wheel = wheel_mark;
     }

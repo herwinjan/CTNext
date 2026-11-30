@@ -1003,3 +1003,41 @@ fn a_macro_stops_when_someone_else_switches_right_after_its_own_switch() {
     drop(w);
     assert_eq!(worker.join().unwrap_or(0), 1, "the step after the switch ran in someone else's profile");
 }
+
+/// A Live is the CT's upper half: everything on its one screen, and nothing sent for a
+/// wheel or square buttons it does not have.
+#[test]
+fn a_live_gets_one_screen_and_nothing_for_a_wheel_or_square_buttons() {
+    let sent = |l: &Live| {
+        let (link, _woken) = crate::device::Link::new();
+        let mut shown = Shown::default();
+        draw_whole_page(&link, l, &Renderer::new(), &mut shown);
+        send_lamps(&link, l, &mut shown);
+        link.waiting()
+    };
+    let mut l = Live::new(vec![Profile::general()], 8, false, false);
+    let (screens, lamps) = sent(&l);
+    assert!(screens.contains(&protocol::DISPLAY_WHEEL.id), "a CT has the wheel's screen");
+    assert!(lamps.iter().any(|id| matches!(Control::from_button_id(*id), Control::Square(_))), "and lamps in its square buttons");
+
+    l.model = protocol::Model::Live;
+    l.combined = true;
+    let (screens, lamps) = sent(&l);
+    assert!(!screens.is_empty() && screens.iter().all(|id| *id == protocol::DISPLAY_MAIN.id), "{screens:?}");
+    assert_eq!(lamps.len(), 8);
+    assert!(lamps.iter().all(|id| matches!(Control::from_button_id(*id), Control::Round(_))), "{lamps:?}");
+}
+
+/// The numbers the consoles give over USB (a specification: the devices' own).
+#[test]
+fn a_console_is_told_apart_by_its_usb_numbers() {
+    use protocol::Model;
+    assert_eq!(Model::from_usb(0x2ec2, 0x0003), Some(Model::Ct));
+    assert_eq!(Model::from_usb(0x2ec2, 0x0004), Some(Model::Live));
+    assert_eq!(Model::from_usb(0x1532, 0x0d06), Some(Model::Live), "the Live sold as Razer Stream Controller");
+    // another product of that other maker is no console (a mouse, a keyboard)
+    assert_eq!(Model::from_usb(0x1532, 0x0001), None);
+    assert_eq!(Model::from_usb(0x05ac, 0x0004), None);
+    assert!(Model::Ct.has(Control::Wheel) && !Model::Live.has(Control::Wheel) && !Model::Live.has(Control::Square(0)));
+    assert!(Model::Live.has(Control::Knob(5)) && Model::Live.has(Control::Round(7)) && Model::Live.has(Control::Key(11)));
+}
