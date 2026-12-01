@@ -598,10 +598,12 @@ pub fn command_set_keys(list: &Value) -> BTreeMap<String, String> {
                 // a shifted sign says which character comes out, not which keys make it,
                 // and a key of the number pad is another key: not guessed. A capital is
                 // its letter with Shift, when Shift is named too.
-                if keypad || "+?".contains(one) || (one.is_uppercase() && !parts.contains(&"shift")) {
+                if keypad || one == '?' || (one.is_uppercase() && !parts.contains(&"shift")) {
                     return None;
                 }
-                one.to_lowercase().to_string()
+                // A plus is a key of its own on the keyboards whose sets name it (the
+                // German one): "plus" is that key where there is one.
+                if one == '+' { "plus".to_string() } else { one.to_lowercase().to_string() }
             }
         };
         if !crate::actions::key_known(&key) {
@@ -635,17 +637,9 @@ pub fn final_cut_keys(apps: &[String], own: &std::path::Path) -> BTreeMap<String
     }
     let Some(app) = crate::actions::app_path_for_bundle("com.apple.FinalCut", apps) else { return BTreeMap::new() };
     let resources = std::path::Path::new(&app).join("Contents/Resources");
-    let Some(file) =
-        ["en.lproj/Default.commandset", "Base.lproj/Default.commandset", "Default.commandset"].iter().map(|f| resources.join(f)).find(|f| f.is_file())
-    else {
-        return BTreeMap::new();
-    };
-    // a property list: macOS's own tool turns it into JSON
-    let Ok(out) = std::process::Command::new("/usr/bin/plutil").args(["-convert", "json", "-o", "-"]).arg(&file).output() else { return BTreeMap::new() };
-    if !out.status.success() || out.stdout.len() > 5_000_000 {
-        return BTreeMap::new();
-    }
-    serde_json::from_slice::<Value>(&out.stdout).map(|v| command_set_keys(&v)).unwrap_or_default()
+    // (the standard set of the language Final Cut runs in: they differ)
+    let Some(file) = crate::finalcut_set::standard(&resources, &crate::finalcut_set::languages()) else { return BTreeMap::new() };
+    crate::finalcut_set::read_plist(&file).map(|v| command_set_keys(&v)).unwrap_or_default()
 }
 
 /// Commands of the original Final Cut Pro plug-in that are a command of Final Cut Pro
@@ -1056,6 +1050,18 @@ mod tests {
         keys.insert("NextClip".into(), "cmd+down".into());
         assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___NextClip", None).as_deref(), Some("cmd+down"));
         assert_eq!(final_cut_shortcut(&BTreeMap::new(), "$FinalCutPro___ExitFullscreen", None).as_deref(), Some("escape"));
+    }
+
+    #[test]
+    fn a_plus_in_final_cuts_list_is_the_plus_key_and_not_the_one_of_the_number_pad() {
+        // (the German standard set: zooming in is Command with the plus key)
+        let keys = command_set_keys(&serde_json::json!({
+            "ZoomIn": [{ "characterString": "+", "modifiers": "command keypad" }, { "characterString": "+", "modifiers": "command" }],
+            "ZoomOut": { "characterString": "-", "modifiers": "command" },
+        }));
+        let (mods, key) = crate::actions::parse_shortcut(&keys["ZoomIn"]);
+        assert!(crate::actions::key_known(&key) && mods == ["cmd"], "{:?}", keys.get("ZoomIn"));
+        assert_ne!(keys["ZoomIn"], keys["ZoomOut"]);
     }
 
     #[test]

@@ -804,6 +804,23 @@ pub fn from_original(raw: &str, direction: Option<i32>) -> Option<crate::config:
     Some(crate::config::Action::FinalCut { control, step: steps })
 }
 
+/// The keys held for a menu item's shortcut, as a shortcut set writes them, from the
+/// number macOS gives for them: 1 is Shift, 2 Option, 4 Control, and 8 says Command is
+/// not held (it is otherwise).
+pub fn held_in_menu(number: f64) -> String {
+    let bits = if number.is_finite() && (0.0..16.0).contains(&number) { number as u8 } else { 0 };
+    let mut held = Vec::new();
+    for (bit, name) in [(4, "control"), (2, "option"), (1, "shift")] {
+        if bits & bit != 0 {
+            held.push(name);
+        }
+    }
+    if bits & 8 == 0 {
+        held.push("command");
+    }
+    held.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

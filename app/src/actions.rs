@@ -464,7 +464,13 @@ mod mac {
         CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| t!("No access to keyboard events").to_string())
     }
 
-    pub fn key_code(name: &str) -> Option<u16> {
+    /// The key for a name on the keyboard in use, and whether Shift goes with it.
+    pub fn key_code(name: &str) -> Option<(u16, bool)> {
+        crate::keyboard_mac::key(name, us_key_code)
+    }
+
+    /// The key for a name by its place on an American keyboard.
+    pub fn us_key_code(name: &str) -> Option<u16> {
         let code = match name {
             "a" => 0,
             "s" => 1,
@@ -548,8 +554,9 @@ mod mac {
     }
 
     pub fn shortcut(mods: &[String], key: &str) -> Result<(), String> {
-        let code = key_code(key).ok_or_else(|| t!("Unknown key \"{key}\"", key = key))?;
-        let mut flags = CGEventFlags::empty();
+        let (code, shift) = key_code(key).ok_or_else(|| t!("Unknown key \"{key}\"", key = key))?;
+        // (a sign this keyboard makes with Shift)
+        let mut flags = if shift { CGEventFlags::CGEventFlagShift } else { CGEventFlags::empty() };
         for m in mods {
             flags |= match m.as_str() {
                 "cmd" | "command" | "⌘" => CGEventFlags::CGEventFlagCommand,
@@ -921,11 +928,33 @@ pub fn key_name(code: u16) -> Option<&'static str> {
         "f14",
         "f15",
     ];
-    NAMES.iter().copied().find(|n| mac::key_code(n) == Some(code))
+    NAMES.iter().copied().find(|n| mac::us_key_code(n) == Some(code))
 }
 
 pub fn key_known(name: &str) -> bool {
     mac::key_code(name).is_some()
+}
+
+/// `ctnext --keyboard-check [keyboard]`: the key CTnext presses for some names, on the
+/// keyboard in use (or the one named, as macOS names it) and on an American one.
+pub fn keyboard_check(named: Option<&str>) -> String {
+    use std::fmt::Write;
+    let other = named.map(crate::keyboard_mac::named);
+    if let Some(None) = other {
+        return "macOS has no keyboard of that name (try com.apple.keylayout.German)\n".into();
+    }
+    let other = other.flatten();
+    let mut out = String::new();
+    for name in ["a", "q", "w", "z", "y", "m", "1", "minus", "plus", "=", ";", ",", ".", "/", "[", "left"] {
+        let key = match &other {
+            Some(layout) => crate::keyboard_mac::key_on(Some(layout), name, mac::us_key_code),
+            None => mac::key_code(name),
+        };
+        let here = key.map_or("none".to_string(), |(code, shift)| format!("{code}{}", if shift { "+shift" } else { "" }));
+        let american = mac::us_key_code(name).map_or("none".to_string(), |code| code.to_string());
+        let _ = writeln!(out, "{name:>6}: key {here:<10} (American keyboard: {american})");
+    }
+    out
 }
 
 /// Whether the system lets us send keys and scrolls.

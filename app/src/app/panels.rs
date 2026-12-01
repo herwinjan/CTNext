@@ -618,6 +618,16 @@ impl CtnextApp {
                 _ => return,
             }
         }
+        // The keys Final Cut's menus show are in use: its own, and the ones the person
+        // gave to a menu item or a workspace, which no file says.
+        let Some(taken) = crate::finalcut_mac::menu_keys() else {
+            MessageDialog::new()
+                .set_level(MessageLevel::Warning)
+                .set_title(title)
+                .set_description(t!("Open Final Cut Pro first. CTnext looks in its menus which keys are in use there, so that it gives out none of them."))
+                .show();
+            return;
+        };
         let answer = MessageDialog::new()
             .set_title(title)
             .set_description(t!(
@@ -646,7 +656,7 @@ impl CtnextApp {
         let Some(out) = save.save_file() else { return };
         let resources = std::path::Path::new(&app).join("Contents/Resources");
         let dir = kept.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-        match crate::finalcut_set::make(&resources, base.as_deref(), &out, &dir) {
+        match crate::finalcut_set::make(&resources, base.as_deref(), &out, &dir, &crate::finalcut_set::languages(), &taken) {
             Ok(n) => {
                 self.log(t!("Shortcut set for Final Cut Pro made: {n} commands got a key", n = n));
                 MessageDialog::new()

@@ -1433,6 +1433,8 @@ impl eframe::App for CtnextApp {
         // egui's clock stands still while the window is hidden; use our own
         let now = self.started.elapsed().as_secs_f64();
         self.menu_bar(&ctx, now);
+        // which key makes which character: asked here, on the main thread
+        crate::keyboard_mac::refresh(now);
         // a native window of its own: it must answer also while the main window is closed
         self.plugins_window(&ctx, now);
         self.agent_calls(&ctx, now);

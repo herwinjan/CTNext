@@ -1313,5 +1313,7 @@
  "Midtones: colour up/down": "Mitteltöne: Farbe auf/ab",
  "Highlights: colour left/right": "Lichter: Farbe links/rechts",
  "Highlights: colour up/down": "Lichter: Farbe auf/ab",
- "Final Cut Pro was no longer in front, so nothing was clicked": "Final Cut Pro war nicht mehr im Vordergrund, also wurde nicht geklickt"
+ "Final Cut Pro was no longer in front, so nothing was clicked": "Final Cut Pro war nicht mehr im Vordergrund, also wurde nicht geklickt",
+ "Open Final Cut Pro first. CTnext looks in its menus which keys are in use there, so that it gives out none of them.": "Öffne zuerst Final Cut Pro. CTnext sieht in den Menüs nach, welche Tasten dort belegt sind, damit es keine davon vergibt.",
+ "Final Cut Pro uses the set CTnext made before. Choose another set there first (Final Cut Pro → Command Sets), then make it again.": "Final Cut Pro verwendet das Set, das CTnext zuvor erstellt hat. Wähle dort zuerst einen anderen Befehlssatz (Final Cut Pro → Befehlssätze) und erstelle es dann erneut."
 }

@@ -1313,5 +1313,7 @@
  "Midtones: colour up/down": "Middentonen: kleur omhoog/omlaag",
  "Highlights: colour left/right": "Hooglichten: kleur links/rechts",
  "Highlights: colour up/down": "Hooglichten: kleur omhoog/omlaag",
- "Final Cut Pro was no longer in front, so nothing was clicked": "Final Cut Pro stond niet meer vooraan, dus er is niet geklikt"
+ "Final Cut Pro was no longer in front, so nothing was clicked": "Final Cut Pro stond niet meer vooraan, dus er is niet geklikt",
+ "Open Final Cut Pro first. CTnext looks in its menus which keys are in use there, so that it gives out none of them.": "Open eerst Final Cut Pro. CTnext kijkt in de menu's welke toetsen daar in gebruik zijn, zodat het geen daarvan uitdeelt.",
+ "Final Cut Pro uses the set CTnext made before. Choose another set there first (Final Cut Pro → Command Sets), then make it again.": "Final Cut Pro gebruikt de set die CTnext eerder maakte. Kies daar eerst een andere set (Final Cut Pro → Command Sets) en maak hem dan opnieuw."
 }

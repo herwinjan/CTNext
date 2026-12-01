@@ -171,6 +171,43 @@ fn front_final_cut() -> Option<i32> {
     })
 }
 
+/// The running Final Cut Pro, in front or not.
+fn running() -> Option<i32> {
+    use objc2_app_kit::NSWorkspace;
+    objc2::rc::autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .find(|a| a.bundleIdentifier().is_some_and(|b| b.to_string().starts_with("com.apple.FinalCut")))
+            .map(|a| a.processIdentifier())
+    })
+}
+
+/// The key combinations Final Cut's menus show now, as a shortcut set writes them (the
+/// keys held, the character). They are the keys of the set in use there and the ones
+/// the person gave to a menu item or a workspace: all taken. None when Final Cut is not
+/// running or its menus cannot be read. Takes a moment (every menu item is asked).
+pub fn menu_keys() -> Option<Vec<(String, String)>> {
+    fn collect(e: Element, depth: usize, seen: &mut usize, out: &mut Vec<(String, String)>) {
+        *seen += 1;
+        if depth > 6 || *seen > 6_000 {
+            return;
+        }
+        if let Some(character) = e.text("AXMenuItemCmdChar").filter(|c| !c.is_empty() && c.len() <= 8) {
+            out.push((finalcut::held_in_menu(e.number("AXMenuItemCmdModifiers").unwrap_or(0.0)), character.to_lowercase()));
+        }
+        for child in e.children().into_iter().take(200) {
+            collect(child, depth + 1, seen, out);
+        }
+    }
+    limit_answers();
+    let bar = Element(app(running()?)?.get("AXMenuBar")?);
+    let mut out = Vec::new();
+    collect(bar, 0, &mut 0, &mut out);
+    // (a menu bar always shows some keys: none at all means it was not read)
+    (!out.is_empty()).then_some(out)
+}
+
 /// Sets how long any app gets to answer a question of ours, once. Set on one element
 /// the limit holds for that element only; set on the "system wide" one it holds for
 /// every element this process asks, also the parts of Final Cut's window kept for later.
@@ -298,10 +335,12 @@ fn apply_in_browser(pid: i32, transitions: bool, name: &str) -> Result<(), Strin
         let item =
             menu_item(pid, "5", if transitions { 4.0 } else { 0.0 }).ok_or_else(|| t!("Final Cut Pro's menu has no item for this browser").to_string())?;
         item.perform("AXPress");
-        // (the other browser looks the same: wait until the menu says this one shows)
-        wait_for(8, showing).ok_or_else(|| t!("Final Cut Pro did not show its browser").to_string())?;
+        // (the other browser looks the same: wait until the menu says this one shows;
+        // a Final Cut with a large library takes its time, and the wait ends as soon
+        // as it does)
+        wait_for(80, showing).ok_or_else(|| t!("Final Cut Pro did not show its browser").to_string())?;
     }
-    let browser = wait_for(40, || window(pid).and_then(finalcut::find_browser)).ok_or_else(|| t!("Final Cut Pro did not show its browser").to_string())?;
+    let browser = wait_for(120, || window(pid).and_then(finalcut::find_browser)).ok_or_else(|| t!("Final Cut Pro did not show its browser").to_string())?;
     let search_before = browser.search.text("AXValue").unwrap_or_default();
     let kinds_before = browser.kinds.as_ref().and_then(|k| k.get("AXSelectedRows"));
     // all kinds: the first line of the list
@@ -322,7 +361,7 @@ fn apply_in_browser(pid: i32, transitions: bool, name: &str) -> Result<(), Strin
     std::thread::sleep(Duration::from_millis(150));
     let titles = |items: &[Element]| items.iter().map(|i| i.text("AXTitle").unwrap_or_default()).collect::<Vec<String>>();
     let mut before: Option<Vec<String>> = None;
-    let found = wait_for(60, || {
+    let found = wait_for(200, || {
         let items = visible();
         let now = titles(&items);
         let settled = before.as_ref() == Some(&now);
@@ -650,16 +689,8 @@ fn said_now(message: String) -> Result<(), String> {
 /// the colour board of the Final Cut Pro that is running (in front or not), in words.
 /// With a control and a step it also turns that control once.
 pub fn check(turn: Option<(&str, i32)>) -> String {
-    use objc2_app_kit::NSWorkspace;
     use std::fmt::Write;
-    let pid = objc2::rc::autoreleasepool(|_| {
-        NSWorkspace::sharedWorkspace()
-            .runningApplications()
-            .iter()
-            .find(|a| a.bundleIdentifier().is_some_and(|b| b.to_string().starts_with("com.apple.FinalCut")))
-            .map(|a| a.processIdentifier())
-    });
-    let Some(pid) = pid else { return "Final Cut Pro is not running\n".into() };
+    let Some(pid) = running() else { return "Final Cut Pro is not running\n".into() };
     load_names(pid);
     let began = Instant::now();
     let shown = look(pid);
@@ -674,6 +705,19 @@ pub fn check(turn: Option<(&str, i32)>) -> String {
         Shown::Other => "neither the four colour wheels, nor the colour board, nor the Video inspector's controls",
     };
     let mut out = format!("Final Cut Pro shows {what} (looked for {} ms)\n", began.elapsed().as_millis());
+    // (the browser of effects or transitions, as the action that applies one needs it)
+    let showing = |held: f64| menu_item(pid, "5", held).and_then(|item| item.text("AXMenuItemMarkChar")).is_some_and(|m| !m.is_empty());
+    let browser = match (showing(0.0), showing(4.0)) {
+        (true, _) => "the effects browser shows",
+        (_, true) => "the transitions browser shows",
+        _ => "no browser of effects or transitions shows",
+    };
+    let recognised = match window(pid).and_then(finalcut::find_browser) {
+        Some(b) if b.kinds.is_some() => "its search field, its list and its kinds are found",
+        Some(_) => "its search field and its list are found (the kinds are hidden)",
+        None => "none is found in the window",
+    };
+    let _ = writeln!(out, "Final Cut Pro's menu says {browser}; {recognised}");
     let value = |shown: &Shown, control: &str| match (shown, finalcut::place(control)?) {
         (Shown::Wheels(w), Place::Slider { index, .. }) => w.sliders.get(index)?.number("AXValue").map(|v| v.to_string()),
         (Shown::Wheels(w), Place::Hue { index }) => w.fields.get(index)?.text("AXValue"),

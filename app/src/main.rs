@@ -13,6 +13,7 @@ mod finalcut_set;
 mod font;
 mod icons;
 mod inspector_mac;
+mod keyboard_mac;
 mod lightroom;
 mod lp5;
 mod lrc_layout;
@@ -87,6 +88,16 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // `ctnext --keyboard-check [keyboard]`: which keys CTnext presses for a few names on the
+    // keyboard in use, or on one macOS knows by name (their numbers; "+shift" when Shift
+    // goes with it). Only reads.
+    if args.iter().any(|a| a == "--keyboard-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        keyboard_mac::refresh(0.0);
+        let named = args.iter().position(|a| a == "--keyboard-check").and_then(|p| args.get(p + 1));
+        print!("{}", actions::keyboard_check(named.map(String::as_str)));
+        return Ok(());
+    }
     // `ctnext --final-cut-set <out.commandset> [base.commandset]`: writes the shortcut set
     // for Final Cut Pro with keys for the commands that have none (to a folder of its
     // own beside the file, not to CTnext's settings).
@@ -96,7 +107,21 @@ fn main() -> eframe::Result<()> {
         let base = args.iter().position(|a| a == "--final-cut-set").and_then(|p| args.get(p + 2)).map(std::path::PathBuf::from);
         let apps: Vec<String> = catalog::list_apps().into_iter().map(|a| a.path).collect();
         let made = match actions::app_path_for_bundle("com.apple.FinalCut", &apps) {
-            Some(app) => finalcut_set::make(&std::path::Path::new(&app).join("Contents/Resources"), base.as_deref(), &out, &out.with_extension("own")),
+            Some(app) => {
+                // (the keys Final Cut's menus show, when it runs: none of them is given out)
+                let taken = finalcut_mac::menu_keys();
+                println!(
+                    "{}",
+                    taken.as_ref().map_or("Final Cut Pro is not running: its menus were not read".to_string(), |t| format!(
+                        "{} keys show in Final Cut Pro's menus",
+                        t.len()
+                    ))
+                );
+                let languages = finalcut_set::languages();
+                let resources = std::path::Path::new(&app).join("Contents/Resources");
+                println!("Standard set: {}", finalcut_set::standard(&resources, &languages).map_or("none".to_string(), |f| f.display().to_string()));
+                finalcut_set::make(&resources, base.as_deref(), &out, &out.with_extension("own"), &languages, &taken.unwrap_or_default())
+            }
             None => Err("Final Cut Pro was not found".to_string()),
         };
         match made {

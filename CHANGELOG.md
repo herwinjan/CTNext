@@ -33,6 +33,10 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - 0.41.14: Final Cut Pro's Color Adjustments (contrast, exposure…) on a dial; a colour
   wheel on the wheel's screen that follows your finger (not yet tried on a console);
   importing reads a profile's own dials.
+- 0.41.18: shortcuts are pressed as the keyboard in use has them (on a German keyboard Z
+  and Y, plus and minus went to the wrong keys); Final Cut Pro's standard keys are read
+  in the language Final Cut runs in; the shortcut set for Final Cut Pro no longer gives
+  out a key you gave to a workspace or a menu item yourself (make the set again).
 
 ## 0.40 — November 2026
 
