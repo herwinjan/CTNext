@@ -300,6 +300,9 @@ fn colour_slide(live: &mut Live, x: u16, y: u16, ended: bool, fx: &mut Fx) -> bo
     right != 0 || up != 0
 }
 
+/// How far a finger goes sideways over the wheel's screen (240 pixels wide) for a swipe.
+const WHEEL_SWIPE: i32 = 70;
+
 /// The furthest a finger gets between two reports of the wheel's screen, in pixels.
 const SLIDE_JUMP: i32 = 60;
 
@@ -312,8 +315,17 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
     }
     // A tap counts when the finger lifts after a short touch without turning:
     // a finger resting on the screen while turning the wheel is no tap.
+    let mut swiped = None;
     let tap = if ended {
         let touch = live.wheel_touch.take();
+        // (a swipe: the finger went far sideways, further than up or down, without the
+        // wheel being turned; to the left is the next page, as on the keys)
+        if let Some((sx, sy, _, false)) = touch {
+            let (dx, dy) = (i32::from(x) - i32::from(sx), i32::from(y) - i32::from(sy));
+            if dx.abs() >= WHEEL_SWIPE && dx.abs() > 2 * dy.abs() {
+                swiped = Some(if dx < 0 { 1 } else { -1 });
+            }
+        }
         // with "Advanced view": every touch of the wheel screen in the log, to find touches nobody made
         // The console's wheel screen now and then reports a "touch" of about 10 ms
         // at the same spot near its edge while nobody touches it: a real tap is longer.
@@ -338,7 +350,10 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
                 p2 = if ghost { t!(" (ghost tap, ignored)") } else { "" }
             ));
         }
-        touch.filter(|(_, _, at, turned)| !turned && !ghost && now.duration_since(*at) < WHEEL_TAP).map(|(x, y, _, _)| (x, y))
+        if ghost {
+            swiped = None;
+        }
+        touch.filter(|(_, _, at, turned)| swiped.is_none() && !turned && !ghost && now.duration_since(*at) < WHEEL_TAP).map(|(x, y, _, _)| (x, y))
     } else {
         // a touch whose end never came (older than 2 s) makes way for this one
         if live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) > Duration::from_secs(2)) {
@@ -347,6 +362,15 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
         live.wheel_touch.get_or_insert((x, y, now, false));
         None
     };
+    // A swipe sideways over the wheel's screen goes to the next or previous wheel page
+    // of the workspace (see `WheelPage::group`). Not on a colour wheel, where a slide
+    // pushes the colour, and not while cropping.
+    if let Some(to) = swiped.filter(|_| live.crop.is_none()).and_then(|delta| crate::config::wheel_step(&live.prof().wheel_pages, live.wheel_page?, delta)) {
+        live.show_wheel_page(Some(to));
+        fx.wheel = true;
+        fx.buzz = true;
+        return;
+    }
     // a page set to "tap: next page" goes on to the next wheel page
     let next = tap.and(live.wheel_page).filter(|_| live.crop.is_none() && live.cur_wheel_page().is_some_and(|w| w.tap_next));
     if let Some(i) = next {

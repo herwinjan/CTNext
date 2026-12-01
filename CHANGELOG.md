@@ -2,6 +2,21 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.42 — December 2026
+
+- Final Cut Pro, far beyond shortcuts: the colour wheels, the colour board, the curves
+  and the Color Adjustments on a dial, a colour wheel on the wheel's screen, a clip's
+  opacity, scale, rotation and position, an effect or a transition on a key, and a
+  shortcut set in which the commands without a key have one. Tried with Final Cut Pro
+  11.2; tell us how it goes with yours.
+- An imported original profile is laid out as the original software showed it: it starts
+  on its Home page, the pages follow the workspaces and swiping stays inside one.
+- Shortcuts are pressed as the keyboard in use has them (German, French…), and Final Cut
+  Pro's keys are read in the language it runs in.
+- An original Capture One profile works with the shortcut set the original software made
+  (not yet tried with Capture One: we do not have it).
+- The steps are in the lines 0.41.3 to 0.41.27 below; three of them were test versions.
+
 ## 0.41 — November 2026
 
 - An AI agent can set up your console: CTnext has an MCP server built in. It is off until
@@ -39,6 +54,34 @@ A summary per version. Small fixes are grouped under the version they belong to.
   out a key you gave to a workspace or a menu item yourself (make the set again).
 - 0.41.19: making the shortcut set for Final Cut Pro again no longer stops with "Final
   Cut Pro uses the set CTnext made before" while your own set is in use there.
+- 0.41.20: *Use the active app* no longer chooses CTnext itself; an original profile's
+  shortcuts with keys named by their place (Oem2, Oem6…) are taken over; applying a Final
+  Cut Pro effect stops looking after a few seconds instead of blocking later presses; a
+  command that is only a code is no longer shown as a row of letters and digits; an
+  original Capture One profile works with the shortcut set the original software made
+  (dials, ratings, colour tags, tools; not yet tried with Capture One).
+- 0.41.21: in an imported Final Cut Pro profile the keys that go to a colour page now
+  make Final Cut Pro show that correction too (import the profile again); turns of a
+  colour dial made while Final Cut Pro switches correction are no longer lost; an
+  original profile can be chosen in *Import Profile…* as well.
+- 0.41.22: Final Cut Pro profiles imported earlier get that step once at the start; no
+  need to import again for it.
+- 0.41.23: an imported original profile looks like it did in the original software: it
+  starts on its Home page, its pages are in the order of the workspaces and swiping
+  stays inside a workspace; keys and dials of a Final Cut Pro profile get one of
+  CTnext's own symbols where one fits. Import the profile again for this.
+- 0.41.24: the *Color Board* key of an imported Final Cut Pro profile gets dials for the
+  colour board itself (colour, saturation and exposure of the four pucks) instead of
+  dials that drag the mouse; the keys that switch the board's tab switch the dials along.
+- 0.41.25: Final Cut Pro's curves on a dial: the dark and the light end of the four colour
+  curves, and the ends of three of the hue/saturation curves. The *Curves / HueSat* page
+  of an imported profile gets these dials and keys for them.
+- 0.41.26: an imported Final Cut Pro profile, gone through from start to end: dials that
+  pressed keys of the original software's own shortcut set (volume, select edit…) press
+  Final Cut Pro's own keys; the keys for one colour wheel put that wheel on the wheel's
+  screen; a swipe over the wheel's screen goes to the next wheel page of the workspace;
+  the *Select Clip* dial works.
+- 0.41.27: a dial of an original profile that scrolls (Capture One's *Zoom In/Out*) scrolls.
 
 ## 0.40 — November 2026
 

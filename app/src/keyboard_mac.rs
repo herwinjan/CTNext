@@ -46,6 +46,11 @@ pub fn layout_from(makes: impl Fn(u16, bool) -> Option<char>) -> Layout {
 /// character (arrows, F-keys). Without a layout the American table decides.
 pub fn key_on(layout: Option<&Layout>, name: &str, us: impl Fn(&str) -> Option<u16>) -> Option<(u16, bool)> {
     let american = || us(name).map(|code| (code, false));
+    // "plussign" is the plus as a character, whatever keys make it (a set of another
+    // app can name it so): on an American keyboard Shift with the "=" key.
+    if name == "plussign" {
+        return layout.and_then(|l| l.get(&'+')).copied().or_else(|| us("=").map(|code| (code, true)));
+    }
     let Some(layout) = layout else { return american() };
     let mut chars = name.chars();
     let one = match (name, chars.next(), chars.next()) {
@@ -62,6 +67,17 @@ pub fn key_on(layout: Option<&Layout>, name: &str, us: impl Fn(&str) -> Option<u
         return american();
     }
     layout.get(&one).copied().or_else(american)
+}
+
+/// The character a key makes without Shift on a layout, by the key's number.
+pub fn made_on(layout: &Layout, code: u16) -> Option<char> {
+    layout.iter().find(|(_, key)| **key == (code, false)).map(|(c, _)| *c)
+}
+
+/// The character a key makes without Shift on the keyboard in use. None while the
+/// keyboard is not known.
+pub fn made_by(code: u16) -> Option<char> {
+    made_on(LAYOUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?, code)
 }
 
 /// The key for a key's name on the keyboard in use (see `key_on`).
@@ -225,12 +241,26 @@ mod tests {
         assert_eq!(key_on(Some(&layout), "minus", us), key_on(Some(&layout), "-", us));
         assert_ne!(key_on(Some(&layout), "minus", us), key_on(None, "minus", us));
         assert!(key_on(Some(&layout), ";", us).is_some_and(|(_, shift)| shift));
+        // the plus as a character: its own key here, Shift with "=" on an American keyboard
+        assert_eq!(key_on(Some(&layout), "plussign", us), key_on(Some(&layout), "plus", us));
+        assert_eq!(key_on(None, "plussign", us), us("=").map(|code| (code, true)));
         // a keyboard without a plus of its own: "plus" is its "=" key, wherever that is
         let american = layout_from(|code, shift| (code == 24).then_some(if shift { '+' } else { '=' }));
         assert_eq!(key_on(Some(&american), "plus", us), key_on(None, "plus", us));
         let moved = layout_from(|code, shift| (code == 44).then_some(if shift { '+' } else { '=' }));
         assert_eq!(key_on(Some(&moved), "plus", us), key_on(Some(&moved), "=", us));
         assert_ne!(key_on(Some(&moved), "plus", us), key_on(None, "plus", us));
+    }
+
+    #[test]
+    fn a_key_by_its_place_gives_the_character_this_keyboard_has_there() {
+        let layout = other();
+        // the way back from `key_on`: the place of the plus key gives a plus
+        let plus = key_on(Some(&layout), "plus", us).map(|(code, _)| code);
+        assert_eq!(plus.and_then(|code| made_on(&layout, code)), Some('+'));
+        // a key that makes a character with Shift only, or none at all, gives none
+        assert_eq!(made_on(&layout, 99), None);
+        assert_ne!(made_on(&layout, 43), Some(';'));
     }
 
     #[test]

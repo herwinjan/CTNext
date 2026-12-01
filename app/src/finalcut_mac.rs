@@ -138,6 +138,9 @@ enum Shown {
     Video(Video<Element>),
     /// The number fields of the Color Adjustments correction.
     Adjustments(Vec<Element>),
+    /// The Color Curves or the Hue/Saturation Curves (which: `finalcut::CURVES` or
+    /// `HUESAT`): of each curve the list of its points.
+    Curves(usize, Vec<Element>),
     /// None of these (another correction, another tab, no window).
     Other,
 }
@@ -281,16 +284,86 @@ fn colour_inspector_item(pid: i32) -> Option<Element> {
     menu_item(pid, "6", 0.0)
 }
 
-/// Waits for something of Final Cut's to appear: it is asked every 25 ms, at most
-/// `tries` times.
+/// Waits for something of Final Cut's to appear: it is asked every 25 ms, for as long
+/// as `tries` times 25 ms, and once at least. The time counts, not the number of
+/// questions: one question can take long (a large window, a Final Cut that is slow to
+/// answer), and a tester's Final Cut was asked for eighteen seconds.
 fn wait_for<T>(tries: usize, mut ask: impl FnMut() -> Option<T>) -> Option<T> {
-    for _ in 0..tries {
+    let until = Instant::now() + Duration::from_millis(25) * u32::try_from(tries).unwrap_or(u32::MAX).min(400);
+    loop {
         if let Some(found) = ask() {
             return Some(found);
         }
+        if Instant::now() >= until {
+            return None;
+        }
         std::thread::sleep(Duration::from_millis(25));
     }
-    None
+}
+
+/// `ctnext --final-cut-shape`: how the parts of Final Cut's window around every list of
+/// pictures (the browsers of effects, transitions, titles) are put together: the kinds
+/// of parts only, no names and nothing of what they hold. For finding out why a browser
+/// is not recognised in a version of Final Cut we do not have.
+pub fn shape() -> String {
+    use std::fmt::Write;
+    fn kind(e: &Element) -> String {
+        match e.text("AXSubrole").filter(|s| !s.is_empty() && s.len() <= 60) {
+            Some(sub) => format!("{}/{}", e.role().trim_start_matches("AX"), sub.trim_start_matches("AX")),
+            None => e.role().trim_start_matches("AX").to_string(),
+        }
+    }
+    /// The kinds of a part's children, the same ones in a row counted.
+    fn inside(e: &Element) -> String {
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for child in e.children().into_iter().take(300) {
+            let k = kind(&child);
+            match out.last_mut() {
+                Some((last, n)) if *last == k => *n += 1,
+                _ => out.push((k, 1)),
+            }
+        }
+        out.into_iter().map(|(k, n)| if n > 1 { format!("{k} x{n}") } else { k }).collect::<Vec<_>>().join(", ")
+    }
+    fn walk(e: Element, above: &mut Vec<Element>, seen: &mut usize, out: &mut String) {
+        *seen += 1;
+        if above.len() > 40 || *seen > 6_000 {
+            return;
+        }
+        if e.role() == "AXGrid" {
+            let _ = writeln!(out, "A list of pictures, {} parts deep:", above.len());
+            // the four parts around it, the nearest last
+            for (level, part) in above.iter().enumerate().skip(above.len().saturating_sub(4)) {
+                let _ = writeln!(out, "  level {level} {}: [{}]", kind(part), inside(part));
+            }
+            let _ = writeln!(out, "  the list itself: [{}]", inside(&e).chars().take(200).collect::<String>());
+            return;
+        }
+        let children = e.children();
+        above.push(e);
+        for child in children.into_iter().take(300) {
+            walk(child, above, seen, out);
+        }
+        above.pop();
+    }
+    limit_answers();
+    let Some(pid) = running() else { return "Final Cut Pro is not running\n".into() };
+    let Some(window) = window(pid) else { return "Final Cut Pro shows no window here\n".into() };
+    let mut out = String::new();
+    let began = Instant::now();
+    let showing = |held: f64| menu_item(pid, "5", held).and_then(|item| item.text("AXMenuItemMarkChar")).is_some_and(|m| !m.is_empty());
+    let _ = writeln!(
+        out,
+        "Menu: effects browser {}, transitions browser {}",
+        if showing(0.0) { "shows" } else { "hidden" },
+        if showing(4.0) { "shows" } else { "hidden" }
+    );
+    let mut seen = 0;
+    walk(window, &mut Vec::new(), &mut seen, &mut out);
+    let recognised = self::window(pid).and_then(finalcut::find_browser).is_some();
+    let _ =
+        writeln!(out, "{seen} parts looked at in {} ms; CTnext recognises a browser: {}", began.elapsed().as_millis(), if recognised { "yes" } else { "no" });
+    out
 }
 
 /// Makes Final Cut show the clip's colour correction of a kind (see `finalcut::WHEELS`),
@@ -476,8 +549,17 @@ fn start_bring(pid: i32, kind: usize, add: bool) {
     }
     let started = std::thread::Builder::new().name("ctnext-final-cut".into()).spawn(move || {
         let result = bring(pid, kind, add);
+        // Final Cut needs a moment to show what was chosen: until then a dial finds
+        // nothing. Wait for it here (a second and a half at most), so the next click
+        // of the dial is not told that Final Cut does not show it.
+        let showing = result.is_ok() && !add && wait_for(60, || shows(&look(pid), kind).then_some(())).is_some();
         // what was found before is of the correction that showed until now
         *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // the turns made meanwhile, together
+        let waited = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((place, step)) = waited.filter(|(place, _)| showing && place.kind() == kind) {
+            adjust_in(pid, place, step);
+        }
         if !add || result.is_err() {
             *BROUGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), kind, result));
         }
@@ -486,6 +568,20 @@ fn start_bring(pid: i32, kind: usize, add: bool) {
     if started.is_err() {
         BRINGING.store(false, Ordering::SeqCst);
     }
+}
+
+/// The turns of a dial that wait for Final Cut to show what the dial is on.
+static WAITING: Mutex<Option<(Place, i32)>> = Mutex::new(None);
+
+fn wait_with(place: Place, step: i32) {
+    let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    *waiting = Some(finalcut::waiting(waiting.take(), place, step));
+}
+
+/// Whether what the inspector shows is the correction of this kind.
+fn shows(shown: &Shown, kind: usize) -> bool {
+    matches!((shown, kind), (Shown::Wheels(_), finalcut::WHEELS) | (Shown::Board(_), finalcut::BOARD) | (Shown::Adjustments(_), finalcut::ADJUSTMENTS))
+        || matches!(shown, Shown::Curves(shown, _) if *shown == kind)
 }
 
 /// What the inspector shows now: one walk of the window for its scroll areas, then a
@@ -504,6 +600,9 @@ fn look(pid: i32) -> Shown {
         }
         if let Some(fields) = finalcut::adjustments_of(area) {
             return Shown::Adjustments(fields);
+        }
+        if let Some((kind, lists)) = finalcut::curves_of(area) {
+            return Shown::Curves(kind, lists);
         }
         if let Some(video) = names.and_then(|names| finalcut::video_of(area, names)) {
             return Shown::Video(video);
@@ -567,6 +666,13 @@ pub fn adjust(control: &str, step: i32) -> Result<(), String> {
     if !crate::actions::has_input_permission() {
         return said_now(t!("CTnext needs the Accessibility permission to turn Final Cut Pro's colour controls").into());
     }
+    if let Place::Show { kind } = place {
+        // (nothing to do when it shows already: the menu would only flash)
+        if !shows(&look(pid), kind) {
+            start_bring(pid, kind, false);
+        }
+        return Ok(());
+    }
     if let Place::Add { kind } = place {
         start_bring(pid, kind, true);
         // (how an add went shows in Final Cut; a failure is said at the next press)
@@ -580,7 +686,13 @@ pub fn adjust(control: &str, step: i32) -> Result<(), String> {
         }
         return said_now(t!("Show the Video inspector of Final Cut Pro with Compositing and Transform unfolded first").into());
     }
-    if BRINGING.load(Ordering::SeqCst) || adjust_in(pid, place, step) {
+    // While Final Cut is switching to the correction, the turns wait and are made
+    // together once it shows (they were lost before, and the dial seemed dead).
+    if BRINGING.load(Ordering::SeqCst) {
+        wait_with(place, step);
+        return Ok(());
+    }
+    if adjust_in(pid, place, step) {
         return Ok(());
     }
     // What the control is on is not showing: let Final Cut show it, and the next click
@@ -596,12 +708,14 @@ pub fn adjust(control: &str, step: i32) -> Result<(), String> {
         .map(|(_, _, r)| r.clone());
     match recent {
         None => {
+            wait_with(place, step);
             start_bring(pid, kind, false);
             Ok(())
         }
         Some(Err(why)) => said_now(why),
         Some(Ok(())) => said_now(match place {
             Place::Board { .. } => t!("Final Cut Pro does not show its colour board as CTnext knows it").into(),
+            Place::Curve { .. } => t!("Final Cut Pro does not show its curves as CTnext knows them").into(),
             Place::Adjust { .. } => t!("Final Cut Pro does not show its Color Adjustments as CTnext knows them").into(),
             _ => t!("Final Cut Pro does not show four colour wheels: choose All Wheels under View in the Color inspector").into(),
         }),
@@ -633,6 +747,13 @@ fn adjust_in(pid: i32, place: Place, step: i32) -> bool {
 /// is on.
 fn apply(shown: &Shown, place: Place, step: i32) -> Option<bool> {
     let done = match (shown, place) {
+        (Shown::Curves(shown, lists), Place::Curve { kind, curve, high }) if *shown == kind => lists.get(curve).and_then(|list| {
+            // (the points as they are now: the person can add and remove them)
+            let points = list.children();
+            let point = if high { points.last() } else { points.first() }?;
+            let value = finalcut::curve_point(&point.text("AXValue")?, step, kind, finalcut::curve_rest(kind, high))?;
+            Some(point.set_text(&value))
+        }),
         (Shown::Wheels(w), Place::Slider { index, unit, rest }) => w.sliders.get(index).and_then(|s| {
             let value = finalcut::slider_value(s.number("AXValue")?, step, unit, rest, s.number("AXMinValue")?, s.number("AXMaxValue")?)?;
             Some(s.set_number(value))
@@ -683,6 +804,7 @@ fn apply(shown: &Shown, place: Place, step: i32) -> Option<bool> {
 fn adjust_shows(shown: &Shown, place: Place) -> bool {
     let on_wheels = matches!(place, Place::Slider { .. } | Place::Hue { .. } | Place::Beside { .. } | Place::Colour { .. } | Place::Push { .. });
     matches!((shown, place), (Shown::Board(_), Place::Board { .. }) | (Shown::Video(_), Place::Video { .. }) | (Shown::Adjustments(_), Place::Adjust { .. }))
+        || matches!((shown, place), (Shown::Curves(shown, _), Place::Curve { kind, .. }) if *shown == kind)
         || (on_wheels && matches!(shown, Shown::Wheels(_)))
 }
 
@@ -709,6 +831,8 @@ pub fn check(turn: Option<(&str, i32)>) -> String {
         Shown::Video(_) => "the Video inspector",
         Shown::Adjustments(_) => "the Color Adjustments correction",
         Shown::Wheels(_) => "the colour wheels",
+        Shown::Curves(kind, _) if *kind == finalcut::CURVES => "the Color Curves correction",
+        Shown::Curves(..) => "the Hue/Saturation Curves correction",
         Shown::Board(b) => ["the colour board, tab colour", "the colour board, tab saturation", "the colour board, tab exposure"]
             .get(b.tab)
             .copied()
@@ -737,6 +861,10 @@ pub fn check(turn: Option<(&str, i32)>) -> String {
         (Shown::Board(b), Place::Board { tab, puck, angle }) => b.field(tab, puck, angle)?.text("AXValue"),
         (Shown::Video(v), Place::Video { which }) => v.fields.get(which)?.as_ref()?.text("AXValue"),
         (Shown::Adjustments(fields), Place::Adjust { index }) => fields.get(index)?.text("AXValue"),
+        (Shown::Curves(shown, lists), Place::Curve { kind, curve, high }) if *shown == kind => {
+            let points = lists.get(curve)?.children();
+            if high { points.last() } else { points.first() }?.text("AXValue")
+        }
         _ => None,
     };
     for (control, _) in finalcut::CONTROLS {

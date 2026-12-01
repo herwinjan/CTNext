@@ -79,12 +79,59 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("add_curves", "Add: colour curves"),
     ("add_huesat", "Add: hue/saturation curves"),
     ("add_adjustments", "Add: colour adjustments"),
+    ("curve_luma_low", "Curves, luma: dark end"),
+    ("curve_luma_high", "Curves, luma: light end"),
+    ("curve_red_low", "Curves, red: dark end"),
+    ("curve_red_high", "Curves, red: light end"),
+    ("curve_green_low", "Curves, green: dark end"),
+    ("curve_green_high", "Curves, green: light end"),
+    ("curve_blue_low", "Curves, blue: dark end"),
+    ("curve_blue_high", "Curves, blue: light end"),
+    ("huesat_luma_sat_low", "Hue/sat curves, luma vs sat: start"),
+    ("huesat_luma_sat_high", "Hue/sat curves, luma vs sat: end"),
+    ("huesat_sat_sat_low", "Hue/sat curves, sat vs sat: start"),
+    ("huesat_sat_sat_high", "Hue/sat curves, sat vs sat: end"),
+    ("huesat_orange_sat_low", "Hue/sat curves, orange vs sat: start"),
+    ("huesat_orange_sat_high", "Hue/sat curves, orange vs sat: end"),
+    ("show_wheels", "Show: colour wheels"),
+    ("show_board", "Show: colour board"),
+    ("show_curves", "Show: colour curves"),
+    ("show_huesat", "Show: hue/saturation curves"),
+    ("show_adjustments", "Show: colour adjustments"),
 ];
+
+/// Whether a control is a command for a key (adds or shows a correction) and not
+/// something to turn: it has no step.
+pub fn is_command(control: &str) -> bool {
+    control.starts_with("add_") || control.starts_with("show_")
+}
+
+/// The steps of a dial that wait until Final Cut shows what the dial is on: one more
+/// turn of the same control is added to what waits, another control (or a reset, step
+/// 0) takes its place.
+pub fn waiting(before: Option<(Place, i32)>, place: Place, step: i32) -> (Place, i32) {
+    match before {
+        Some((was, steps)) if was == place && steps != 0 && step != 0 => (place, steps.saturating_add(step).clamp(-MAX_STEP, MAX_STEP)),
+        _ => (place, step),
+    }
+}
 
 /// The kinds of colour correction, in the order Final Cut lists them for adding.
 pub const BOARD: usize = 0;
 pub const WHEELS: usize = 1;
+pub const CURVES: usize = 2;
+pub const HUESAT: usize = 3;
 pub const ADJUSTMENTS: usize = 4;
+/// The curves a dial can be on: of the Color Curves correction (all four), and of the
+/// Hue/Saturation Curves the three that are a line with two ends (the other three are
+/// a ring without points until the person adds some). The number is the curve's place
+/// from the top in Final Cut's inspector.
+const COLOUR_CURVES: [(&str, usize); 4] = [("luma", 0), ("red", 1), ("green", 2), ("blue", 3)];
+const HUESAT_CURVES: [(&str, usize); 3] = [("luma_sat", 3), ("sat_sat", 4), ("orange_sat", 5)];
+/// How many curves each of the two corrections shows.
+const CURVES_SHOWN: [(usize, usize); 2] = [(CURVES, 4), (HUESAT, 6)];
+/// One step of an end of a curve (a curve runs from 0 to 1).
+const CURVE_STEP: f64 = 0.01;
 /// The number fields of the Color Adjustments correction, from the top; the last is
 /// its mix, which is not one of the controls here.
 pub const ADJUSTMENT_FIELDS: usize = 14;
@@ -114,8 +161,15 @@ pub enum Place {
     /// shadows, midtones, highlights), and whether the puck's angle is meant instead of
     /// its amount (colour tab only).
     Board { tab: usize, puck: usize, angle: bool },
+    /// An end of a curve of the Color Curves (`kind` CURVES) or the Hue/Saturation
+    /// Curves (HUESAT): the curve counted from the top, and its first point or (`high`)
+    /// its last.
+    Curve { kind: usize, curve: usize, high: bool },
     /// Not a control: adds a colour correction of this kind to the clip.
     Add { kind: usize },
+    /// Not a control: makes Final Cut show the clip's correction of this kind (adding
+    /// one when the clip has none), as a dial on it does at its first click.
+    Show { kind: usize },
     /// A number field of the Video inspector (see `VIDEO`).
     Video { which: usize },
     /// A number field of the Color Adjustments correction, counted from the top.
@@ -138,7 +192,7 @@ impl Place {
     pub fn kind(&self) -> usize {
         match self {
             Place::Board { .. } => BOARD,
-            Place::Add { kind } => *kind,
+            Place::Add { kind } | Place::Show { kind } | Place::Curve { kind, .. } => *kind,
             Place::Adjust { .. } => ADJUSTMENTS,
             // (never asked: nothing is shown for a control of the Video inspector)
             _ => WHEELS,
@@ -169,9 +223,25 @@ pub fn place(control: &str) -> Option<Place> {
     if let Some(which) = VIDEO.iter().position(|v| v.0 == control) {
         return Some(Place::Video { which });
     }
+    for (prefix, kind, curves) in [("curve_", CURVES, &COLOUR_CURVES[..]), ("huesat_", HUESAT, &HUESAT_CURVES[..])] {
+        if let Some((name, end)) = control.strip_prefix(prefix).and_then(|rest| rest.rsplit_once('_')) {
+            let curve = curves.iter().find(|(c, _)| *c == name)?.1;
+            let high = match end {
+                "low" => false,
+                "high" => true,
+                _ => return None,
+            };
+            return Some(Place::Curve { kind, curve, high });
+        }
+    }
+    const KIND_NAMES: [&str; 5] = ["board", "wheels", "curves", "huesat", "adjustments"];
     if let Some(what) = control.strip_prefix("add_") {
-        let kind = ["board", "wheels", "curves", "huesat", "adjustments"].iter().position(|k| *k == what)?;
+        let kind = KIND_NAMES.iter().position(|k| *k == what)?;
         return Some(Place::Add { kind });
+    }
+    if let Some(what) = control.strip_prefix("show_") {
+        let kind = KIND_NAMES.iter().position(|k| *k == what)?;
+        return Some(Place::Show { kind });
     }
     if let Some(rest) = control.strip_prefix("board_") {
         let (what, puck) = rest.split_once('_')?;
@@ -527,9 +597,12 @@ pub fn find_browser<N: Node>(root: N) -> Option<Browser<N>> {
             let split = roles.iter().position(|r| r == "AXSplitGroup");
             let field = roles.iter().position(|r| r == "AXTextField");
             // (the pop-up "installed effects" tells it from the titles browser, which has
-            // a search field and a grid too)
+            // a search field and a grid too. In Final Cut 11 it sits in the split area;
+            // beside the search field counts as well: a newer Final Cut shows it in the
+            // browser's heading, and its window is not known here)
             let has_popup = |split: usize| {
-                node.children().into_iter().nth(split).is_some_and(|s| s.children().into_iter().take(MAX_CHILDREN).any(|c| c.role() == "AXPopUpButton"))
+                roles.iter().any(|r| r == "AXPopUpButton")
+                    || node.children().into_iter().nth(split).is_some_and(|s| s.children().into_iter().take(MAX_CHILDREN).any(|c| c.role() == "AXPopUpButton"))
             };
             if let (Some(split), Some(field)) = (split, field)
                 && has_popup(split)
@@ -674,6 +747,47 @@ pub fn board_of<N: Node>(area: &N) -> Option<Board<N>> {
 /// The Video inspector's controls when this area holds them (see `find_video`).
 pub fn video_of<N: Node>(area: &N, names: &Names) -> Option<Video<N>> {
     video_in(parts(area), names)
+}
+
+/// The curves when this area holds them: of each curve, top to bottom, the list of its
+/// points; and which correction it is (CURVES or HUESAT), known from how many curves
+/// there are. A curve is a group with a list of points and a colour beside it; they are
+/// told by that shape, as their names are translated.
+pub fn curves_of<N: Node>(area: &N) -> Option<(usize, Vec<N>)> {
+    let mut lists = Vec::new();
+    for group in parts(area).into_iter().filter(|c| c.role() == "AXGroup") {
+        let inside: Vec<N> = group.children().into_iter().take(20).collect();
+        let list = inside.iter().position(|c| c.role() == "AXList");
+        match (list, inside.iter().any(|c| c.role() == "AXColorWell")) {
+            (Some(list), true) => lists.extend(inside.into_iter().nth(list)),
+            // (a group that is no curve: this is another correction)
+            _ => return None,
+        }
+    }
+    let kind = CURVES_SHOWN.iter().find(|(_, shown)| *shown == lists.len())?.0;
+    Some((kind, lists))
+}
+
+/// A point of a curve as Final Cut gives it ("pt 0 0.25": where along the curve, how
+/// high) with its height a step further, or back where the curve starts out (step 0):
+/// `rest`. The Hue/Saturation curves are a change up or down around 0, the colour
+/// curves run from 0 to 1. None when it is no point.
+pub fn curve_point(point: &str, step: i32, kind: usize, rest: f64) -> Option<String> {
+    let mut parts = point.split_whitespace();
+    let (Some("pt"), Some(x), Some(y), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
+    let (x, y) = (number(x)?, number(y)?);
+    let (low, high) = if kind == HUESAT { (-1.0, 1.0) } else { (0.0, 1.0) };
+    let step = step.clamp(-MAX_STEP, MAX_STEP);
+    let y = if step == 0 { rest } else { (y + f64::from(step) * CURVE_STEP).clamp(low, high) };
+    // (to a thousandth: a hundred steps there and back end where they began)
+    let y = (y * 1000.0).round() / 1000.0;
+    (x.is_finite() && y.is_finite()).then(|| format!("pt {x} {y}"))
+}
+
+/// Where an end of a curve is when nothing was changed: the colour curves run from
+/// the bottom to the top, the Hue/Saturation curves lie flat.
+pub fn curve_rest(kind: usize, high: bool) -> f64 {
+    if kind == CURVES && high { 1.0 } else { 0.0 }
 }
 
 /// The Color Adjustments' fields when this area holds them (see `find_adjustments`).
@@ -821,9 +935,91 @@ pub fn held_in_menu(number: f64) -> String {
     held.join(" ")
 }
 
+/// The control that shows the correction of a kind ("show_wheels"), for the kinds a
+/// dial can be on.
+pub fn show_control(kind: usize) -> Option<&'static str> {
+    match kind {
+        BOARD => Some("show_board"),
+        CURVES => Some("show_curves"),
+        HUESAT => Some("show_huesat"),
+        WHEELS => Some("show_wheels"),
+        ADJUSTMENTS => Some("show_adjustments"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_curves_are_the_groups_with_points_and_their_number_says_which_correction() {
+        let curve = |id: usize| Fake("AXGroup", vec![leaf("AXButton", 0), leaf("AXColorWell", 0), Fake("AXList", vec![leaf("AXValueIndicator", 0)], id)], 0);
+        let area = |n: usize, more: Vec<Fake>| Fake("AXScrollArea", (0..n).map(|i| curve(10 + i)).chain(more).collect(), 0);
+        let found = curves_of(&area(4, vec![leaf("AXSlider", 0), leaf("AXTextField", 0)])).unwrap();
+        assert_eq!((found.0, found.1.iter().map(|l| l.2).collect::<Vec<_>>()), (CURVES, vec![10, 11, 12, 13]));
+        assert_eq!(curves_of(&area(6, vec![])).map(|c| c.0), Some(HUESAT));
+        // another number of curves, or a group that is no curve (the colour wheels have
+        // a colour too, but no points), is not it
+        assert!(curves_of(&area(5, vec![])).is_none() && curves_of(&area(0, vec![])).is_none());
+        assert!(curves_of(&area(3, vec![wheel(1)])).is_none());
+        assert!(wheels_of(&area(4, vec![leaf("AXSlider", 0); 4])).is_none());
+        // every control of a curve is on a curve that is there
+        for (control, _) in CONTROLS.iter().filter(|(c, _)| c.starts_with("curve_") || c.starts_with("huesat_")) {
+            let Some(Place::Curve { kind, curve, .. }) = place(control) else { panic!("{control}") };
+            assert!(CURVES_SHOWN.iter().any(|(k, shown)| *k == kind && curve < *shown), "{control}");
+        }
+        assert_eq!(place("curve_luma_middle"), None);
+        assert_eq!(place("curve_pink_low"), None);
+    }
+
+    #[test]
+    fn an_end_of_a_curve_moves_up_and_down_and_stays_on_the_curve() {
+        let y = |text: &str| text.split_whitespace().nth(2).and_then(|y| y.parse::<f64>().ok()).unwrap();
+        let up = curve_point("pt 0 0.25", 1, CURVES, 0.0).unwrap();
+        assert!(y(&up) > 0.25 && up.starts_with("pt 0 "));
+        // there and back is where it was, a reset is where the curve starts out
+        assert_eq!(y(&curve_point(&up, -1, CURVES, 0.0).unwrap()), 0.25);
+        assert_eq!(y(&curve_point("pt 1 0.4", 0, CURVES, curve_rest(CURVES, true)).unwrap()), 1.0);
+        assert_eq!(y(&curve_point("pt 1 0.4", 0, HUESAT, curve_rest(HUESAT, true)).unwrap()), 0.0);
+        // never off the curve, however far it is turned; the other curves go below 0
+        assert_eq!(y(&curve_point("pt 0 0", -5, CURVES, 0.0).unwrap()), 0.0);
+        assert_eq!(y(&curve_point("pt 1 0.99", i32::MAX, CURVES, 1.0).unwrap()), 1.0);
+        assert!(y(&curve_point("pt 0 0", -5, HUESAT, 0.0).unwrap()) < 0.0);
+        // a comma for the decimals is read too
+        assert!(curve_point("pt 0,5 0,25", 1, CURVES, 0.0).is_some());
+        for odd in ["", "pt", "pt 0", "pt a b", "pt 0 0 0", "rgb 0 0 0 0", "pt 0 nan", "pt inf 0"] {
+            assert_eq!(curve_point(odd, 1, CURVES, 0.0), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn turns_made_while_final_cut_switches_wait_together() {
+        let (tint, hue) = (place("tint").unwrap(), place("hue").unwrap());
+        let one = waiting(None, tint, 1);
+        let three = waiting(Some(waiting(Some(one), tint, 1)), tint, 1);
+        assert_eq!(three, (tint, 3));
+        // back the other way takes off again, another control starts anew, a reset wins
+        assert_eq!(waiting(Some(three), tint, -1), (tint, 2));
+        assert_eq!(waiting(Some(three), hue, -1), (hue, -1));
+        assert_eq!(waiting(Some(three), tint, 0), (tint, 0));
+        assert_eq!(waiting(Some((tint, 0)), tint, 1), (tint, 1));
+        // and it never grows past what one turn may be
+        let many = (0..1000).fold(None, |w, _| Some(waiting(w, tint, i32::MAX)));
+        assert!(many.is_some_and(|(_, steps)| steps <= MAX_STEP));
+    }
+
+    #[test]
+    fn showing_a_correction_is_a_command_for_the_kinds_a_dial_is_on() {
+        for control in ["temperature", "board_color_global", "adj_contrast"] {
+            let kind = place(control).unwrap().kind();
+            let show = show_control(kind).unwrap();
+            assert_eq!(place(show), Some(Place::Show { kind }), "{control}");
+            assert!(is_command(show) && !is_command(control));
+        }
+        assert_eq!(place("show_nothing"), None);
+        assert!(CONTROLS.iter().all(|(c, _)| place(c).is_some()));
+    }
     use crate::config::Action;
 
     /// A made-up window: a role and what is inside it.
@@ -1235,6 +1431,10 @@ mod tests {
         let bare = Fake("AXGroup", vec![leaf("AXTextField", 3), Fake("AXSplitGroup", vec![leaf("AXPopUpButton", 0), grid], 0)], 0);
         assert!(find_browser(Fake("AXWindow", vec![bare], 0)).is_some_and(|b| b.kinds.is_none()));
         assert!(find_browser(Fake("AXWindow", vec![media], 0)).is_none());
+        // the pop-up beside the search field instead of in the split area: the browser too
+        let grid = Fake("AXScrollArea", vec![Fake("AXGrid", vec![leaf("AXImage", 5)], 7)], 0);
+        let heading = Fake("AXGroup", vec![leaf("AXPopUpButton", 0), Fake("AXSplitGroup", vec![grid], 0), leaf("AXTextField", 3)], 0);
+        assert!(find_browser(Fake("AXWindow", vec![heading], 0)).is_some_and(|b| b.search.2 == 3 && b.grid.2 == 7));
     }
 
     #[test]

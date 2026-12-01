@@ -122,6 +122,10 @@ tells you what it took over.
 - **Any other app** (Final Cut Pro, Premiere Pro, Photoshop, your own profiles…): the
   pages, their names and how they link to each other, the knob and wheel pages, your own
   shortcuts and macros all come over and work.
+- The profile is laid out as the original showed it: it starts on its Home page, the
+  pages are in the order of the original's workspaces, and swiping stays inside a
+  workspace (a key or a round button takes you to another one). A swipe sideways over
+  the wheel's screen goes to the next wheel page of the workspace.
 - The commands of the app's Loupedeck plug-in ("Trim start") are another matter: the file
   only holds their *name*, not what they did. They land on the right key under that name,
   in amber. Select such a key and give it a shortcut of your own.
@@ -164,8 +168,27 @@ tells you what it took over.
     CTnext*); nothing changes in Final Cut Pro until you do. Then import your original
     profile again. If you use a set of your own in Final Cut Pro, export it first
     (*Command Sets → Export…*) and let CTnext start from that one.
+  - **The colour board and the curves.** The *Color Board* key of an original profile
+    leads to dials for the board itself (colour, saturation and exposure of its four
+    pucks), and the *Curves / HueSat* page gets dials for the dark and the light end of
+    the four colour curves and for the ends of three of the hue/saturation curves. A key
+    that goes to a colour page makes Final Cut Pro show that correction.
+  - Keys and dials get one of CTnext's own symbols where one fits. The original's
+    pictures are not taken over.
   - This is new and tried with Final Cut Pro 11 only; tell us how it goes with yours.
-- Pictures on the keys are not in the file; choose a symbol in the Inspector.
+- **Capture One**: the original software worked with keys here too. It put a shortcut set
+  of its own in Capture One (*LogiPlugin_Default*), in which Capture One's commands have
+  a key, also "exposure up" and "exposure down". If that set is still on your Mac, CTnext
+  reads it when you import your original Capture One profile: the dials (exposure,
+  contrast, white balance, colour balance…), ratings, colour tags, cursor tools and layer
+  commands then press those keys. They work as long as that set is the one chosen in
+  Capture One (*Capture One → Edit Keyboard Shortcuts…*). What stays amber: pressing a
+  dial to reset one slider and commands that toggle, for which that set has no key.
+  **Not tried with Capture One yet**: we do not have it. Tell us how it goes.
+- Pictures on the keys are not in the file; choose a symbol in the Inspector (a Final Cut
+  Pro profile gets CTnext's own symbols for the commands it knows).
+- Shortcuts are pressed as the keyboard in use has them, so a profile works on a German or
+  French keyboard too.
 
 This part is new. If a profile comes in wrong, please
 [report it](https://github.com/herwinjan/CTNext/issues) and attach the `.lp5` file.

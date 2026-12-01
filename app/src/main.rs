@@ -2,6 +2,7 @@
 mod i18n;
 mod actions;
 mod app;
+mod captureone;
 mod catalog;
 mod config;
 mod controls_mac;
@@ -70,12 +71,26 @@ fn main() -> eframe::Result<()> {
         print!("{}", original_import::check(std::path::Path::new(&file)));
         return Ok(());
     }
+    // `ctnext --import-original <file.lp5>`: takes that original profile over into the
+    // settings (in place of the one of the same name for the same app). Stop CTnext first.
+    if let Some(file) = arg_value(&args, "--import-original") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        print!("{}", original_import::import_into_settings(std::path::Path::new(&file)));
+        return Ok(());
+    }
     // `ctnext --final-cut-check [control step]`: what CTnext sees of the colour wheels of
     // the running Final Cut Pro; with a control and a step it turns that control once.
     if let Some(pos) = args.iter().position(|a| a == "--final-cut-check") {
         util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         let turn = args.get(pos + 1).zip(args.get(pos + 2).and_then(|s| s.parse::<i32>().ok()));
         print!("{}", finalcut_mac::check(turn.map(|(c, s)| (c.as_str(), s))));
+        return Ok(());
+    }
+    // `ctnext --final-cut-shape`: how Final Cut's window is put together around its
+    // browsers (kinds of parts only, no names or content). Only reads.
+    if args.iter().any(|a| a == "--final-cut-shape") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        print!("{}", finalcut_mac::shape());
         return Ok(());
     }
     // `ctnext --final-cut-apply effect|transition <name>`: applies an effect or transition

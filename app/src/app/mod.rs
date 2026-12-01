@@ -94,6 +94,9 @@ pub struct CtnextApp {
     textures: HashMap<&'static str, Vec<TextureHandle>>,
     preview_dirty: bool,
     front_app: Arc<Mutex<Option<actions::FrontApp>>>,
+    /// The last app in front that was not CTnext itself: the one "Use the active app"
+    /// means, since a click on that button brings CTnext to the front.
+    other_app: Option<actions::FrontApp>,
     perm_ok: bool,
     last_perm_check: f64,
     last_connect_try: f64,
@@ -163,6 +166,19 @@ pub struct CtnextApp {
     agents_failed: bool,
     /// When the settings were last kept aside before an agent's change.
     agent_backup_at: Option<f64>,
+}
+
+/// CTnext's fixed name for macOS (set in `bundle.sh`).
+const OWN_BUNDLE: &str = "app.ctnext";
+
+/// The last app in front that is not CTnext itself: `front` when it is another app,
+/// otherwise what it was. `own` is the path of this program, which lies inside the app.
+fn other_app(last: Option<actions::FrontApp>, front: Option<actions::FrontApp>, own: &str) -> Option<actions::FrontApp> {
+    let is_self = |f: &actions::FrontApp| f.bundle == OWN_BUNDLE || (!f.path.is_empty() && std::path::Path::new(own).starts_with(&f.path));
+    match front {
+        Some(f) if !is_self(&f) => Some(f),
+        _ => last,
+    }
 }
 
 /// One look at the app in front, from reading to telling the worker, under one lock:
@@ -421,6 +437,7 @@ impl CtnextApp {
             textures: HashMap::new(),
             preview_dirty: true,
             front_app,
+            other_app: None,
             perm_ok: screenshot.is_some() || actions::has_input_permission(),
             last_perm_check: 0.0,
             last_connect_try: -10.0,
@@ -1435,6 +1452,9 @@ impl eframe::App for CtnextApp {
         self.menu_bar(&ctx, now);
         // which key makes which character: asked here, on the main thread
         crate::keyboard_mac::refresh(now);
+        let front = self.front_app.lk().clone();
+        let own = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        self.other_app = other_app(self.other_app.take(), front, &own);
         // a native window of its own: it must answer also while the main window is closed
         self.plugins_window(&ctx, now);
         self.agent_calls(&ctx, now);
@@ -1744,6 +1764,22 @@ mod tests {
         let (at, failed, line) = after_save(Ok(()), failed, 115.0);
         assert_eq!((at, failed), (None, None));
         assert_eq!(line.as_deref(), Some("Changes saved after all"));
+    }
+
+    #[test]
+    fn the_active_app_to_use_is_the_last_one_that_is_not_ctnext_itself() {
+        let app = |name: &str, path: &str, bundle: &str| Some(actions::FrontApp { name: name.into(), path: path.into(), bundle: bundle.into() });
+        let own = "/Applications/CTnext.app/Contents/MacOS/ctnext";
+        let safari = app("Safari", "/Applications/Safari.app", "com.apple.Safari");
+        assert_eq!(other_app(None, safari.clone(), own), safari);
+        // a click in CTnext's window brings CTnext to the front: Safari stays the one
+        for me in [app("CTnext", "/Applications/CTnext.app", OWN_BUNDLE), app("ctnext", "/Applications/CTnext.app", ""), app("CTnext", "", OWN_BUNDLE)] {
+            assert_eq!(other_app(safari.clone(), me, own), safari);
+        }
+        // nothing known in front changes nothing, and another app takes over
+        assert_eq!(other_app(safari.clone(), None, own), safari);
+        let mail = app("Mail", "/Applications/Mail.app", "com.apple.mail");
+        assert_eq!(other_app(safari, mail.clone(), own), mail);
     }
 
     #[test]

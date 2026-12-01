@@ -271,6 +271,87 @@ pub const PICKER: &[(&str, &str)] = &[
 
 /// Icon for a Lightroom command of the original software (as its imported settings
 /// name it), e.g. "ResetLocalizedExposure" → "sun". None when it has no own icon.
+/// One of our symbols for a command of Final Cut Pro, as an original profile names it
+/// ("CopyAttributes", "MasterSaturation"). None where none fits: no picture is better
+/// than a wrong one.
+pub fn final_cut(command: &str) -> Option<&'static str> {
+    // (the reset of a dial is the dial)
+    let command = command.strip_prefix("Reset").filter(|rest| !rest.is_empty()).unwrap_or(command);
+    let by_name = match command {
+        "Copy" | "CopyAttributes" => "copy",
+        "Paste" | "PasteAllAttributes" => "clipboard",
+        "Delete" => "trash",
+        "ReplaceWithGap" => "trash-x",
+        "UndoChanges" => "arrow-back-up",
+        "RedoChanges" => "arrow-forward-up",
+        "BladeAtPlayhead" | "BladeAll" | "SelectToolBlade" => "cut",
+        "SelectAll" => "select-all",
+        "ClearSelection" => "deselect",
+        "EnableOrDisableEdit" => "eye-off",
+        "ToggleSelectedEffectsOff" => "eye-x",
+        "RemoveEffects" => "x",
+        "AddMarker" | "ChangeMarker" => "bookmark",
+        "AddKeyframe" => "circle-plus",
+        "ChangeKeyframe" => "circle-dot",
+        "AddTransition" => "arrows-exchange",
+        "Favorite" => "star",
+        "Import" => "file-import",
+        "ExportXML" | "ExportCaptions" => "file-export",
+        "NewFolder" => "folder",
+        "NewLibrary" => "stack-2",
+        "InsertMedia" => "movie",
+        "DetachAudio" => "music",
+        "MatchAudio" => "headphones",
+        "ApplyAudioFades" | "ToggleFadeInAudio" | "ToggleFadeOutAudio" => "volume-2",
+        "AdjustVolume" => "volume",
+        "AdjustTimelineZoom" => "zoom-in",
+        "AdjustClipHeight" | "NudgeVertically" => "arrows-up-down",
+        "AdjustWaveformSize" => "adjustments-horizontal",
+        "Navigate1Frame" | "Navigate10Frames" | "NudgeHorizontally" | "ChangeEdit" => "arrows-left-right",
+        "JumpToNextFrame" => "player-track-next",
+        "JumpToPreviousFrame" => "player-track-prev",
+        "JumpToStart" => "player-skip-back",
+        "JumpToEnd" => "player-skip-forward",
+        "Stop" => "player-stop",
+        "PlayPause" | "Play" => "player-play",
+        "Up" | "SelectAboveTimelineItem" => "arrow-up",
+        "Down" | "SelectBelowTimelineItem" | "NextClip" => "arrow-down",
+        "NudgeLeft" => "arrow-left",
+        "NudgeRight" => "arrow-right",
+        "TrimStart" | "SetSelectionStart" => "arrow-bar-right",
+        "TrimEnd" | "SetSelectionEnd" => "arrow-bar-left",
+        "TrimSelection" | "SelectCropTool" => "crop",
+        "SelectTransformTool" => "arrows-move",
+        "SelectDistortTool" => "perspective",
+        "RetimeCustomSpeed" => "clock",
+        "AddColorBoardEffect" | "AddColorWheelsEffect" | "AddColorCurvesEffect" | "AddHueSaturationEffect" => "color-swatch",
+        "GoToColorBoard" | "ColorBoard" => "palette",
+        "ToggleVideoScopes" => "adjustments",
+        "ToggleInspector" | "GoToInspector" => "layout-sidebar",
+        "ToggleMediaEffectsBrowser" => "sparkles",
+        "EnterFullscreen" => "maximize",
+        "ExitFullscreen" => "x",
+        "Temperature" => "temperature",
+        "Tint" => "droplet-half",
+        "Mix" => "contrast-2",
+        "Contrast" => "contrast",
+        _ => "",
+    };
+    if !by_name.is_empty() {
+        return Some(by_name);
+    }
+    // the colour wheels: "MasterSaturation", "ShadowsColorWheelR"…
+    if command.ends_with("Saturation") {
+        Some("droplet")
+    } else if command.ends_with("Brightness") {
+        Some("sun")
+    } else if command.contains("ColorWheel") {
+        Some("color-filter")
+    } else {
+        None
+    }
+}
+
 pub fn lightroom(id: &str) -> Option<&'static str> {
     let mut c = id.strip_prefix("Reset").unwrap_or(id);
     c = c.strip_prefix("Localized").unwrap_or(c);
@@ -567,6 +648,77 @@ mod tests {
             assert!(svg(n).is_some(), "{n}");
         }
         assert_eq!(lightroom("ResetLocalizedExposure"), Some("sun"));
+        // every symbol named for a Final Cut command is one we have
+        for command in [
+            "CopyAttributes",
+            "PasteAllAttributes",
+            "Delete",
+            "ReplaceWithGap",
+            "UndoChanges",
+            "RedoChanges",
+            "BladeAll",
+            "SelectAll",
+            "ClearSelection",
+            "EnableOrDisableEdit",
+            "ToggleSelectedEffectsOff",
+            "RemoveEffects",
+            "AddMarker",
+            "AddKeyframe",
+            "ChangeKeyframe",
+            "AddTransition",
+            "Favorite",
+            "Import",
+            "ExportXML",
+            "NewFolder",
+            "NewLibrary",
+            "InsertMedia",
+            "DetachAudio",
+            "MatchAudio",
+            "ApplyAudioFades",
+            "AdjustVolume",
+            "AdjustTimelineZoom",
+            "AdjustClipHeight",
+            "AdjustWaveformSize",
+            "Navigate1Frame",
+            "JumpToNextFrame",
+            "JumpToPreviousFrame",
+            "JumpToStart",
+            "JumpToEnd",
+            "Stop",
+            "PlayPause",
+            "Up",
+            "Down",
+            "NudgeLeft",
+            "NudgeRight",
+            "TrimStart",
+            "TrimEnd",
+            "TrimSelection",
+            "SelectTransformTool",
+            "SelectDistortTool",
+            "RetimeCustomSpeed",
+            "AddColorWheelsEffect",
+            "GoToColorBoard",
+            "ToggleVideoScopes",
+            "ToggleInspector",
+            "ToggleMediaEffectsBrowser",
+            "EnterFullscreen",
+            "ExitFullscreen",
+            "Temperature",
+            "Tint",
+            "Mix",
+            "Contrast",
+            "MasterSaturation",
+            "ShadowsBrightness",
+            "HighlightsColorWheelR",
+        ] {
+            let n = final_cut(command).unwrap_or_else(|| panic!("{command}"));
+            assert!(svg(n).is_some(), "{command}: {n}");
+        }
+        // the reset of a dial has the dial's symbol; what we do not know has none
+        assert_eq!(final_cut("ResetTemperature"), final_cut("Temperature"));
+        for none in ["", "Reset", "SomethingNew", "reset"] {
+            assert_eq!(final_cut(none), None, "{none:?}");
+        }
         assert_eq!(modernise("original:lrc/HueAdjustmentRed").as_deref(), Some("tabler:color-swatch"));
         assert_eq!(modernise("builtin:lrc/square.grid.2x2").as_deref(), Some("tabler:layout-grid"));
         let ours = crate::icons::icons_dir();

@@ -79,8 +79,34 @@ impl Page {
             keys: (0..12).map(|_| key("", color, Action::None)).collect(),
             knobs: (0..6).map(|_| KnobBinding::default()).collect(),
             plugins: BTreeMap::new(),
+            group: String::new(),
         }
     }
+}
+
+/// The page `delta` pages on from `current` among the pages of its group (see
+/// `Page::group`), in the order of the list: `around` goes on at the other end, without
+/// it the first and the last page are where it stops.
+pub fn page_step(pages: &[Page], current: usize, delta: isize, around: bool) -> usize {
+    step_in_group(&pages.iter().map(|p| p.group.as_str()).collect::<Vec<_>>(), current, delta, around)
+}
+
+/// The wheel page a swipe over the wheel's screen goes to: the next or previous one of
+/// the group of `current`, stopping at its ends. None for a page without a group, or
+/// when there is no other.
+pub fn wheel_step(pages: &[WheelPage], current: usize, delta: isize) -> Option<usize> {
+    pages.get(current).filter(|p| !p.group.is_empty())?;
+    let to = step_in_group(&pages.iter().map(|p| p.group.as_str()).collect::<Vec<_>>(), current, delta, false);
+    (to != current).then_some(to)
+}
+
+/// `page_step` for anything that has groups: `groups` is the group of each, in order.
+fn step_in_group(groups: &[&str], current: usize, delta: isize, around: bool) -> usize {
+    let Some(group) = groups.get(current) else { return current.min(groups.len().saturating_sub(1)) };
+    let members: Vec<usize> = groups.iter().enumerate().filter(|(_, g)| *g == group).map(|(i, _)| i).collect();
+    let (at, count) = (members.iter().position(|i| *i == current).unwrap_or(0) as isize, members.len() as isize);
+    let to = if around { (at + delta).rem_euclid(count) } else { (at + delta).clamp(0, count - 1) };
+    members.get(to as usize).copied().unwrap_or(current)
 }
 
 impl Profile {
@@ -380,6 +406,7 @@ impl Profile {
         let blue = PALETTE[1];
         let green = PALETTE[2];
         let page1 = Page {
+            group: String::new(),
             name: t!("General").into(),
             keys: vec![
                 key(t!("Copy"), purple, sc("cmd+c")),
@@ -406,6 +433,7 @@ impl Profile {
             plugins: BTreeMap::new(),
         };
         let page2 = Page {
+            group: String::new(),
             name: t!("Apps").into(),
             keys: vec![
                 key("Finder", blue, Action::OpenApp { name: "Finder".into() }),

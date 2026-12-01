@@ -476,8 +476,8 @@ impl Live {
         let vertical = dy.abs() > dx.abs();
         let current = if vertical { self.knob_page } else { self.page };
         let delta = if (if vertical { dy } else { dx }) < 0.0 { 1 } else { -1 };
-        let count = if vertical { self.prof().knob_pages().len() } else { self.prof().pages.len() };
-        let next = (current as isize + delta).clamp(0, count as isize - 1) as usize;
+        // (among the pages of the group the current one is in: an original's workspace)
+        let next = crate::config::page_step(if vertical { self.prof().knob_pages() } else { &self.prof().pages }, current, delta, false);
         if next == current {
             return false;
         }
@@ -503,9 +503,15 @@ impl Live {
         }
         self.page = p;
         self.knob_page = self.prof().default_knobs(p);
-        // like the original's workspaces: each page brings its own wheel page
+        // like the original's workspaces: each page brings its own wheel page. Not when
+        // the wheel already shows a page of that same workspace: paging through the
+        // key pages of a workspace leaves the wheel page you chose there.
         if !self.prof().wheel_pages.is_empty() {
-            self.show_wheel_page(self.prof().default_wheel(p));
+            let to = self.prof().default_wheel(p);
+            let group = |page: Option<usize>| page.and_then(|w| self.prof().wheel_pages.get(w)).map(|w| w.group.clone()).filter(|g| !g.is_empty());
+            if group(to).is_none() || group(to) != group(self.wheel_page) {
+                self.show_wheel_page(to);
+            }
         }
         let name = self.cur_page().name.clone();
         self.wheel_note = (name, t!("page {p0} of {p1}", p0 = p + 1, p1 = n));
@@ -1098,12 +1104,12 @@ fn apply_here(live: &mut Live, a: Action, fx: &mut Fx) {
             }
         }
         Action::NextPage => {
-            let n = live.prof().pages.len();
-            fx.all |= live.set_page((live.page + 1) % n);
+            let next = crate::config::page_step(&live.prof().pages, live.page, 1, true);
+            fx.all |= live.set_page(next);
         }
         Action::PrevPage => {
-            let n = live.prof().pages.len();
-            fx.all |= live.set_page((live.page + n - 1) % n);
+            let previous = crate::config::page_step(&live.prof().pages, live.page, -1, true);
+            fx.all |= live.set_page(previous);
         }
         Action::GotoPage { page } => fx.all |= live.set_page(page),
         Action::GotoKnobPage { page } => {

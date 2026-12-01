@@ -97,7 +97,10 @@ fn shortcut(spec: &str) -> Option<String> {
             "Backquote" => "`".into(),
             "Backslash" => "\\".into(),
             "None" | "" => return None,
-            p => p.strip_prefix("Key").or_else(|| p.strip_prefix("Digit")).or_else(|| p.strip_prefix("Arrow")).unwrap_or(p).to_lowercase(),
+            p => match by_place(p) {
+                Some((code, american)) => key_at(crate::keyboard_mac::made_by(code), american),
+                None => p.strip_prefix("Key").or_else(|| p.strip_prefix("Digit")).or_else(|| p.strip_prefix("Arrow")).unwrap_or(p).to_lowercase(),
+            },
         });
     }
     let keys = parts.join("+");
@@ -105,11 +108,103 @@ fn shortcut(spec: &str) -> Option<String> {
     crate::actions::key_known(&crate::actions::parse_shortcut(&keys).1).then_some(keys)
 }
 
+/// What the original Final Cut profiles call their own actions, and the command of
+/// Final Cut Pro each is (see `Source::own_key`). Our own reading of the names; left out
+/// where the name does not say which command it is.
+const OWN_NAMES: [(&str, &str); 26] = [
+    ("Next Edit", "NextEdit"),
+    ("Previous Edit", "PreviousEdit"),
+    ("Trim Start", "TrimStart"),
+    ("Trim End", "TrimEnd"),
+    ("Trim to Selection", "TrimSelection"),
+    ("Previous Keyframe", "PreviousKeyframe"),
+    ("Next Keyframe", "NextKeyframe"),
+    ("Lower Volume 1db", "VolumeDown"),
+    ("Raise Volume 1db", "VolumeUp"),
+    ("Select Left Audio Edge", "SelectLeftEdgeAudio"),
+    ("Select Right Audio Edge", "SelectRightEdgeAudio"),
+    ("Select Left Edge", "SelectLeftEdge"),
+    ("Select Right Edge", "SelectRightEdge"),
+    ("Select Left Video Edge", "SelectLeftEdgeVideo"),
+    ("Select Right Video Edge", "SelectRightEdgeVideo"),
+    ("Play Selection", "PlaySelected"),
+    ("Select L&R AUDIO Edit Edges", "SelectLeftRightEdgeAudio"),
+    ("Select L&R VIDEO Edit Edges", "SelectLeftRightEdgeVideo"),
+    ("Show More Filmstrip Frames", "ShowMoreFilmstripFrames"),
+    ("Roll Counterclockwise", "RollCounterclockwise"),
+    ("Roll Clockwise", "RollClockwise"),
+    ("Pos. Timecode Entry", "ShowTimecodeEntryPlusDelta"),
+    ("Neg. Timecode Entry", "ShowTimecodeEntryMinusDelta"),
+    ("Override Corrections", "ToggleOverrideConnections"),
+    ("Next Marker", "NextMarker"),
+    ("Previous Marker", "PreviousMarker"),
+];
+
+/// Dials of the original Final Cut profiles that are two keys of the original's own
+/// shortcut set, by their name: (the name, the command for a turn left, for a turn
+/// right). Our own reading of the names.
+const OWN_DIALS: [(&str, &str, &str); 6] = [
+    ("Volume", "VolumeDown", "VolumeUp"),
+    ("Select Edit", "PreviousEdit", "NextEdit"),
+    ("Zoom Timeline", "ZoomOut", "ZoomIn"),
+    ("Clip Height", "DecreaseThumbnailSize", "IncreaseThumbnailSize"),
+    ("Select KF", "PreviousKeyframe", "NextKeyframe"),
+    ("Nudge Marker", "NudgeMarkerLeft", "NudgeMarkerRight"),
+];
+
+/// A key the original names by its place on the keyboard, not by what it makes ("Oem2":
+/// the key right of the full stop): the key's number, and what an American keyboard
+/// has there. On a German keyboard "Oem2" and "Oem6" are the minus and the plus.
+fn by_place(name: &str) -> Option<(u16, &'static str)> {
+    Some(match name {
+        "Oem1" => (41, ";"),
+        "Oem2" => (44, "/"),
+        "Oem3" => (50, "`"),
+        "Oem4" => (33, "["),
+        "Oem5" => (42, "\\"),
+        "Oem6" => (30, "]"),
+        "Oem7" => (39, "'"),
+        "OemMinus" => (27, "-"),
+        "OemPlus" => (24, "="),
+        "OemComma" => (43, ","),
+        "OemPeriod" => (47, "."),
+        _ => return None,
+    })
+}
+
+/// The name of the key at a place: what the keyboard in use makes there (`made`), or
+/// what an American one does while that is not known. A plus is named, since "+" joins
+/// the parts of a shortcut.
+fn key_at(made: Option<char>, american: &str) -> String {
+    match made {
+        Some('+') => "plus".into(),
+        Some(c) => c.to_lowercase().to_string(),
+        None => american.into(),
+    }
+}
+
+/// The picture for a command of an original plug-in: one of CTnext's own symbols where
+/// it has one that fits (the original's pictures are its maker's and are not taken
+/// over), and whether it is drawn in white. Empty for none.
+fn symbol(raw: &str) -> (String, bool) {
+    let command = raw.strip_prefix("$FinalCutPro___").map(|c| c.strip_prefix("Shortcuts___").unwrap_or(c));
+    match command.and_then(crate::symbols::final_cut) {
+        Some(name) => (format!("tabler:{name}"), true),
+        None => (String::new(), false),
+    }
+}
+
 /// A name to read for a command that has none of its own: its last part, in words.
 /// "$FinalCutPro___Shortcuts___CopyAttributes" -> "Copy Attributes".
 fn words(raw: &str) -> String {
     let last = raw.rsplit("___").next().unwrap_or(raw).trim_start_matches(['$', '@', '#']);
     let last = last.rsplit(['.', '/']).next().unwrap_or(last);
+    // A code instead of a name (the long number some plug-ins give a command, or a part
+    // the file refers to but does not hold) says nothing in pieces: no name then.
+    let bare: String = last.chars().filter(|c| !"-_{} ".contains(*c)).collect();
+    if bare.len() >= 12 && bare.chars().all(|c| c.is_ascii_hexdigit()) {
+        return String::new();
+    }
     let mut out = String::new();
     let mut before = ' ';
     for c in last.chars().take(60) {
@@ -134,6 +229,38 @@ impl Source<'_> {
     fn workspace_page(&self, id: &str) -> Option<usize> {
         let ws = self.workspaces.get(Self::position(&self.workspaces, id)?)?;
         Self::position(&self.touches, ws.raw["touchPageNames"][0].as_str()?)
+    }
+
+    /// The group of a page: the name of the workspace that lists it under `list` (with
+    /// its mode in front when the profile has several modes). Empty for a page of none.
+    fn group_of(&self, page: &Part, list: &str, with_mode: bool) -> String {
+        let id = string(&page.raw, "name");
+        let Some(ws) = self.workspaces.iter().find(|w| w.raw[list].as_array().is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(id)))) else {
+            return String::new();
+        };
+        let name = ws.name.replace("\\n", " ");
+        // (a workspace without a name is still a group of its own)
+        let name = if name.trim().is_empty() { string(&ws.raw, "name").to_string() } else { name };
+        let name = if with_mode { format!("{} · {name}", ws.mode) } else { name };
+        name.chars().take(60).collect()
+    }
+
+    /// A key of the profile's own as an action (see `key_action`), with one thing more:
+    /// the original software put a shortcut set of its own in Final Cut, and the
+    /// profile's own keys are keys of that set (Command-Shift-P: volume up). In another
+    /// set those keys do nothing or something else. The profile says what it meant by
+    /// such a key, in the names of its own actions ("Raise Volume 1db"): where that is
+    /// a command of the app whose key is known, that key is pressed instead.
+    fn own_key(&self, spec: &str) -> Option<Action> {
+        let action = key_action(spec)?;
+        let Action::Shortcut { keys } = &action else { return Some(action) };
+        let meant = self.own.iter().take(1000).find_map(|o| {
+            let theirs = o.raw["actionParameters"]["parameters"]["keyboardKey"].as_str()?;
+            let command = OWN_NAMES.iter().find(|(name, _)| o.name.trim().eq_ignore_ascii_case(name))?.1;
+            (shortcut(theirs).as_ref() == Some(keys)).then_some(command)
+        });
+        let known = meant.and_then(|command| (self.app_keys)(&format!("$FinalCutPro___Shortcuts___{command}"), None));
+        Some(known.map_or(action, |keys| Action::Shortcut { keys }))
     }
 
     /// The workspace a key page belongs to.
@@ -162,9 +289,18 @@ impl Source<'_> {
                 Some(_) => "actionsRight",
                 None => "actionsReset",
             };
-            return match self.turns.iter().find(|t| !argument.is_empty() && string(&t.raw, "name") == argument) {
-                Some(t) => self.steps_of(t, side, depth),
-                None => unavailable(),
+            let Some(turn) = self.turns.iter().find(|t| !argument.is_empty() && string(&t.raw, "name") == argument) else { return unavailable() };
+            // a dial the original profiles are known to have, by its name: the two
+            // commands of the app it stands for, when their keys are known (its own
+            // keys are those of the original's shortcut set: see `own_key`)
+            let meant = OWN_DIALS
+                .iter()
+                .find(|(name, _, _)| turn.name.trim().eq_ignore_ascii_case(name))
+                .zip(direction)
+                .and_then(|((_, left, right), d)| (self.app_keys)(&format!("$FinalCutPro___Shortcuts___{}", if d < 0 { left } else { right }), None));
+            return match meant {
+                Some(keys) => Action::Shortcut { keys },
+                None => self.steps_of(turn, side, depth),
             };
         }
         if let Some(d) = direction {
@@ -213,7 +349,7 @@ impl Source<'_> {
             "@Macro" => self.macros.iter().find(|m| string(&m.raw, "name") == argument).map(|m| self.macro_steps(m, depth)),
             "@ProfileAction" => self.own.iter().find(|o| !argument.is_empty() && string(&o.raw, "name").ends_with(argument)).and_then(|o| {
                 let spec = o.raw["actionParameters"]["parameters"]["keyboardKey"].as_str()?;
-                key_action(spec).or_else(|| crate::lrc_layout::lone_modifier(spec).map(|key| Action::HoldKey { key: key.into() }))
+                self.own_key(spec).or_else(|| crate::lrc_layout::lone_modifier(spec).map(|key| Action::HoldKey { key: key.into() }))
             }),
             _ => None,
         };
@@ -241,6 +377,13 @@ impl Source<'_> {
                 let steps = [go, "$FinalCutPro___Shortcuts___SelectLeftEdge"].map(|raw| (self.app_keys)(raw, None).map(|keys| Action::Shortcut { keys }));
                 steps.into_iter().collect::<Option<Vec<_>>>().map(|steps| Action::Sequence { steps })
             }
+            // The plug-in's "Select Clip" dial: to the next or previous clip, and select
+            // the clip under the playhead (CTnext's reading of the name, as above).
+            ("$FinalCutPro___SelectClip", Some(d)) => {
+                let go = if d < 0 { "$FinalCutPro___Shortcuts___PreviousClip" } else { "$FinalCutPro___Shortcuts___NextClip" };
+                let steps = [go, "$FinalCutPro___Shortcuts___SelectClipAtPlayhead"].map(|raw| (self.app_keys)(raw, None).map(|keys| Action::Shortcut { keys }));
+                steps.into_iter().collect::<Option<Vec<_>>>().map(|steps| Action::Sequence { steps })
+            }
             _ => crate::finalcut::from_original(raw, direction)
                 .or_else(|| (self.app_keys)(raw, direction.map(i32::signum)).map(|keys| Action::Shortcut { keys })),
         }
@@ -260,8 +403,23 @@ impl Source<'_> {
         let inline = m.raw["actionEditorCommands"].as_array().cloned().unwrap_or_default();
         let mut steps = Vec::new();
         for a in m.raw[list].as_array().into_iter().flatten().filter_map(|a| a.as_str()).take(MAX_STEPS) {
-            let own_key = inline.iter().find(|c| string(c, "name") == a).and_then(|c| key_action(c["actionParameters"]["keyboardKey"].as_str()?));
-            match own_key.unwrap_or_else(|| self.command(a, None, depth + 1)) {
+            let own_key = inline.iter().find(|c| string(c, "name") == a).and_then(|c| self.own_key(c["actionParameters"]["keyboardKey"].as_str()?));
+            // A step of a dial's turn that is itself something to turn (the mouse wheel:
+            // "Zoom In/Out" is scrolling) goes the way the dial is turned; any other
+            // step is a press.
+            let way = match list {
+                "actionsLeft" => Some(-1),
+                "actionsRight" => Some(1),
+                _ => None,
+            };
+            let step = own_key.unwrap_or_else(|| match (self.command(a, None, depth + 1), way) {
+                (pressed, Some(way)) if open(&pressed) => match self.command(a, Some(way), depth + 1) {
+                    turned if open(&turned) => pressed,
+                    turned => turned,
+                },
+                (pressed, _) => pressed,
+            });
+            match step {
                 Action::None => {}
                 Action::Sequence { steps: inner } => steps.extend(inner),
                 step => steps.push(step),
@@ -314,15 +472,27 @@ impl Source<'_> {
             a if open(&a) => Action::None,
             a => a,
         };
-        KeyBinding { label: self.title(press), color: if open(&action) { UNAVAILABLE } else { color }, action, fn_action, ..Default::default() }
+        let (icon, icon_tint) = symbol(press);
+        KeyBinding {
+            label: self.title(press),
+            color: if open(&action) { UNAVAILABLE } else { color },
+            action,
+            fn_action,
+            icon,
+            icon_tint,
+            ..Default::default()
+        }
     }
 
     fn knob(&self, turn: &str, press: &str) -> KnobBinding {
+        let (icon, icon_tint) = symbol(if turn.is_empty() { press } else { turn });
         KnobBinding {
             label: if turn.is_empty() { self.title(press) } else { self.title(turn) },
             left: self.command(turn, Some(-1), 0),
             right: self.command(turn, Some(1), 0),
             press: self.command(press, None, 0),
+            icon,
+            icon_tint,
             ..Default::default()
         }
     }
@@ -395,7 +565,8 @@ impl Source<'_> {
                 ..Default::default()
             };
         }
-        WheelPage { name: w.name.replace("\\n", " "), layout, items, turn, colour_wheel: which.unwrap_or(0) as u8, ..Default::default() }
+        let group = self.group_of(w, "wheelPageNames", false);
+        WheelPage { name: w.name.replace("\\n", " "), layout, items, turn, colour_wheel: which.unwrap_or(0) as u8, group, ..Default::default() }
     }
 }
 
@@ -434,15 +605,298 @@ fn app_of(original: &Original) -> String {
     }
 }
 
+/// A key of a Final Cut profile that opens the colour inspector (`colour` is that
+/// shortcut) and goes to a page for one kind of correction: it makes Final Cut show
+/// that correction too. The original only changed the pages of the console, so the
+/// press seemed to do nothing in Final Cut, and the first turn of a dial had to switch.
+/// The kind is the one most dials of the page it goes to are on; without such dials,
+/// the one kind of correction the key page it goes to can add. No clear kind: none.
+fn show_corrections(profile: &mut Profile, colour: &str) {
+    let on_dials = |page: usize| -> Option<usize> {
+        let knobs = &profile.knob_pages.get(page)?.knobs;
+        let mut count = BTreeMap::new();
+        for action in knobs.iter().map(|k| &k.right) {
+            if let Action::FinalCut { control, .. } = action
+                && let Some(place) = crate::finalcut::place(control).filter(|p| !matches!(p, crate::finalcut::Place::Video { .. }))
+                && !crate::finalcut::is_command(control)
+            {
+                *count.entry(place.kind()).or_insert(0usize) += 1;
+            }
+        }
+        // (a page of wheel dials with one dial of another correction is a wheels page)
+        let most = count.values().copied().max()?;
+        let mut kinds = count.iter().filter(|(_, n)| **n == most).map(|(kind, _)| *kind);
+        kinds.next().filter(|_| kinds.next().is_none())
+    };
+    let on_keys = |page: usize| -> Option<usize> {
+        let mut kinds = profile.pages.get(page)?.keys.iter().filter_map(|k| match &k.action {
+            Action::FinalCut { control, .. } if control.starts_with("add_") => crate::finalcut::place(control).map(|p| p.kind()),
+            _ => None,
+        });
+        let first = kinds.next()?;
+        kinds.all(|k| k == first).then_some(first)
+    };
+    let mut found = Vec::new();
+    for (p, page) in profile.pages.iter().enumerate() {
+        for (k, key) in page.keys.iter().enumerate() {
+            let Action::Sequence { steps } = &key.action else { continue };
+            let Some(at) = steps.iter().position(|s| matches!(s, Action::Shortcut { keys } if keys == colour)) else { continue };
+            if steps.iter().any(|s| matches!(s, Action::FinalCut { .. })) {
+                continue;
+            }
+            let dials = steps.iter().rev().find_map(|s| if let Action::GotoKnobPage { page } = s { Some(*page) } else { None });
+            let keys = steps.iter().rev().find_map(|s| if let Action::GotoPage { page } = s { Some(*page) } else { None });
+            let kind = dials.and_then(on_dials).or_else(|| keys.and_then(on_keys));
+            if let Some(control) = kind.and_then(crate::finalcut::show_control) {
+                found.push((p, k, at + 1, control));
+            }
+        }
+    }
+    for (p, k, at, control) in found {
+        if let Action::Sequence { steps } = &mut profile.pages[p].keys[k].action {
+            steps.insert(at, Action::FinalCut { control: control.into(), step: 0 });
+        }
+    }
+}
+
+/// Dials for Final Cut's colour board. In the original a key to the colour board leads
+/// to dials that drag the mouse: you had to hold the pointer over a puck. CTnext can
+/// turn the pucks themselves, so such a key gets three pages of dials of its own, one
+/// per tab of the board (colour, saturation, exposure), each with the four pucks; the
+/// keys that switch the board's tab (`tabs`: their shortcuts) switch the dials along.
+/// Only where the key's dials did nothing in Final Cut, and only once.
+fn board_dials(profile: &mut Profile, tabs: &[Option<String>; 3]) {
+    const PAGES: [(&str, &str); 3] = [("Board Color", "color"), ("Board Saturation", "saturation"), ("Board Exposure", "exposure")];
+    const PUCKS: [(&str, &str); 4] = [("Global", "global"), ("Shadows", "shadows"), ("Midtones", "midtones"), ("Highlights", "highlights")];
+    if profile.knob_pages.iter().any(|p| p.name == PAGES[0].0) || profile.knob_pages.len() + PAGES.len() > MAX_PAGES {
+        return;
+    }
+    let plain = |page: usize| profile.knob_pages.get(page).is_some_and(|p| !p.knobs.iter().any(|k| matches!(k.right, Action::FinalCut { .. })));
+    // the keys that show the board and then go to dials that are not Final Cut's
+    let mut keys = Vec::new();
+    for (p, page) in profile.pages.iter().enumerate() {
+        for (k, key) in page.keys.iter().enumerate() {
+            let Action::Sequence { steps } = &key.action else { continue };
+            let shows = steps.iter().any(|s| matches!(s, Action::FinalCut { control, .. } if control == "show_board"));
+            let dials = steps.iter().position(|s| matches!(s, Action::GotoKnobPage { page } if plain(*page)));
+            if let (true, Some(step)) = (shows, dials) {
+                let to = steps.iter().rev().find_map(|s| if let Action::GotoPage { page } = s { Some(*page) } else { None });
+                keys.push((p, k, step, to));
+            }
+        }
+    }
+    let Some((_, _, step, _)) = keys.first().copied() else { return };
+    // (in the group of the dials they take the place of)
+    let group = match &profile.pages[keys[0].0].keys[keys[0].1].action {
+        Action::Sequence { steps } => match steps.get(step) {
+            Some(Action::GotoKnobPage { page }) => profile.knob_pages.get(*page).map(|p| p.group.clone()).unwrap_or_default(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    let first = profile.knob_pages.len();
+    for (name, tab) in PAGES {
+        let mut page = Page::empty(name, PALETTE[1]);
+        page.group = group.clone();
+        for (k, (label, puck)) in PUCKS.iter().enumerate() {
+            let control = format!("board_{tab}_{puck}");
+            page.knobs[k] = KnobBinding {
+                label: (*label).into(),
+                left: Action::FinalCut { control: control.clone(), step: -1 },
+                right: Action::FinalCut { control: control.clone(), step: 1 },
+                press: Action::FinalCut { control, step: 0 },
+                ..Default::default()
+            };
+        }
+        if tab == "color" {
+            // (the colour tab has a second thing to turn per puck: the two dials left
+            // over are the angle of the whole picture's puck and of the midtones)
+            for (k, (label, puck)) in [(4, ("Global angle", "global")), (5, ("Midtones angle", "midtones"))] {
+                let control = format!("board_angle_{puck}");
+                page.knobs[k] = KnobBinding {
+                    label: label.into(),
+                    left: Action::FinalCut { control: control.clone(), step: -1 },
+                    right: Action::FinalCut { control: control.clone(), step: 1 },
+                    press: Action::FinalCut { control, step: 0 },
+                    ..Default::default()
+                };
+            }
+        }
+        profile.knob_pages.push(page);
+    }
+    let mut board_pages = std::collections::BTreeSet::new();
+    for (p, k, step, to) in keys {
+        if let Action::Sequence { steps } = &mut profile.pages[p].keys[k].action {
+            steps[step] = Action::GotoKnobPage { page: first };
+        }
+        board_pages.extend(to);
+    }
+    // on the key pages those keys lead to: a key that switches the board's tab brings
+    // the dials of that tab
+    for page in board_pages {
+        let Some(page) = profile.pages.get_mut(page) else { continue };
+        for key in &mut page.keys {
+            let tab = match &key.action {
+                Action::Shortcut { keys } => tabs.iter().position(|t| t.as_ref() == Some(keys)),
+                _ => None,
+            };
+            if let Some(tab) = tab {
+                key.action = Action::Sequence { steps: vec![key.action.clone(), Action::GotoKnobPage { page: first + tab }] };
+            }
+        }
+    }
+}
+
+/// A key that brings the dials of one colour wheel ("Wheels Shadows") also puts that
+/// colour wheel on the wheel's screen. In the original the wheel page was changed by
+/// hand; without this the wheel pages of the shadows, midtones and highlights could
+/// not be reached at all.
+fn wheels_for_dials(profile: &mut Profile) {
+    const RANGES: [&str; 4] = ["global_", "shadows_", "midtones_", "highlights_"];
+    let wheel_of = |page: usize| -> Option<usize> {
+        let mut count = [0usize; 4];
+        for knob in &profile.knob_pages.get(page)?.knobs {
+            if let Action::FinalCut { control, .. } = &knob.right
+                && let Some(range) = RANGES.iter().position(|r| control.starts_with(r))
+            {
+                count[range] += 1;
+            }
+        }
+        let most = *count.iter().max()?;
+        let mut ranges = (0..4).filter(|r| most > 0 && count[*r] == most);
+        let range = ranges.next().filter(|_| ranges.next().is_none())?;
+        profile.wheel_pages.iter().position(|w| w.layout == WheelLayout::Colour && usize::from(w.colour_wheel) == range)
+    };
+    let mut found = Vec::new();
+    for (p, page) in profile.pages.iter().enumerate() {
+        for (k, key) in page.keys.iter().enumerate() {
+            let Action::Sequence { steps } = &key.action else { continue };
+            if !steps.iter().any(|s| matches!(s, Action::FinalCut { control, .. } if control == "show_wheels"))
+                || steps.iter().any(|s| matches!(s, Action::GotoWheelPage { .. }))
+            {
+                continue;
+            }
+            let dials = steps.iter().rev().find_map(|s| if let Action::GotoKnobPage { page } = s { Some(*page) } else { None });
+            if let Some(wheel) = dials.and_then(wheel_of) {
+                found.push((p, k, wheel));
+            }
+        }
+    }
+    for (p, k, wheel) in found {
+        if let Action::Sequence { steps } = &mut profile.pages[p].keys[k].action {
+            steps.push(Action::GotoWheelPage { page: wheel });
+        }
+    }
+}
+
+/// Dials for Final Cut's curves. The original has a key page for them with only keys
+/// that add a curves correction: nothing shows in Final Cut when you go there and there
+/// is nothing to turn. CTnext can move the ends of the curves, so that page gets three
+/// pages of dials (the dark ends and the light ends of the colour curves, and the ends
+/// of three of the hue/saturation curves) with a key for each on the page's free keys,
+/// and the key that leads to the page shows the colour curves. Only once.
+fn curve_dials(profile: &mut Profile) {
+    const CURVES: [(&str, &str); 4] = [("Luma", "luma"), ("Red", "red"), ("Green", "green"), ("Blue", "blue")];
+    const HUESAT: [(&str, &str); 6] = [
+        ("Luma vs Sat start", "luma_sat_low"),
+        ("Luma vs Sat end", "luma_sat_high"),
+        ("Sat vs Sat start", "sat_sat_low"),
+        ("Sat vs Sat end", "sat_sat_high"),
+        ("Orange vs Sat start", "orange_sat_low"),
+        ("Orange vs Sat end", "orange_sat_high"),
+    ];
+    const NAMES: [&str; 3] = ["Curves Dark", "Curves Light", "Hue/Sat Curves"];
+    if profile.knob_pages.iter().any(|p| p.name == NAMES[0]) || profile.knob_pages.len() + NAMES.len() > MAX_PAGES {
+        return;
+    }
+    // the key page of the curves: the one that can add a curves correction
+    let adds = |page: &Page, control: &str| page.keys.iter().any(|k| matches!(&k.action, Action::FinalCut { control: c, .. } if c == control));
+    let Some(curves_page) = profile.pages.iter().position(|p| adds(p, "add_curves")) else { return };
+    let dial = |label: &str, control: String| KnobBinding {
+        label: label.into(),
+        left: Action::FinalCut { control: control.clone(), step: -1 },
+        right: Action::FinalCut { control: control.clone(), step: 1 },
+        press: Action::FinalCut { control, step: 0 },
+        ..Default::default()
+    };
+    let first = profile.knob_pages.len();
+    let group = profile.pages[curves_page].group.clone();
+    for (n, name) in NAMES.iter().enumerate() {
+        let mut page = Page::empty(name, PALETTE[1]);
+        page.group = group.clone();
+        match n {
+            0 | 1 => {
+                for (k, (label, curve)) in CURVES.iter().enumerate() {
+                    page.knobs[k] = dial(label, format!("curve_{curve}_{}", if n == 0 { "low" } else { "high" }));
+                }
+            }
+            _ => {
+                for (k, (label, control)) in HUESAT.iter().enumerate() {
+                    page.knobs[k] = dial(label, format!("huesat_{control}"));
+                }
+            }
+        }
+        profile.knob_pages.push(page);
+    }
+    let go = |show: &str, page: usize| Action::Sequence { steps: vec![Action::FinalCut { control: show.into(), step: 0 }, Action::GotoKnobPage { page }] };
+    // on the page's free keys (not the first, where the original has its way back)
+    let color = profile.pages[curves_page].keys.iter().map(|k| k.color).find(|c| *c != UNAVAILABLE).unwrap_or(PALETTE[1]);
+    let new = [("Curves Dark", go("show_curves", first)), ("Curves Light", go("show_curves", first + 1)), ("Hue/Sat Curves", go("show_huesat", first + 2))];
+    let mut free = profile.pages[curves_page].keys.iter_mut().skip(1).filter(|k| k.action == Action::None);
+    for (label, action) in new {
+        if let Some(key) = free.next() {
+            *key = KeyBinding { label: label.into(), color, action, ..Default::default() };
+        }
+    }
+    // the keys that lead to that page show the colour curves and bring their dials
+    for page in &mut profile.pages {
+        for key in &mut page.keys {
+            let Action::Sequence { steps } = &mut key.action else { continue };
+            let Some(at) = steps.iter().position(|s| *s == Action::GotoPage { page: curves_page }) else { continue };
+            if steps.iter().any(|s| matches!(s, Action::FinalCut { .. })) {
+                continue;
+            }
+            steps.retain(|s| !matches!(s, Action::GotoKnobPage { .. }));
+            let at = at.min(steps.len());
+            steps.insert(at, Action::FinalCut { control: "show_curves".into(), step: 0 });
+            steps.push(Action::GotoKnobPage { page: first });
+        }
+    }
+}
+
+/// `show_corrections` for a profile that is in the settings already, with the key the
+/// shortcut set CTnext made has for the colour inspector, or Final Cut's standard one.
+pub fn show_final_cut_corrections(profile: &mut Profile) {
+    let keys = final_cut_keys(&[], &crate::finalcut_set::kept_here());
+    let colour = keys.get("GoToColorBoard").cloned().unwrap_or_else(|| "cmd+6".into());
+    show_corrections(profile, &colour);
+}
+
 /// The CTnext profile of an original profile. `app_keys` gives the shortcut of a command
 /// of the app's own plug-in where that is known (see `final_cut_keys`).
 pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) -> Option<String>) -> Made {
     let of = |kind: &str, most: usize| -> Vec<&Part> { original.parts.iter().filter(|p| p.kind == kind).take(most).collect() };
+    // The pages in the order of the original's workspaces, the one its Home button goes
+    // to first (the original starts there, and so does a CTnext profile: on its first
+    // page), and inside a workspace in the workspace's own order. In the file they are
+    // in the order they were made. Pages of no workspace come last.
+    let mut workspaces = of("Werkruimten", MAX_PAGES);
+    workspaces.sort_by_key(|w| original.home.is_empty() || string(&w.raw, "name") != original.home);
+    fn in_order<'a>(workspaces: &[&Part], pages: Vec<&'a Part>, list: &str) -> Vec<&'a Part> {
+        let ids = workspaces.iter().flat_map(|w| w.raw[list].as_array().into_iter().flatten().take(MAX_PAGES)).filter_map(|v| v.as_str());
+        let mut out: Vec<&Part> = Vec::new();
+        for page in ids.filter_map(|id| pages.iter().find(|p| string(&p.raw, "name") == id)).chain(pages.iter()) {
+            if !out.iter().any(|o| std::ptr::eq(*o, *page)) {
+                out.push(page);
+            }
+        }
+        out
+    }
     let s = Source {
-        touches: of("Schermtoetsen", MAX_PAGES),
-        knobs: of("Draaiknoppen", MAX_PAGES),
+        touches: in_order(&workspaces, of("Schermtoetsen", MAX_PAGES), "touchPageNames"),
+        knobs: in_order(&workspaces, of("Draaiknoppen", MAX_PAGES), "encoderPageNames"),
         wheels: of("Wiel", MAX_PAGES),
-        workspaces: of("Werkruimten", MAX_PAGES),
+        workspaces,
         macros: of("Macro", 1000),
         turns: of("Draaimacro", 1000),
         work: std::cell::Cell::new(MAX_WORK),
@@ -467,6 +921,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
     for (i, touch) in s.touches.iter().enumerate() {
         let color = PALETTE[i % PALETTE.len()];
         let mut page = Page::empty(&page_name(touch, i, t!("Page")), color);
+        page.group = s.group_of(touch, "touchPageNames", modes > 1);
         for (k, c) in touch.raw["controls"].as_array().into_iter().flatten().take(12).enumerate() {
             page.keys[k] = s.key(string(c, "pressAction"), string(c, "fnPressAction"), color);
         }
@@ -487,6 +942,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         .enumerate()
         .map(|(i, src)| {
             let mut page = Page::empty(&page_name(src, i, t!("Knobs")), PALETTE[1]);
+            page.group = s.group_of(src, "encoderPageNames", modes > 1);
             for (k, c) in src.raw["controls"].as_array().into_iter().flatten().take(6).enumerate() {
                 page.knobs[k] = s.knob(string(c, "rotateAction"), string(c, "pressAction"));
             }
@@ -550,6 +1006,13 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         a if open(a) => unfilled += 1,
         _ => working += 1,
     };
+    if let Some(colour) = app_keys("$FinalCutPro___Shortcuts___GoToColorBoard", None) {
+        show_corrections(&mut profile, &colour);
+        let tabs = ["Color", "Saturation", "Exposure"].map(|tab| app_keys(&format!("$FinalCutPro___Shortcuts___ColorBoard-SwitchTo{tab}Tab"), None));
+        board_dials(&mut profile, &tabs);
+        curve_dials(&mut profile);
+        wheels_for_dials(&mut profile);
+    }
     for p in profile.pages.iter().chain(profile.knob_pages.iter()) {
         p.keys.iter().for_each(|k| [&k.action, &k.fn_action].into_iter().for_each(&mut count));
         // (turning left and right is one thing to the person)
@@ -699,9 +1162,63 @@ pub fn final_cut_shortcut(keys: &BTreeMap<String, String>, raw: &str, direction:
     })
 }
 
+/// The keys of the commands of the app an original profile is for, as found on this
+/// Mac: Final Cut Pro's and Capture One's. Empty for any other app.
+pub fn app_keys(plugin: &str, apps: &[String]) -> BTreeMap<String, String> {
+    match plugin {
+        "FinalCutPro" => final_cut_keys(apps, &crate::finalcut_set::kept_here()),
+        "CaptureOne" => crate::captureone::keys_in(&crate::captureone::folder_here()),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// The shortcut for a command of an original plug-in, with the keys of `app_keys`.
+pub fn app_shortcut(plugin: &str, keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
+    match plugin {
+        "CaptureOne" => crate::captureone::shortcut(keys, raw, direction),
+        _ => final_cut_shortcut(keys, raw, direction),
+    }
+}
+
 /// Commands of Final Cut Pro without a key of their own that do the same as another
 /// command: (the command, the one with a key).
 const SAME_AS: [(&str, &str); 2] = [("NextClip", "Down"), ("PreviousClip", "Up")];
+
+/// `ctnext --import-original <file>`: takes over an original profile of another app than
+/// Lightroom into the settings, in place of the profile of the same name for the same
+/// app when there is one (as the window does after asking). For when CTnext is not
+/// running: a running CTnext would write its own settings over it.
+pub fn import_into_settings(file: &std::path::Path) -> String {
+    let original = match crate::lp5::read(file) {
+        Ok(o) => o,
+        Err(e) => return format!("Not read: {e}\n"),
+    };
+    if original.plugin.eq_ignore_ascii_case("Lightroom") {
+        return "A Lightroom profile is taken over in the window (File → Import Original Loupedeck Profile…)\n".into();
+    }
+    let apps: Vec<String> = crate::catalog::list_apps().into_iter().map(|a| a.path).collect();
+    let keys = app_keys(&original.plugin, &apps);
+    let made = profile_from(&original, &|raw, direction| app_shortcut(&original.plugin, &keys, raw, direction));
+    let mut settings = crate::config::Config::load();
+    if settings.load_problem.is_some() || settings.save_blocked {
+        return "The settings could not be read: nothing was changed\n".into();
+    }
+    let (name, working, open) = (made.profile.name.clone(), made.working, made.open);
+    let how = match settings.profiles.iter().position(|p| p.name == made.profile.name && p.app == made.profile.app) {
+        Some(at) => {
+            settings.profiles[at] = made.profile;
+            "replaced the earlier one"
+        }
+        None => {
+            crate::config::add_profiles(&mut settings.profiles, vec![made.profile]);
+            "added"
+        }
+    };
+    match settings.save() {
+        Ok(()) => format!("Profile \"{name}\" {how}: {working} actions work, {open} came in by name only\n"),
+        Err(e) => format!("Not saved: {e}\n"),
+    }
+}
 
 /// `ctnext --import-check <file>`: what `profile_from` makes of a file, in words: the
 /// pages, how many actions work, and the commands that came in by name only.
@@ -712,8 +1229,8 @@ pub fn check(file: &std::path::Path) -> String {
         Err(e) => return format!("Not read: {e}\n"),
     };
     let apps: Vec<String> = crate::catalog::list_apps().into_iter().map(|a| a.path).collect();
-    let keys = if original.plugin == "FinalCutPro" { final_cut_keys(&apps, &crate::finalcut_set::kept_here()) } else { BTreeMap::new() };
-    let made = profile_from(&original, &|raw, direction| final_cut_shortcut(&keys, raw, direction));
+    let keys = app_keys(&original.plugin, &apps);
+    let made = profile_from(&original, &|raw, direction| app_shortcut(&original.plugin, &keys, raw, direction));
     let p = &made.profile;
     let mut out = String::new();
     let _ = writeln!(out, "Profile \"{}\" (plug-in {}, app in the file \"{}\"), for app: \"{}\"", p.name, original.plugin, original.app, p.app);
@@ -812,37 +1329,55 @@ mod tests {
         let made = profile_from(&sample(), &no_keys);
         let p = &made.profile;
         assert_eq!(p.name, "My edit");
-        assert_eq!(p.pages.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Basics", "Tools", "Colour"]);
-        assert_eq!(p.knob_pages.len(), 2);
+        // the pages by workspace, the one the Home button goes to first (the file has
+        // them as they were made: Basics, Tools, Colour), and each in its group
+        assert_eq!(p.pages.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Colour", "Basics", "Tools"]);
+        assert_eq!(p.pages.iter().map(|x| x.group.as_str()).collect::<Vec<_>>(), ["Colour", "Editing", "Editing"]);
+        assert_eq!(
+            p.knob_pages.iter().map(|x| (x.name.as_str(), x.group.as_str())).collect::<Vec<_>>(),
+            [("Colour dials", "Colour"), ("Edit dials", "Editing")]
+        );
         assert_eq!(p.wheel_pages.len(), 2);
+        let (colour, basics, tools) = (at(&p.pages, "Colour"), at(&p.pages, "Basics"), at(&p.pages, "Tools"));
         // a key that went to another page goes to that page, and is named after it
-        assert_eq!(p.pages[0].keys[0].action, Action::GotoPage { page: 1 });
-        assert_eq!(p.pages[0].keys[0].label, "Tools");
+        assert_eq!(p.pages[basics].keys[0].action, Action::GotoPage { page: tools });
+        assert_eq!(p.pages[basics].keys[0].label, "Tools");
         // a workspace: its first key page, which brings its own knobs and wheel
-        assert_eq!(p.pages[0].keys[1].action, Action::GotoPage { page: 2 });
-        assert_eq!(p.default_knobs(2), 1);
-        assert_eq!(p.default_wheel(2), Some(1));
-        assert_eq!(p.default_knobs(1), 0);
+        assert_eq!(p.pages[basics].keys[1].action, Action::GotoPage { page: colour });
+        assert_eq!(p.default_knobs(colour), at(&p.knob_pages, "Colour dials"));
+        assert_eq!(p.default_wheel(colour), Some(1));
+        assert_eq!(p.default_knobs(tools), at(&p.knob_pages, "Edit dials"));
         // the round button of the original, with the workspace's name
-        assert_eq!(p.round[0].action, Action::GotoPage { page: 2 });
+        assert_eq!(p.round[0].action, Action::GotoPage { page: colour });
         assert_eq!(p.round[0].label, "Colour");
+    }
+
+    /// Where the page with this name is in a list of pages.
+    fn at(pages: &[Page], name: &str) -> usize {
+        pages.iter().position(|p| p.name == name).unwrap_or_else(|| panic!("no page {name}"))
     }
 
     #[test]
     fn the_home_button_goes_to_the_workspace_the_original_calls_home() {
         let home = |p: &Profile| p.square.iter().find(|k| k.fn_action == Action::MainProfile).map(|k| k.action.clone());
-        // the sample's home is its second workspace, whose first key page is the third
-        assert_eq!(home(&profile_from(&sample(), &no_keys).profile), Some(Action::GotoPage { page: 2 }));
+        // the sample's home is its second workspace: the Home button goes to its key
+        // page, which is also the page the profile starts on (the first)
+        let made = profile_from(&sample(), &no_keys).profile;
+        assert_eq!(home(&made), Some(Action::GotoPage { page: at(&made.pages, "Colour") }));
+        assert_eq!(at(&made.pages, "Colour"), 0);
         // a home that is not in the file leaves the button as on a new profile
         let mut lost = sample();
         lost.home = "NOWHERE".into();
-        assert_eq!(home(&profile_from(&lost, &no_keys).profile), home(&Profile::general()));
+        let made = profile_from(&lost, &no_keys).profile;
+        assert_eq!(home(&made), home(&Profile::general()));
+        // and the pages then go by the order of the workspaces alone
+        assert_eq!(made.pages.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Basics", "Tools", "Colour"]);
     }
 
     #[test]
     fn own_shortcuts_and_macros_work_and_the_apps_commands_keep_their_name() {
         let made = profile_from(&sample(), &no_keys);
-        let keys = &made.profile.pages[0].keys;
+        let keys = &made.profile.pages[at(&made.profile.pages, "Basics")].keys;
         // the macro: its own key, the pause, and the macro it calls laid out in it; the
         // app's command in it stays, by name
         assert_eq!(
@@ -867,7 +1402,7 @@ mod tests {
         assert_eq!(keys[4].color, keys[2].color, "a macro with a step that cannot run is marked too");
         assert_eq!(keys[6].action, Action::None);
         // a knob: scrolling works, the app's own adjustment keeps its name
-        let knobs = &made.profile.knob_pages[0].knobs;
+        let knobs = &made.profile.knob_pages[at(&made.profile.knob_pages, "Edit dials")].knobs;
         assert!(matches!(knobs[0].left, Action::Scroll { .. }) && knobs[0].left != knobs[0].right);
         assert_eq!(knobs[1].right, Action::Unavailable { command: "$Editor___Zoom".into() });
         assert_eq!(knobs[1].label, "Zoom");
@@ -881,7 +1416,7 @@ mod tests {
         let keys = command_set_keys(&serde_json::json!({ "Paste": { "characterString": "v", "modifiers": "command" } }));
         let known = |raw: &str, _: Option<i32>| raw.strip_prefix("$Editor___Shortcuts___").and_then(|n| keys.get(n).cloned());
         let made = profile_from(&sample(), &known);
-        let key = &made.profile.pages[0].keys[4];
+        let key = &made.profile.pages[at(&made.profile.pages, "Basics")].keys[4];
         // (the Fn action of that key was the known one; its press action still is not)
         assert_eq!(key.fn_action, Action::Shortcut { keys: "cmd+v".into() });
         assert!(matches!(key.action, Action::Unavailable { .. }));
@@ -1050,6 +1585,279 @@ mod tests {
         keys.insert("NextClip".into(), "cmd+down".into());
         assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___NextClip", None).as_deref(), Some("cmd+down"));
         assert_eq!(final_cut_shortcut(&BTreeMap::new(), "$FinalCutPro___ExitFullscreen", None).as_deref(), Some("escape"));
+    }
+
+    #[test]
+    fn a_key_to_a_page_of_colour_dials_also_shows_that_correction_in_final_cut() {
+        let dial = |control: &str| KnobBinding { right: Action::FinalCut { control: control.into(), step: 1 }, ..Default::default() };
+        let go = |steps: Vec<Action>| KeyBinding { action: Action::Sequence { steps }, ..Default::default() };
+        let colour = || Action::Shortcut { keys: "cmd+6".into() };
+        let mut profile = Profile::general();
+        profile.knob_pages = vec![Page::empty("wheels", [0; 3]), Page::empty("mouse", [0; 3]), Page::empty("mixed", [0; 3])];
+        profile.knob_pages[0].knobs = vec![dial("temperature"), dial("adj_contrast"), dial("tint")];
+        profile.knob_pages[2].knobs = vec![dial("temperature"), dial("adj_contrast")];
+        profile.pages = vec![Page::empty("keys", [0; 3]), Page::empty("board", [0; 3]), Page::empty("curves", [0; 3])];
+        profile.pages[1].keys = vec![KeyBinding { action: Action::FinalCut { control: "add_board".into(), step: 0 }, ..Default::default() }];
+        profile.pages[2].keys =
+            ["add_curves", "add_huesat"].map(|c| KeyBinding { action: Action::FinalCut { control: c.into(), step: 0 }, ..Default::default() }).to_vec();
+        profile.pages[0].keys = vec![
+            go(vec![colour(), Action::GotoKnobPage { page: 0 }]),
+            go(vec![colour(), Action::GotoPage { page: 1 }, Action::GotoKnobPage { page: 1 }]),
+            go(vec![colour(), Action::GotoPage { page: 2 }, Action::GotoKnobPage { page: 1 }]),
+            go(vec![colour(), Action::GotoKnobPage { page: 2 }]),
+            go(vec![colour(), Action::GotoKnobPage { page: 99 }]),
+            go(vec![Action::Shortcut { keys: "cmd+7".into() }, Action::GotoKnobPage { page: 0 }]),
+        ];
+        let actions = |p: &Profile| p.pages[0].keys.iter().map(|k| k.action.clone()).collect::<Vec<_>>();
+        let before = actions(&profile);
+        show_corrections(&mut profile, "cmd+6");
+        let shown = |k: usize| match &profile.pages[0].keys[k].action {
+            Action::Sequence { steps } => steps.iter().find_map(|s| if let Action::FinalCut { control, .. } = s { Some(control.clone()) } else { None }),
+            _ => None,
+        };
+        // most dials on the wheels: the wheels; no dials of Final Cut: what the key page adds
+        assert_eq!(shown(0).as_deref(), Some("show_wheels"));
+        assert_eq!(shown(1).as_deref(), Some("show_board"));
+        // two kinds to add, as many dials of one kind as of another, a page that is not
+        // there, another shortcut: left as they were
+        assert_eq!(actions(&profile)[2..], before[2..]);
+        // and a second time changes nothing more
+        let once = actions(&profile);
+        show_corrections(&mut profile, "cmd+6");
+        assert_eq!(actions(&profile), once);
+    }
+
+    #[test]
+    fn a_key_to_the_colour_board_gets_dials_for_the_board_itself() {
+        let drag = KnobBinding { right: Action::Mouse { dx: 2, dy: 0, drag: true }, ..Default::default() };
+        let tab = |keys: &str| KeyBinding { action: Action::Shortcut { keys: keys.into() }, ..Default::default() };
+        let mut profile = Profile::general();
+        profile.knob_pages = vec![Page::empty("mouse", [0; 3])];
+        profile.knob_pages[0].knobs = vec![drag];
+        profile.knob_pages[0].group = "Color".into();
+        profile.pages = vec![Page::empty("keys", [0; 3]), Page::empty("board", [0; 3])];
+        profile.pages[0].keys = vec![KeyBinding {
+            action: Action::Sequence {
+                steps: vec![Action::FinalCut { control: "show_board".into(), step: 0 }, Action::GotoPage { page: 1 }, Action::GotoKnobPage { page: 0 }],
+            },
+            ..Default::default()
+        }];
+        profile.pages[1].keys = vec![tab("cmd+ctrl+c"), tab("cmd+ctrl+s"), tab("cmd+ctrl+e"), tab("cmd+x")];
+        let tabs = [Some("cmd+ctrl+c".to_string()), Some("cmd+ctrl+s".to_string()), None];
+        board_dials(&mut profile, &tabs);
+        // three pages of dials came, in the group of the ones they stand in for, and
+        // every dial is one of Final Cut's colour board
+        assert_eq!(profile.knob_pages.len(), 4);
+        for page in &profile.knob_pages[1..] {
+            assert_eq!(page.group, "Color");
+            let on_board = |a: &Action| matches!(a, Action::FinalCut { control, .. } if matches!(crate::finalcut::place(control), Some(crate::finalcut::Place::Board { .. })));
+            assert!(page.knobs.iter().filter(|k| k.right != Action::None).count() >= 4);
+            assert!(
+                page.knobs
+                    .iter()
+                    .filter(|k| k.right != Action::None)
+                    .all(|k| on_board(&k.left) && on_board(&k.right) && on_board(&k.press) && k.left != k.right)
+            );
+        }
+        // the key goes to the first of them, and a key that switches tab to its own
+        let goes = |a: &Action| match a {
+            Action::Sequence { steps } => steps.iter().rev().find_map(|s| if let Action::GotoKnobPage { page } = s { Some(*page) } else { None }),
+            _ => None,
+        };
+        assert_eq!(goes(&profile.pages[0].keys[0].action), Some(1));
+        assert_eq!(goes(&profile.pages[1].keys[1].action), Some(2));
+        // a tab whose key is not known, and another key, stay as they were
+        assert_eq!(profile.pages[1].keys[2].action, Action::Shortcut { keys: "cmd+ctrl+e".into() });
+        assert_eq!(profile.pages[1].keys[3].action, Action::Shortcut { keys: "cmd+x".into() });
+        // a second time adds nothing
+        board_dials(&mut profile, &tabs);
+        assert_eq!(profile.knob_pages.len(), 4);
+    }
+
+    #[test]
+    fn the_page_of_the_curves_gets_dials_and_keys_for_them() {
+        let key = |action: Action| KeyBinding { action, ..Default::default() };
+        let mut profile = Profile::general();
+        profile.knob_pages = vec![Page::empty("mouse", [0; 3])];
+        profile.pages = vec![Page::empty("keys", [0; 3]), Page::empty("curves", [0; 3])];
+        profile.pages[1].group = "Color".into();
+        profile.pages[1].keys[0] = key(Action::Back);
+        profile.pages[1].keys[8] = key(Action::FinalCut { control: "add_curves".into(), step: 0 });
+        profile.pages[0].keys[0] =
+            key(Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+6".into() }, Action::GotoPage { page: 1 }, Action::GotoKnobPage { page: 0 }] });
+        profile.pages[0].keys[1] = key(Action::Sequence { steps: vec![Action::GotoPage { page: 0 }] });
+        let other = profile.pages[0].keys[1].action.clone();
+        curve_dials(&mut profile);
+        // three pages of dials in the page's group, every dial on an end of a curve
+        assert_eq!(profile.knob_pages.len(), 4);
+        let on_curve =
+            |a: &Action| matches!(a, Action::FinalCut { control, .. } if matches!(crate::finalcut::place(control), Some(crate::finalcut::Place::Curve { .. })));
+        for page in &profile.knob_pages[1..] {
+            assert_eq!(page.group, "Color");
+            let used: Vec<_> = page.knobs.iter().filter(|k| k.right != Action::None).collect();
+            assert!(used.len() >= 4 && used.iter().all(|k| on_curve(&k.left) && on_curve(&k.right) && on_curve(&k.press) && k.left != k.right));
+        }
+        // the key to the page shows the curves and brings their dials, not the old ones
+        let Action::Sequence { steps } = &profile.pages[0].keys[0].action else { panic!() };
+        assert!(steps.contains(&Action::FinalCut { control: "show_curves".into(), step: 0 }));
+        assert_eq!(steps.iter().filter_map(|s| if let Action::GotoKnobPage { page } = s { Some(*page) } else { None }).collect::<Vec<_>>(), [1]);
+        assert_eq!(profile.pages[0].keys[1].action, other);
+        // three free keys of the page lead to the three pages of dials; the first key
+        // and the key that was there stay
+        let leads: Vec<usize> = profile.pages[1]
+            .keys
+            .iter()
+            .filter_map(|k| match &k.action {
+                Action::Sequence { steps } => steps.iter().find_map(|s| if let Action::GotoKnobPage { page } = s { Some(*page) } else { None }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(leads, [1, 2, 3]);
+        assert_eq!(profile.pages[1].keys[0].action, Action::Back);
+        assert_eq!(profile.pages[1].keys[8].action, Action::FinalCut { control: "add_curves".into(), step: 0 });
+        // a second time, and a profile without such a page: nothing more
+        let before = profile.knob_pages.len();
+        curve_dials(&mut profile);
+        assert_eq!(profile.knob_pages.len(), before);
+        let mut plain = Profile::general();
+        let pages = plain.knob_pages.len();
+        curve_dials(&mut plain);
+        assert_eq!(plain.knob_pages.len(), pages);
+    }
+
+    #[test]
+    fn a_key_of_the_originals_own_shortcut_set_becomes_the_key_of_the_command_it_meant() {
+        // (the original's set has volume up on Command-Shift-P; the profile names it)
+        let info = r#"{"displayName":"FCP","nativePluginName":"FinalCutPro",
+            "layout":{"layoutModes":[{"modeName":"Main",
+              "touchPages":[{"name":"T1","displayName":"Keys","controls":[
+                 {"pressAction":"$@Generic___@ProfileAction___UP","fnPressAction":""},
+                 {"pressAction":"$@Generic___@ProfileAction___OTHER","fnPressAction":""}]}],
+              "encoderPages":[{"name":"E1","displayName":"Dials","controls":[{"rotateAction":"$@Generic___@MacroAdjustment___VOL","pressAction":""}]}],
+              "wheelPages":[],"workspaces":[]}],"roundPage":null,"squarePage":null},
+            "macroAdjustments":[{"name":"VOL","displayName":"Volume","actionsLeft":["L"],"actionsRight":["R"],"actionsReset":[],
+               "actionEditorCommands":[{"name":"L","actionParameters":{"keyboardKey":"ControlOrCommand+Shift+KeyE___1___x___"}},{"name":"R","actionParameters":{"keyboardKey":"ControlOrCommand+Shift+KeyP___1___x___"}}]}],
+            "profileActions":[
+               {"name":"$@Generic___@ProfileAction___UP","displayName":"Raise Volume 1db","actionParameters":{"parameters":{"keyboardKey":"ControlOrCommand+Shift+KeyP___1___x___"}}},
+               {"name":"$@Generic___@ProfileAction___DOWN","displayName":"Lower Volume 1db","actionParameters":{"parameters":{"keyboardKey":"ControlOrCommand+Shift+KeyE___1___x___"}}},
+               {"name":"$@Generic___@ProfileAction___OTHER","displayName":"Something of mine","actionParameters":{"parameters":{"keyboardKey":"ControlOrCommand+Shift+KeyQ___1___x___"}}}]}"#;
+        let original = crate::lp5::from_profile_info(info).unwrap();
+        let keys = command_set_keys(&serde_json::json!({
+            "VolumeUp": { "characterString": "=", "modifiers": "control" },
+            "VolumeDown": { "characterString": "-", "modifiers": "control" },
+        }));
+        let made = profile_from(&original, &|raw, direction| final_cut_shortcut(&keys, raw, direction)).profile;
+        // the dial and the key press the keys Final Cut has for volume down and up
+        let dial = &made.knob_pages[0].knobs[0];
+        assert_eq!((&dial.left, &dial.right), (&Action::Shortcut { keys: keys["VolumeDown"].clone() }, &Action::Shortcut { keys: keys["VolumeUp"].clone() }));
+        assert_eq!(made.pages[0].keys[0].action, Action::Shortcut { keys: keys["VolumeUp"].clone() });
+        // a dial known by its name alone, as an older file has it (keys, no names)
+        let older = info.replace("Raise Volume 1db", "A").replace("Lower Volume 1db", "B");
+        let made_older = profile_from(&crate::lp5::from_profile_info(&older).unwrap(), &|raw, direction| final_cut_shortcut(&keys, raw, direction)).profile;
+        assert_eq!(made_older.knob_pages[0].knobs[0].right, Action::Shortcut { keys: keys["VolumeUp"].clone() });
+        assert_eq!(made_older.pages[0].keys[0].action, Action::Shortcut { keys: "cmd+shift+p".into() });
+        // an action of the person's own under another name keeps its own key, and so
+        // does everything when the command's key is not known
+        assert_eq!(made.pages[0].keys[1].action, Action::Shortcut { keys: "cmd+shift+q".into() });
+        let without = profile_from(&original, &no_keys).profile;
+        assert_eq!(without.pages[0].keys[0].action, Action::Shortcut { keys: "cmd+shift+p".into() });
+    }
+
+    #[test]
+    fn a_key_to_the_dials_of_one_colour_wheel_puts_that_wheel_on_the_wheels_screen() {
+        let dial = |control: &str| KnobBinding { right: Action::FinalCut { control: control.into(), step: 1 }, ..Default::default() };
+        let colour = |which: u8| WheelPage { layout: WheelLayout::Colour, colour_wheel: which, ..Default::default() };
+        let key = |page: usize| KeyBinding {
+            action: Action::Sequence { steps: vec![Action::FinalCut { control: "show_wheels".into(), step: 0 }, Action::GotoKnobPage { page }] },
+            ..Default::default()
+        };
+        let mut profile = Profile::general();
+        profile.wheel_pages = vec![WheelPage::default(), colour(0), colour(1), colour(1)];
+        profile.knob_pages = vec![Page::empty("shadows", [0; 3]), Page::empty("mixed", [0; 3]), Page::empty("general", [0; 3])];
+        profile.knob_pages[0].knobs = vec![dial("shadows_saturation"), dial("shadows_red"), dial("temperature")];
+        profile.knob_pages[1].knobs = vec![dial("shadows_saturation"), dial("midtones_red")];
+        profile.knob_pages[2].knobs = vec![dial("temperature"), dial("global_saturation")];
+        profile.pages = vec![Page::empty("keys", [0; 3])];
+        profile.pages[0].keys = vec![key(0), key(1), key(2), key(9)];
+        wheels_for_dials(&mut profile);
+        let wheel = |k: usize| match &profile.pages[0].keys[k].action {
+            Action::Sequence { steps } => steps.iter().find_map(|s| if let Action::GotoWheelPage { page } = s { Some(*page) } else { None }),
+            _ => None,
+        };
+        // the first colour wheel page of that wheel; none where the dials are of two
+        // wheels, or the page is not there
+        assert_eq!([wheel(0), wheel(1), wheel(2), wheel(3)], [Some(2), None, Some(1), None]);
+        // a second time adds nothing
+        let before = profile.pages[0].keys[0].action.clone();
+        wheels_for_dials(&mut profile);
+        assert_eq!(profile.pages[0].keys[0].action, before);
+    }
+
+    #[test]
+    fn a_dial_of_the_profiles_own_that_scrolls_scrolls_the_way_it_is_turned() {
+        // (from the original Capture One profile: "Zoom In/Out" is the mouse wheel)
+        let info = r#"{"displayName":"P","nativePluginName":"Editor","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[]}],
+            "encoderPages":[{"name":"E","displayName":"E","controls":[{"rotateAction":"$@Generic___@MacroAdjustment___ZOOM","pressAction":""},
+                                                                      {"rotateAction":"$@Generic___@MacroAdjustment___OTHER","pressAction":""}]}],
+            "wheelPages":[],"workspaces":[]}]},
+            "macroAdjustments":[{"name":"ZOOM","displayName":"Zoom In/Out","actionsLeft":["$@generic___@MouseWheel"],"actionsRight":["$@generic___@MouseWheel"],"actionsReset":[]},
+                                {"name":"OTHER","displayName":"Other","actionsLeft":["$Editor___Unknown"],"actionsRight":["$@generic___@KeyboardShortcut___ArrowRight"],"actionsReset":[]}]}"#;
+        let made = profile_from(&crate::lp5::from_profile_info(info).unwrap(), &no_keys).profile;
+        let zoom = &made.knob_pages[0].knobs[0];
+        assert!(matches!(zoom.left, Action::Scroll { .. }) && matches!(zoom.right, Action::Scroll { .. }) && zoom.left != zoom.right, "{zoom:?}");
+        assert_eq!(zoom.label, "Zoom In/Out");
+        // a step that cannot be done either way stays by name, and a key stays a key
+        let other = &made.knob_pages[0].knobs[1];
+        assert_eq!(other.left, Action::Unavailable { command: "$Editor___Unknown".into() });
+        assert_eq!(other.right, Action::Shortcut { keys: "right".into() });
+    }
+
+    #[test]
+    fn a_final_cut_command_gets_one_of_our_symbols_and_another_apps_none() {
+        let (icon, white) = symbol("$FinalCutPro___Shortcuts___CopyAttributes");
+        assert!(icon.starts_with("tabler:") && white);
+        assert_eq!(symbol("$FinalCutPro___TrimStart").0, symbol("$FinalCutPro___Shortcuts___TrimStart").0);
+        for none in ["$Editor___Shortcuts___CopyAttributes", "$FinalCutPro___Shortcuts___SomethingNew", "", "$@Generic___@Macro___M1"] {
+            assert_eq!(symbol(none), (String::new(), false), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_is_a_code_gets_no_name_and_one_with_words_keeps_them() {
+        for code in [
+            "$CaptureOne___1ee2a8d0-2512-41d5-985e-5d3393e331de",
+            "$@Generic___@MacroAdjustment___A4B7EDE9703F414992733B6B944C4307",
+            "{6d7fdc4f-705c-4bb6-bb4d-ed0321fe07ca}",
+        ] {
+            assert_eq!(words(code), "", "{code}");
+        }
+        // names that happen to be made of the letters a to f, or are short, stay
+        for (name, shown) in [
+            ("$FinalCutPro___Shortcuts___CopyAttributes", "Copy Attributes"),
+            ("$X___Fade", "Fade"),
+            ("$X___Rate2", "Rate 2"),
+            ("$X___AddedFacade", "Added Facade"),
+        ] {
+            assert_eq!(words(name), shown);
+        }
+    }
+
+    #[test]
+    fn a_key_the_original_names_by_its_place_is_a_shortcut() {
+        // (from a tester's profile: a dial with Command-Shift and the two keys that are
+        // minus and plus on a German keyboard; here no keyboard is known: American)
+        let (left, right) = (shortcut("Command+Shift+Oem2"), shortcut("Command+Shift+Oem6"));
+        assert!(left.is_some() && right.is_some() && left != right, "{left:?} {right:?}");
+        let (mods, key) = crate::actions::parse_shortcut(&left.unwrap_or_default());
+        assert!(mods == ["cmd", "shift"] && crate::actions::key_known(&key));
+        // with a keyboard known, the name is what that keyboard has at the place
+        assert_eq!(key_at(Some('+'), "]"), "plus");
+        assert_eq!(key_at(Some('Ü'), "["), "ü");
+        assert_eq!(key_at(None, "["), "[");
+        for odd in ["Oem", "Oem99", "OemClear", "oem2"] {
+            assert_eq!(by_place(odd), None, "{odd}");
+        }
     }
 
     #[test]

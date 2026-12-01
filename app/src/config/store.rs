@@ -17,6 +17,7 @@ impl Default for Config {
             lamp_brightness: lamp_default(),
             square_colors_set: true,
             keyboard_mode_set: true,
+            final_cut_shows_set: true,
             helper_apps: helper_apps(),
             panel_name: default_name(),
             show_in_dock: false,
@@ -67,6 +68,15 @@ impl Config {
             c.keyboard_mode_set = true;
             for p in &mut c.profiles {
                 p.set_up_keyboard_mode();
+            }
+            let _ = c.save();
+        }
+        if !c.final_cut_shows_set {
+            // once: profiles imported from an original Final Cut profile before this
+            // was made at import (the person need not import again)
+            c.final_cut_shows_set = true;
+            for p in c.profiles.iter_mut().filter(|p| p.app.contains("com.apple.FinalCut") || p.app.contains("Final Cut")) {
+                crate::original_import::show_final_cut_corrections(p);
             }
             let _ = c.save();
         }

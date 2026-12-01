@@ -698,7 +698,7 @@ impl Inspector {
                 let chosen = values.iter().position(|v| v == control);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::FinalCut, values), w));
                 // (adding a correction has no step)
-                if !control.starts_with("add_") {
+                if !crate::finalcut::is_command(control) {
                     add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
                 }
             }

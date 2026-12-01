@@ -848,6 +848,8 @@ An action is a JSON object with a "type". Page numbers count from 1.
     adj_midtones_tint, adj_shadows_warmth, adj_shadows_tint
     Video inspector (must be showing): opacity, scale, rotation, position_x, position_y
     for a key, adding a correction to the clip: add_wheels, add_board, add_curves, add_huesat, add_adjustments (step 0)
+    for a key, showing the clip's correction of a kind (adds one when it has none): show_wheels, show_board,
+    show_curves, show_huesat, show_adjustments (step 0)
 
 {"type":"FinalCutApply","what":"effect","name":"Gaussian"}   applies an effect ("effect") or a transition ("transition")
     to what is selected in Final Cut Pro, by its name in Final Cut's browser (in Final Cut's language)

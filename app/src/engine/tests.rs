@@ -747,6 +747,59 @@ fn masking_brings_mask_pages_and_brush_wheel() {
 }
 
 #[test]
+fn a_swipe_over_the_wheels_screen_goes_to_the_next_wheel_page_of_the_workspace() {
+    use crate::config::{WheelPage, wheel_step};
+    let page = |name: &str, group: &str| WheelPage { name: name.into(), group: group.into(), ..Default::default() };
+    let pages = [page("jog", "Edit"), page("colour", "Color"), page("nav", "Edit"), page("own", "")];
+    // next and previous inside the group, stopping at its ends
+    assert_eq!((wheel_step(&pages, 0, 1), wheel_step(&pages, 2, -1)), (Some(2), Some(0)));
+    assert_eq!((wheel_step(&pages, 2, 1), wheel_step(&pages, 0, -1), wheel_step(&pages, 1, 1)), (None, None, None));
+    // a page without a group, and one that is not there, go nowhere
+    assert_eq!((wheel_step(&pages, 3, 1), wheel_step(&pages, 9, 1), wheel_step(&[], 0, 1)), (None, None, None));
+
+    // on the console: a finger from right to left over the wheel's screen
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = pages.to_vec();
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let slide = |l: &mut Live, fx: &mut Fx, from: (u16, u16), to: (u16, u16)| {
+        handle_input(l, InputEvent::WheelTouch { x: from.0, y: from.1, id: 0, ended: false }, fx);
+        age_touch(l);
+        handle_input(l, InputEvent::WheelTouch { x: to.0, y: to.1, id: 0, ended: true }, fx);
+    };
+    slide(&mut l, &mut fx, (200, 120), (80, 125));
+    assert_eq!(l.wheel_page, Some(2));
+    // back again the other way; a short move is no swipe, and neither is one up or down
+    slide(&mut l, &mut fx, (80, 120), (200, 120));
+    assert_eq!(l.wheel_page, Some(0));
+    for to in [(170u16, 120u16), (200, 220)] {
+        slide(&mut l, &mut fx, (200, 120), to);
+        assert_eq!(l.wheel_page, Some(0), "{to:?}");
+    }
+}
+
+#[test]
+fn swiping_and_next_page_stay_among_the_pages_of_one_group() {
+    use crate::config::{Page, page_step};
+    let page = |name: &str, group: &str| Page { group: group.into(), ..Page::empty(name, [0; 3]) };
+    let pages = [page("home", "Home"), page("a", "Edit"), page("b", "Edit"), page("colour", "Colour"), page("c", "Edit"), page("own", "")];
+    let names = |from: usize, delta: isize, around: bool| pages[page_step(&pages, from, delta, around)].name.clone();
+    // a swipe stops at the first and the last page of the group, also when a page of
+    // another group lies in between
+    assert_eq!((names(1, 1, false), names(2, 1, false), names(4, 1, false)), ("b".into(), "c".into(), "c".into()));
+    assert_eq!((names(4, -1, false), names(1, -1, false)), ("b".into(), "a".into()));
+    // next page goes round inside the group
+    assert_eq!((names(4, 1, true), names(1, -1, true)), ("a".into(), "c".into()));
+    // a group of one page stays where it is, and so does a page that is not there
+    assert_eq!((names(0, 1, true), names(3, -1, false), names(5, 1, true)), ("home".into(), "colour".into(), "own".into()));
+    assert_eq!(page_step(&pages, 99, 1, true), pages.len() - 1);
+    assert_eq!(page_step(&[], 0, 1, true), 0);
+    // pages without a group are one group: every profile made here pages as before
+    let plain = [page("1", ""), page("2", ""), page("3", "")];
+    assert_eq!((page_step(&plain, 2, 1, true), page_step(&plain, 2, 1, false), page_step(&plain, 0, 2, false)), (0, 2, 2));
+}
+
+#[test]
 fn swipes_navigate_independent_banks_and_respect_edges() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
     assert!(l.swipe(-80.0, 2.0));

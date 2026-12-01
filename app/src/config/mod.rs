@@ -546,7 +546,7 @@ impl Action {
                     .find(|(c, _)| c == control)
                     .map(|(_, n)| crate::i18n::tr(n).to_string())
                     .unwrap_or_else(|| control.clone());
-                if control.starts_with("add_") {
+                if crate::finalcut::is_command(control) {
                     t!("Final Cut: {name}", name = name)
                 } else if *step == 0 {
                     t!("Final Cut: {name} back", name = name)
@@ -798,6 +798,11 @@ pub struct WheelPage {
     /// in this one); the screen shows which one of how many.
     #[serde(default)]
     pub tap_next: bool,
+    /// The group of wheel pages it belongs to (an original profile's workspace): a
+    /// swipe over the wheel's screen goes to the next or previous one of the group.
+    /// Empty: none, and a swipe does nothing (every page made in CTnext itself).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     /// Colour of the ring around the screen on this page; black = as set in Instellingen.
     #[serde(default)]
     pub ring: [u8; 3],
@@ -820,6 +825,12 @@ pub struct Page {
     /// Per plug-in, this page's own settings (e.g. which device); empty: its default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins: BTreeMap<String, BTreeMap<String, String>>,
+    /// The group of pages it belongs to (an original profile's workspace: "Color").
+    /// Swiping and next/previous page stay among the pages of one group; a key that
+    /// goes to a page leads from one group to another. Empty: the pages without one,
+    /// which are a group together (every profile made in CTnext itself).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -908,6 +919,10 @@ pub struct Config {
     /// The square buttons got their own colours once (Fn blue).
     #[serde(default)]
     pub square_colors_set: bool,
+    /// Final Cut profiles imported before 0.41.22 got, once, the step that makes a key
+    /// to a colour page show that correction in Final Cut.
+    #[serde(default)]
+    pub final_cut_shows_set: bool,
     /// Ring around the wheel's screen: 0 rainbow, 1 page colour, 2 thin line, 3 none.
     #[serde(default)]
     pub wheel_ring: u8,

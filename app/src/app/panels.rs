@@ -231,7 +231,8 @@ impl CtnextApp {
                 ui.label(t!("For app"));
                 let previous_app = self.cfg.profiles[pi].app.clone();
                 changed |= app_picker(ui, "profile-app", &mut self.cfg.profiles[pi].app, &self.catalog, Some(t!("All apps")));
-                let front = self.front_app.lk().clone();
+                // (not the app in front now: that is CTnext itself as soon as you click)
+                let front = self.other_app.clone();
                 if let Some(f) = &front
                     && ui.button(t!("Use the active app ({p0})", p0 = f.name)).clicked()
                 {
@@ -368,7 +369,9 @@ impl CtnextApp {
         ui.horizontal(|ui| {
             if ui.button(egui::RichText::new("+").size(16.0)).on_hover_text(t!("New page")).clicked() {
                 let color = PALETTE[n_pages % PALETTE.len()];
-                let p = Page::empty(&t!("Page {p0}", p0 = n_pages + 1), color);
+                let mut p = Page::empty(&t!("Page {p0}", p0 = n_pages + 1), color);
+                // (in the group of the page you are on, so swiping reaches it)
+                p.group = self.prof().pages.get(self.page).map(|current| current.group.clone()).unwrap_or_default();
                 self.prof_mut().pages.push(p);
                 self.set_page(n_pages);
                 self.changed(now);
@@ -490,7 +493,12 @@ impl CtnextApp {
 
     /// Adds profiles from a file: one exported profile, or a whole settings file.
     pub(super) fn import_profile(&mut self, now: f64) {
-        let Some(path) = rfd::FileDialog::new().add_filter(t!("CTnext profile"), &["json"]).pick_file() else { return };
+        // (an original Loupedeck profile can be chosen here too: the two menu items are
+        // easy to take for each other, and in the other one it could not be picked)
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("CTnext profile"), &["json", "lp5", "lp4"]).pick_file() else { return };
+        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lp5") || x.eq_ignore_ascii_case("lp4")) {
+            return self.import_original_file(&path, now);
+        }
         // look at the size before reading it all
         // the same limit export keeps to: CTnext always takes back its own export
         const MAX_FILE: u64 = crate::config::MAX_PROFILE_FILE;
@@ -514,7 +522,12 @@ impl CtnextApp {
     /// layout; the file itself is kept so the layout can be read back.
     pub(super) fn import_original(&mut self, now: f64) {
         let Some(path) = rfd::FileDialog::new().add_filter(t!("Loupedeck profile"), &["lp5", "lp4"]).pick_file() else { return };
-        let original = match crate::lp5::read(&path) {
+        self.import_original_file(&path, now);
+    }
+
+    /// Takes over the original profile in this file (see `import_original`).
+    fn import_original_file(&mut self, path: &std::path::Path, now: f64) {
+        let original = match crate::lp5::read(path) {
             Ok(o) => o,
             Err(e) => return self.not_imported(t!("Importing failed: {e}", e = e), e),
         };
@@ -546,16 +559,32 @@ impl CtnextApp {
     /// shortcuts and macros work; the commands of the app's plug-in come in by name.
     fn import_other_original(&mut self, original: &crate::lp5::Original, now: f64) {
         let final_cut = original.plugin == "FinalCutPro";
-        let keys = if final_cut {
-            let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
-            crate::original_import::final_cut_keys(&paths, &crate::finalcut_set::kept_here())
-        } else {
-            Default::default()
-        };
-        let made = crate::original_import::profile_from(original, &|raw, direction| crate::original_import::final_cut_shortcut(&keys, raw, direction));
+        let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
+        let keys = crate::original_import::app_keys(&original.plugin, &paths);
+        let made =
+            crate::original_import::profile_from(original, &|raw, direction| crate::original_import::app_shortcut(&original.plugin, &keys, raw, direction));
         let (pages, knobs, wheels) = (made.profile.pages.len(), made.profile.knob_pages.len(), made.profile.wheel_pages.len());
-        crate::config::add_profiles(&mut self.cfg.profiles, vec![made.profile]);
-        let last = self.cfg.profiles.len() - 1;
+        // Importing the same original again (after an update of CTnext, say): the earlier
+        // one can make way, so the list does not fill with profiles of one name.
+        let earlier = self.cfg.profiles.iter().position(|p| p.name == made.profile.name && p.app == made.profile.app);
+        let replace = earlier.filter(|_| {
+            let answer = rfd::MessageDialog::new()
+                .set_title(t!("Profile taken over"))
+                .set_description(t!("There is a profile \"{name}\" for this app already. Replace it with this import? Changes you made to that profile yourself are lost. Choose No to keep both.", name = made.profile.name.clone()))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show();
+            answer == rfd::MessageDialogResult::Yes
+        });
+        let last = match replace {
+            Some(at) => {
+                self.cfg.profiles[at] = made.profile;
+                at
+            }
+            None => {
+                crate::config::add_profiles(&mut self.cfg.profiles, vec![made.profile]);
+                self.cfg.profiles.len() - 1
+            }
+        };
         let name = self.cfg.profiles[last].name.clone();
         self.set_profile(last);
         self.changed(now);
@@ -572,6 +601,10 @@ impl CtnextApp {
         if final_cut && keys.is_empty() {
             text.push_str("\n\n");
             text.push_str(t!("Final Cut Pro was not found on this Mac, so the keys of its commands could not be looked up."));
+        }
+        if original.plugin == "CaptureOne" {
+            text.push_str("\n\n");
+            text.push_str(if keys.is_empty() { t!("The shortcut set the original Loupedeck software made for Capture One was not found on this Mac, so the keys of Capture One's commands could not be looked up.") } else { t!("The commands of Capture One are pressed with the keys of the shortcut set the original Loupedeck software made (LogiPlugin_Default). They work as long as that set is the one chosen in Capture One. This was not tried with Capture One yet.") });
         }
         text.push_str("\n\n");
         text.push_str(t!("Check under Profile settings → For app that the right app is chosen."));
