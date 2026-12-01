@@ -13,6 +13,26 @@ A summary per version. Small fixes are grouped under the version they belong to.
   imported (pages, your own shortcuts and macros; for Final Cut Pro also most of its
   commands); readable text and symbols on a Mac in the light look; an app that runs
   inside the app you chose for a profile now switches to that profile.
+- 0.41.3: importing a Final Cut Pro profile also makes the editing dials work (zoom, clip
+  height, volume, frame by frame, nudge, next edit or marker). The colour dials do not.
+- 0.41.4: the Home button of an imported original profile goes to the page the original
+  called home, not always to the first page.
+- 0.41.5: Final Cut Pro's colour controls on a dial (temperature, tint, hue, mix, and per
+  colour wheel saturation, brightness, red, green and blue); the colour dials of an
+  imported Final Cut Pro profile work. Tried with Final Cut Pro 11 only.
+- 0.41.6: Final Cut Pro's colour board on a dial too (colour, angle, saturation and
+  exposure per puck).
+- 0.41.7: a Final Cut Pro colour dial opens the Color inspector and chooses the clip's
+  colour wheels or colour board itself; a key can add a colour correction to the clip.
+- 0.41.9: *File → Shortcut Set for Final Cut Pro…* makes a shortcut set for Final Cut Pro
+  in which the commands without a key have one, so keys of the console can do them.
+- 0.41.10: a clip's opacity, scale, rotation and position in Final Cut Pro on a dial.
+- 0.41.11: an effect or a transition of Final Cut Pro on a key, by its name.
+- 0.41.13: importing a Final Cut Pro profile also makes its jog and shuttle wheel pages
+  and its "Select Edit" dial work.
+- 0.41.14: Final Cut Pro's Color Adjustments (contrast, exposure…) on a dial; a colour
+  wheel on the wheel's screen that follows your finger (not yet tried on a console);
+  importing reads a profile's own dials.
 
 ## 0.40 — November 2026
 

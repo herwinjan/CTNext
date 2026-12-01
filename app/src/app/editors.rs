@@ -189,6 +189,7 @@ pub(super) const KIND_GROUPS: &[(&str, &[usize])] = &[
     ("MEDIA AND SOUND", &[18, 6, 29, 7]),
     ("MAC", &[21]),
     ("LIGHTROOM", &[15]),
+    ("FINAL CUT PRO", &[33, 34]),
     ("PLUG-INS", &[32]),
     ("CONSOLE", &[9, 10, 11, 17, 23, 30, 28, 31, 27, 12, 26]),
     ("OTHER", &[19, 20, 0]),
@@ -229,6 +230,8 @@ pub(super) fn kind_symbol(kind: usize) -> &'static str {
         30 => "⇄",
         31 => "↩",
         32 => "🧩",
+        33 => "🎨",
+        34 => "✨",
         _ => "•",
     }
 }
@@ -395,7 +398,7 @@ pub(super) fn icon_texture(ui: &egui::Ui, path: &str, white: bool) -> Option<egu
         .clone()
 }
 
-pub(super) const LAYOUTS: [(crate::config::WheelLayout, &str); 7] = [
+pub(super) const LAYOUTS: [(crate::config::WheelLayout, &str); 8] = [
     (crate::config::WheelLayout::List, "List of sliders"),
     (crate::config::WheelLayout::Halves, "2 areas (top, bottom)"),
     (crate::config::WheelLayout::Thirds, "3 areas side by side"),
@@ -403,12 +406,13 @@ pub(super) const LAYOUTS: [(crate::config::WheelLayout, &str); 7] = [
     (crate::config::WheelLayout::Cross, "4 areas (cross)"),
     (crate::config::WheelLayout::Clock, "Clock with date"),
     (crate::config::WheelLayout::Info, "Time, date and moon phase"),
+    (crate::config::WheelLayout::Colour, "Colour wheel (Final Cut Pro)"),
 ];
 
 pub(super) fn zone_names(layout: crate::config::WheelLayout) -> &'static [&'static str] {
     use crate::config::WheelLayout::*;
     match layout {
-        List | Clock | Info => &[],
+        List | Clock | Info | Colour => &[],
         Halves => &["Top", "Bottom"],
         Thirds => &["Left", "Middle", "Right"],
         Grid => &["Top left", "Top right", "Bottom left", "Bottom right"],

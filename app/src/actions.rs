@@ -57,6 +57,8 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::Plugin { plugin, action, .. } if plugin.is_empty() || action.is_empty() => Err(t!("No plug-in action chosen").into()),
         Action::Plugin { plugin, action, params, page } => crate::plugins::run(plugin, action, params, page.as_ref().unwrap_or(&Default::default())),
         Action::System { function } => system(function),
+        Action::FinalCut { control, step } => crate::finalcut_mac::adjust(control, *step),
+        Action::FinalCutApply { what, name } => crate::finalcut_mac::apply_named(what == "transition", name),
         // "Probeer" in the editor: a short press of the Mac's Fn key
         Action::MacFn => mac_fn(true).and_then(|_| mac_fn(false)),
         Action::HoldKey { key } => hold_key(key, true).and_then(|_| hold_key(key, false)),
@@ -759,6 +761,28 @@ mod mac {
         }
     }
 
+    /// A double click with the left button at a place on the screen; the pointer goes
+    /// back to where it was.
+    pub fn double_click(x: f64, y: f64) -> Result<(), String> {
+        use core_graphics::event::{CGEventType, CGMouseButton, EventField};
+        use core_graphics::geometry::CGPoint;
+        let src = source()?;
+        let here = CGEvent::new(src.clone()).map_err(|_| t!("Reading the mouse failed"))?.location();
+        let at = CGPoint::new(x, y);
+        for click in 1..=2 {
+            for kind in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp] {
+                let e = CGEvent::new_mouse_event(src.clone(), kind, at, CGMouseButton::Left).map_err(|_| t!("Moving the mouse failed"))?;
+                e.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click);
+                e.post(CGEventTapLocation::HID);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let back = CGEvent::new_mouse_event(src, CGEventType::MouseMoved, here, CGMouseButton::Left).map_err(|_| t!("Moving the mouse failed"))?;
+        back.post(CGEventTapLocation::HID);
+        Ok(())
+    }
+
     pub fn mouse(dx: i32, dy: i32, drag: bool) -> Result<(), String> {
         use core_graphics::event::{CGEventType, CGMouseButton};
         use core_graphics::geometry::CGPoint;
@@ -1056,6 +1080,15 @@ fn with_fn(key: &str) -> &str {
         "delete" | "backspace" => "forwarddelete",
         other => other,
     }
+}
+
+/// A double click at a place on the screen (see `mac::double_click`). Waits a moment:
+/// not for the console's own thread.
+pub fn double_click(x: f64, y: f64) -> Result<(), String> {
+    if !mac::trusted() {
+        return Err(crate::i18n::tr(PERMISSION_HELP).into());
+    }
+    mac::double_click(x, y)
 }
 
 fn mouse(dx: i32, dy: i32, drag: bool) -> Result<(), String> {

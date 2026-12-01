@@ -30,6 +30,10 @@ pub struct Original {
     /// empty when the file does not say.
     #[serde(default)]
     pub app: String,
+    /// The workspace its Home button goes to (the workspace's id); empty when the file
+    /// does not say.
+    #[serde(default)]
+    pub home: String,
     pub parts: Vec<Part>,
 }
 
@@ -98,7 +102,7 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
             parts.push(Part { mode: "Algemeen".into(), kind: "Vaste knoppen".into(), name: name.into(), raw: without_types(page) });
         }
     }
-    for (section, kind) in [("macroCommands", "Macro"), ("profileActions", "Eigen actie")] {
+    for (section, kind) in [("macroCommands", "Macro"), ("macroAdjustments", "Draaimacro"), ("profileActions", "Eigen actie")] {
         for a in info[section].as_array().into_iter().flatten() {
             parts.push(Part { mode: "Algemeen".into(), kind: kind.into(), name: name_of(a), raw: without_types(a) });
         }
@@ -110,6 +114,16 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
         name: info["displayName"].as_str().unwrap_or("Loupedeck").to_string(),
         plugin: info["nativePluginName"].as_str().unwrap_or("").to_string(),
         app: String::new(),
+        // (several modes: the first one is the app's main mode)
+        home: info["layout"]["layoutModes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|m| m["homeWorkspaceName"].as_str())
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect(),
         parts,
     })
 }

@@ -853,7 +853,9 @@ impl Renderer {
         self.draw_ring(&mut c, rotation);
         // boxes inside the ring: (x0, y0, x1, y1)
         let boxes: Vec<(f32, f32, f32, f32)> = match layout {
-            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info => vec![(36.0, 34.0, 204.0, 118.0), (36.0, 122.0, 204.0, 206.0)],
+            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info | WheelLayout::Colour => {
+                vec![(36.0, 34.0, 204.0, 118.0), (36.0, 122.0, 204.0, 206.0)]
+            }
             WheelLayout::Thirds => vec![(30.0, 66.0, 84.0, 174.0), (93.0, 50.0, 147.0, 190.0), (156.0, 66.0, 210.0, 174.0)],
             WheelLayout::Grid => vec![(40.0, 40.0, 118.0, 118.0), (122.0, 40.0, 200.0, 118.0), (40.0, 122.0, 118.0, 200.0), (122.0, 122.0, 200.0, 200.0)],
             WheelLayout::Cross => vec![(72.0, 26.0, 168.0, 82.0), (152.0, 92.0, 214.0, 148.0), (72.0, 158.0, 168.0, 214.0), (26.0, 92.0, 88.0, 148.0)],
@@ -872,6 +874,27 @@ impl Renderer {
             let color = if lit { [250, 250, 250] } else { [190, 190, 200] };
             self.text_in_box(&mut c, &label, x0 + 3.0, y0 + 3.0, x1 - x0 - 6.0, y1 - y0 - 6.0, 17.0, color);
         }
+        c
+    }
+
+    /// How far from the middle the colour wheel's rim is drawn.
+    const COLOUR_RIM: f32 = 94.0;
+
+    /// A colour wheel: the colours lie where a push with a finger adds them (see
+    /// `finalcut::PRIMARIES`), its name in the middle.
+    pub fn wheel_colour(&self, name: &str, which: &str) -> Canvas {
+        let mut c = Canvas::new(240, 240, [0, 0, 0]);
+        // (in place of the ring the other pages have: two rings of colours would not
+        // say which one the finger follows)
+        for step in 0..120 {
+            let degrees = step as f64 * 3.0;
+            let a = degrees.to_radians() as f32;
+            // (the screen's y runs down)
+            c.disc(120.0 + Self::COLOUR_RIM * a.cos(), 120.0 - Self::COLOUR_RIM * a.sin(), 8.0, crate::finalcut::rim_colour(degrees));
+        }
+        c.disc(120.0, 120.0, 4.0, [200, 200, 210]);
+        self.text_in_box(&mut c, which, 70.0, 84.0, 100.0, 26.0, 18.0, [250, 250, 250]);
+        self.text_in_box(&mut c, name, 66.0, 132.0, 108.0, 20.0, 13.0, [150, 150, 160]);
         c
     }
 
@@ -1060,6 +1083,22 @@ mod blocks {
 
     /// A wide picture in a square block: "fill" covers it all (cut off at the sides),
     /// "whole" leaves black edges above and below.
+    /// The colour wheel page shows each colour where a slide of the finger adds it.
+    #[test]
+    fn the_colour_wheel_shows_a_colour_where_a_push_that_way_adds_it() {
+        let c = Renderer::new().wheel_colour("Midtones Wheel", "Midtones");
+        let at = |degrees: f64| {
+            let (a, rim) = (degrees.to_radians(), f64::from(Renderer::COLOUR_RIM));
+            let (x, y) = ((120.0 + rim * a.cos()).round() as usize, (120.0 - rim * a.sin()).round() as usize);
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        let most = |rgb: [u8; 3]| (0..3).max_by_key(|i| rgb[*i]).unwrap();
+        for (channel, degrees) in crate::finalcut::PRIMARIES.iter().enumerate() {
+            assert_eq!(most(at(*degrees)), channel, "at {degrees}°: {:?}", at(*degrees));
+        }
+    }
+
     /// "Can't reach it": an orange sign at the top right.
     #[test]
     fn a_problem_shows_a_sign() {

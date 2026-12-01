@@ -367,6 +367,56 @@ fn a_tap_goes_to_the_next_wheel_page_when_set() {
 }
 
 #[test]
+fn a_slide_over_a_colour_wheel_pushes_its_colour_and_a_tap_or_a_jump_does_not() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages.push(crate::config::WheelPage {
+        layout: crate::config::WheelLayout::Colour,
+        colour_wheel: 2,
+        tap_next: true,
+        ..Default::default()
+    });
+    l.profiles[0].wheel_pages.push(crate::config::WheelPage::default());
+    l.show_wheel_page(Some(0));
+    let touch = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        let mut fx = Fx::default();
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        fx.run()
+    };
+    let pushes = |actions: &[Action], way: &str| -> i32 {
+        actions
+            .iter()
+            .map(|a| if let Action::FinalCut { control, step } = a { if *control == format!("midtones_push_{way}") { *step } else { 0 } } else { 0 })
+            .sum()
+    };
+    // the finger lands (nothing yet), slides right and up, and lifts
+    assert!(touch(&mut l, 100, 120, false).is_empty());
+    let slid = [touch(&mut l, 110, 120, false), touch(&mut l, 121, 100, false)].concat();
+    assert!(pushes(&slid, "x") > 0 && pushes(&slid, "y") > 0, "{slid:?}");
+    assert!(slid.iter().all(|a| matches!(a, Action::FinalCut { .. })));
+    age_touch(&mut l);
+    assert!(touch(&mut l, 121, 100, true).is_empty());
+    // the slide was no tap: the page is still the colour wheel
+    assert_eq!(l.wheel_page, Some(0));
+    // back to the left gives the same steps back, however the finger's path is cut up
+    touch(&mut l, 121, 100, false);
+    let back: Vec<Action> = (0..21).rev().flat_map(|x| touch(&mut l, 100 + x, 100, false)).collect();
+    assert_eq!(pushes(&back, "x"), -pushes(&slid, "x"));
+    touch(&mut l, 100, 100, true);
+    // a place far from the last one is not a slide
+    touch(&mut l, 30, 30, false);
+    assert!(touch(&mut l, 200, 200, false).is_empty());
+    touch(&mut l, 200, 200, true);
+    // a finger that only taps moves nothing, and goes on to the next page as on any page
+    touch(&mut l, 120, 120, false);
+    age_touch(&mut l);
+    assert!(touch(&mut l, 120, 120, true).is_empty());
+    assert_eq!(l.wheel_page, Some(1));
+    // on another page a slide pushes nothing
+    touch(&mut l, 100, 120, false);
+    assert!(touch(&mut l, 130, 120, false).is_empty());
+}
+
+#[test]
 fn a_macro_whose_profile_switched_before_it_began_does_nothing() {
     let _turn = crate::macros::test_lock();
     // pressed in profile 1; by the time the runner begins, profile 0 is on

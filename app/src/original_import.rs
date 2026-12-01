@@ -41,9 +41,16 @@ struct Source<'a> {
     wheels: Vec<&'a Part>,
     workspaces: Vec<&'a Part>,
     macros: Vec<&'a Part>,
+    /// The dials the profile defines itself: steps for turning left, right, and a reset.
+    turns: Vec<&'a Part>,
+    /// How many more commands may be worked out for this profile. Macros that call
+    /// macros that call macros multiply (200 steps, four deep: over a thousand million);
+    /// a real profile needs a few thousand.
+    work: std::cell::Cell<usize>,
     own: Vec<&'a Part>,
-    /// The shortcut of a command of the app's plug-in, when that is known for sure.
-    app_keys: &'a dyn Fn(&str) -> Option<String>,
+    /// The shortcut of a command of the app's plug-in, when that is known for sure (for a
+    /// press, or for turning left (-1) or right (1)).
+    app_keys: &'a dyn Fn(&str, Option<i32>) -> Option<String>,
 }
 
 fn string<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -139,12 +146,27 @@ impl Source<'_> {
     /// None for a press.
     fn command(&self, raw: &str, direction: Option<i32>, depth: usize) -> Action {
         let unavailable = || Action::Unavailable { command: raw.chars().take(200).collect() };
+        // (a profile made to take for ever: what is left of it comes in by name)
+        let Some(left) = self.work.get().checked_sub(1) else { return unavailable() };
+        self.work.set(left);
         let Some(rest) = generic(raw) else {
             return if raw.is_empty() { Action::None } else { self.app_command(raw, direction).unwrap_or_else(unavailable) };
         };
         let (kind, argument) = rest.split_once("___").unwrap_or((rest, ""));
         // "Main|<workspace>|<page>": the last part is what is meant
         let target = argument.rsplit('|').next().unwrap_or("");
+        if kind == "@MacroAdjustment" {
+            // a dial of the profile's own: its steps for this turn, or its reset for a press
+            let side = match direction.map(i32::signum) {
+                Some(d) if d < 0 => "actionsLeft",
+                Some(_) => "actionsRight",
+                None => "actionsReset",
+            };
+            return match self.turns.iter().find(|t| !argument.is_empty() && string(&t.raw, "name") == argument) {
+                Some(t) => self.steps_of(t, side, depth),
+                None => unavailable(),
+            };
+        }
         if let Some(d) = direction {
             let d = d.signum();
             return match kind {
@@ -191,9 +213,7 @@ impl Source<'_> {
             "@Macro" => self.macros.iter().find(|m| string(&m.raw, "name") == argument).map(|m| self.macro_steps(m, depth)),
             "@ProfileAction" => self.own.iter().find(|o| !argument.is_empty() && string(&o.raw, "name").ends_with(argument)).and_then(|o| {
                 let spec = o.raw["actionParameters"]["parameters"]["keyboardKey"].as_str()?;
-                shortcut(spec)
-                    .map(|keys| Action::Shortcut { keys })
-                    .or_else(|| crate::lrc_layout::lone_modifier(spec).map(|key| Action::HoldKey { key: key.into() }))
+                key_action(spec).or_else(|| crate::lrc_layout::lone_modifier(spec).map(|key| Action::HoldKey { key: key.into() }))
             }),
             _ => None,
         };
@@ -203,32 +223,45 @@ impl Source<'_> {
     /// The commands of the plug-ins whose meaning is certain: the Mac's own volume,
     /// brightness and media keys, and the app's commands whose key is known.
     fn app_command(&self, raw: &str, direction: Option<i32>) -> Option<Action> {
-        if let Some(d) = direction {
-            return match raw {
-                "$DefaultMac___Volume" => Some(Action::Volume { step: 2 * d.signum() }),
-                "$DefaultMac___Brightness" => Some(Action::Brightness { step: d.signum() }),
-                _ => None,
-            };
-        }
-        match raw {
-            "$DefaultMac___VolumeMute" => Some(Action::Mute),
-            "$DefaultMac___MediaPlayPause" => Some(Action::Media { command: "playpause".into() }),
-            "$DefaultMac___Finder" => Some(Action::OpenApp { name: "Finder".into() }),
-            _ => (self.app_keys)(raw).map(|keys| Action::Shortcut { keys }),
+        match (raw, direction) {
+            ("$DefaultMac___Volume", Some(d)) => Some(Action::Volume { step: 2 * d.signum() }),
+            ("$DefaultMac___Brightness", Some(d)) => Some(Action::Brightness { step: d.signum() }),
+            ("$DefaultMac___VolumeMute", None) => Some(Action::Mute),
+            ("$DefaultMac___MediaPlayPause", None) => Some(Action::Media { command: "playpause".into() }),
+            ("$DefaultMac___Finder", None) => Some(Action::OpenApp { name: "Finder".into() }),
+            // The original profile puts a "reset" on the press of its nudge dials, but its
+            // plug-in has no reset for those: nudging has nothing to go back to. An empty
+            // press says that; an amber one would ask for a shortcut that cannot exist.
+            ("$FinalCutPro___ResetNudgeHorizontally" | "$FinalCutPro___ResetNudgeVertically", None) => Some(Action::None),
+            // The plug-in's "Select Edit" dial: to the next or previous edit, and select it
+            // there (Final Cut has no single command for that; this is CTnext's reading of
+            // the name, the original's own steps are not known).
+            ("$FinalCutPro___SelectNextEdit", Some(d)) => {
+                let go = if d < 0 { "$FinalCutPro___Shortcuts___PreviousEdit" } else { "$FinalCutPro___Shortcuts___NextEdit" };
+                let steps = [go, "$FinalCutPro___Shortcuts___SelectLeftEdge"].map(|raw| (self.app_keys)(raw, None).map(|keys| Action::Shortcut { keys }));
+                steps.into_iter().collect::<Option<Vec<_>>>().map(|steps| Action::Sequence { steps })
+            }
+            _ => crate::finalcut::from_original(raw, direction)
+                .or_else(|| (self.app_keys)(raw, direction.map(i32::signum)).map(|keys| Action::Shortcut { keys })),
         }
     }
 
     /// A macro of the original as several actions after each other. Macros it calls are
     /// laid out in it; one that has nothing left is no action at all.
     fn macro_steps(&self, m: &Part, depth: usize) -> Action {
+        self.steps_of(m, "actions", depth)
+    }
+
+    /// One list of steps of a macro or of a dial of the profile's own (`list`: which).
+    fn steps_of(&self, m: &Part, list: &str, depth: usize) -> Action {
         if depth >= MAX_DEPTH {
             return Action::Unavailable { command: m.name.chars().take(200).collect() };
         }
         let inline = m.raw["actionEditorCommands"].as_array().cloned().unwrap_or_default();
         let mut steps = Vec::new();
-        for a in m.raw["actions"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).take(MAX_STEPS) {
-            let own_key = inline.iter().find(|c| string(c, "name") == a).and_then(|c| shortcut(c["actionParameters"]["keyboardKey"].as_str()?));
-            match own_key.map(|keys| Action::Shortcut { keys }).unwrap_or_else(|| self.command(a, None, depth + 1)) {
+        for a in m.raw[list].as_array().into_iter().flatten().filter_map(|a| a.as_str()).take(MAX_STEPS) {
+            let own_key = inline.iter().find(|c| string(c, "name") == a).and_then(|c| key_action(c["actionParameters"]["keyboardKey"].as_str()?));
+            match own_key.unwrap_or_else(|| self.command(a, None, depth + 1)) {
                 Action::None => {}
                 Action::Sequence { steps: inner } => steps.extend(inner),
                 step => steps.push(step),
@@ -258,6 +291,7 @@ impl Source<'_> {
             "@ChangeWheelPage" => named(&self.wheels, target),
             "@ChangeWorkspace" => named(&self.workspaces, target),
             "@Macro" => named(&self.macros, argument),
+            "@MacroAdjustment" => named(&self.turns, argument),
             "@ProfileAction" => {
                 self.own.iter().find(|o| !argument.is_empty() && string(&o.raw, "name").ends_with(argument)).map(|o| o.name.replace("\\n", " "))
             }
@@ -302,7 +336,8 @@ impl Source<'_> {
             "WheelToolGeneric2x2Cross" => WheelLayout::Cross,
             "WheelToolAnalogClock" => WheelLayout::Clock,
             "WheelToolBasicInfo" => WheelLayout::Info,
-            // a list, and the plug-in's own wheels (a shuttle, colour wheels): a plain page
+            _ if colour_wheel(template).is_some() => WheelLayout::Colour,
+            // a list, and the plug-in's own wheels (a shuttle): a plain page
             _ => WheelLayout::List,
         };
         let params = &w.raw["parameters"];
@@ -330,7 +365,59 @@ impl Source<'_> {
             // (the wheel itself has no place to show an amber name: left for the person to set)
             turn = KnobBinding::default();
         }
-        WheelPage { name: w.name.replace("\\n", " "), layout, items, turn, ..Default::default() }
+        // The plug-ins' own wheels for moving through a film have no actions in the file.
+        // With the app's keys known they get the app's own commands: the page the
+        // profile calls a jog wheel steps a frame at a time and its press plays or
+        // pauses; the app's shuttle plays backward or forward, faster with every click
+        // (as its J and L keys do), and its press stops.
+        let moving = match template {
+            "WheelToolShuttle" => Some(["JumpToPreviousFrame", "JumpToNextFrame", "PlayPause"]),
+            "FinalCutPro___WheelToolShuttle" => Some(["JogBackward", "JogForward", "Stop"]),
+            _ => None,
+        };
+        if let Some(commands) = moving {
+            let key = |command: &str| (self.app_keys)(&format!("$FinalCutPro___Shortcuts___{command}"), None).map(|keys| Action::Shortcut { keys });
+            if let [Some(left), Some(right), Some(press)] = commands.map(key) {
+                turn = KnobBinding { left, right, press, ..Default::default() };
+            }
+        }
+        // The plug-in's colour wheels: a finger on the screen pushes the colour (that is
+        // the layout itself); turning is that wheel's saturation, pressing takes its
+        // colour out again.
+        let which = colour_wheel(template);
+        if let Some(wheel) = which {
+            let name = ["global", "shadows", "midtones", "highlights"][wheel];
+            let to = |control: String, step: i32| Action::FinalCut { control, step };
+            turn = KnobBinding {
+                left: to(format!("{name}_saturation"), -1),
+                right: to(format!("{name}_saturation"), 1),
+                press: to(format!("{name}_red"), 0),
+                ..Default::default()
+            };
+        }
+        WheelPage { name: w.name.replace("\\n", " "), layout, items, turn, colour_wheel: which.unwrap_or(0) as u8, ..Default::default() }
+    }
+}
+
+/// Which of Final Cut Pro's colour wheels a wheel page of the original plug-in is (0
+/// global … 3 highlights); None for another kind of page.
+fn colour_wheel(template: &str) -> Option<usize> {
+    let which = template.strip_prefix("FinalCutPro___").unwrap_or(template).strip_prefix("WheelToolColorWheel")?;
+    ["Master", "Shadows", "Midtones", "Highlights"].iter().position(|w| *w == which)
+}
+
+/// The most commands worked out for one profile (see `Source::work`): the largest
+/// original profile on record (Lightroom Classic for the CT) needs about 3,000.
+const MAX_WORK: usize = 300_000;
+
+/// What a key the person put on a control does: a shortcut, or one of the Mac's own sound
+/// keys (which are no shortcut: they are the Mac's volume).
+fn key_action(spec: &str) -> Option<Action> {
+    match spec.split("___").next().unwrap_or("") {
+        "VolumeUp" => Some(Action::Volume { step: 2 }),
+        "VolumeDown" => Some(Action::Volume { step: -2 }),
+        "VolumeMute" => Some(Action::Mute),
+        _ => shortcut(spec).map(|keys| Action::Shortcut { keys }),
     }
 }
 
@@ -349,7 +436,7 @@ fn app_of(original: &Original) -> String {
 
 /// The CTnext profile of an original profile. `app_keys` gives the shortcut of a command
 /// of the app's own plug-in where that is known (see `final_cut_keys`).
-pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str) -> Option<String>) -> Made {
+pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) -> Option<String>) -> Made {
     let of = |kind: &str, most: usize| -> Vec<&Part> { original.parts.iter().filter(|p| p.kind == kind).take(most).collect() };
     let s = Source {
         touches: of("Schermtoetsen", MAX_PAGES),
@@ -357,6 +444,8 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str) -> Option<Strin
         wheels: of("Wiel", MAX_PAGES),
         workspaces: of("Werkruimten", MAX_PAGES),
         macros: of("Macro", 1000),
+        turns: of("Draaimacro", 1000),
+        work: std::cell::Cell::new(MAX_WORK),
         own: of("Eigen actie", 1000),
         app_keys,
     };
@@ -413,6 +502,13 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str) -> Option<Strin
     let fixed = |name: &str| {
         original.parts.iter().find(|p| p.kind == "Vaste knoppen" && p.name.starts_with(name)).map(|p| p.raw["controls"].as_array().cloned().unwrap_or_default())
     };
+    // The Home button is not in the list of buttons: the original names the workspace it
+    // goes to. Without this it went to the first page, which is often another one.
+    if let Some(page) = s.workspace_page(&original.home) {
+        for k in profile.square.iter_mut().filter(|k| k.action == (Action::GotoPage { page: 0 })) {
+            k.action = Action::GotoPage { page };
+        }
+    }
     // the original counts the square buttons per block, column by column
     const SQUARE: [usize; 12] = [0, 2, 4, 1, 3, 5, 6, 8, 10, 7, 9, 11];
     let set = |k: &mut KeyBinding, c: &Value, named: bool| {
@@ -499,12 +595,13 @@ pub fn command_set_keys(list: &Value) -> BTreeMap<String, String> {
             c => {
                 let mut chars = c.chars();
                 let (Some(one), None) = (chars.next(), chars.next()) else { return None };
-                // a capital or a shifted sign says which character comes out, not which
-                // keys make it, and a key of the number pad is another key: not guessed
-                if keypad || one.is_uppercase() || "+?".contains(one) {
+                // a shifted sign says which character comes out, not which keys make it,
+                // and a key of the number pad is another key: not guessed. A capital is
+                // its letter with Shift, when Shift is named too.
+                if keypad || "+?".contains(one) || (one.is_uppercase() && !parts.contains(&"shift")) {
                     return None;
                 }
-                one.to_string()
+                one.to_lowercase().to_string()
             }
         };
         if !crate::actions::key_known(&key) {
@@ -530,7 +627,12 @@ pub fn command_set_keys(list: &Value) -> BTreeMap<String, String> {
 /// Final Cut Pro's own list of shortcuts, read from the Final Cut Pro on this Mac (empty
 /// when it is not there). It is the list Final Cut Pro starts with: someone who changed
 /// their keys in Final Cut Pro changes them here too.
-pub fn final_cut_keys(apps: &[String]) -> BTreeMap<String, String> {
+pub fn final_cut_keys(apps: &[String], own: &std::path::Path) -> BTreeMap<String, String> {
+    // the set CTnext made for Final Cut (`finalcut_set`), for as long as it is kept: the
+    // person imported it there, so its keys are the ones that work
+    if let Some(set) = crate::finalcut_set::read_plist(own) {
+        return command_set_keys(&set);
+    }
     let Some(app) = crate::actions::app_path_for_bundle("com.apple.FinalCut", apps) else { return BTreeMap::new() };
     let resources = std::path::Path::new(&app).join("Contents/Resources");
     let Some(file) =
@@ -546,10 +648,66 @@ pub fn final_cut_keys(apps: &[String]) -> BTreeMap<String, String> {
     serde_json::from_slice::<Value>(&out.stdout).map(|v| command_set_keys(&v)).unwrap_or_default()
 }
 
-/// The shortcut of a command of the Final Cut Pro plug-in, from Final Cut's own list.
-pub fn final_cut_shortcut(keys: &BTreeMap<String, String>, raw: &str) -> Option<String> {
-    keys.get(raw.strip_prefix("$FinalCutPro___Shortcuts___")?).cloned()
+/// Commands of the original Final Cut Pro plug-in that are a command of Final Cut Pro
+/// under another name: (the plug-in's name, Final Cut's own name).
+const FINAL_CUT_PRESS: [(&str, &str); 10] = [
+    ("ExitFullscreen", "ExitFullscreen"),
+    ("BladeAtPlayhead", "BladeAtPlayhead"),
+    ("TrimStart", "TrimStart"),
+    ("TrimEnd", "TrimEnd"),
+    ("TrimSelection", "TrimSelection"),
+    ("EnterFullscreen", "PlayFullscreen"),
+    ("SelectAboveTimelineItem", "SelectUpperItem"),
+    ("SelectBelowTimelineItem", "SelectLowerItem"),
+    ("ResetAdjustTimelineZoom", "ZoomToFit"),
+    ("ResetAdjustVolume", "VolumeZero"),
+];
+
+/// What the plug-in had on a dial, as the two commands of Final Cut Pro that do it one
+/// step at a time: (the plug-in's name, turning left, turning right). The colour dials
+/// (wheels, saturation, temperature…) are not here: Final Cut Pro has no command that
+/// changes one of those by a step.
+const FINAL_CUT_TURN: [(&str, &str, &str); 12] = [
+    ("AdjustTimelineZoom", "ZoomOut", "ZoomIn"),
+    ("AdjustClipHeight", "DecreaseThumbnailSize", "IncreaseThumbnailSize"),
+    ("AdjustWaveformSize", "ClipAppearanceAudioSmaller", "ClipAppearanceAudioBigger"),
+    ("AdjustVolume", "VolumeDown", "VolumeUp"),
+    ("Navigate1Frame", "JumpToPreviousFrame", "JumpToNextFrame"),
+    ("Navigate10Frames", "JumpBackward10Frames", "JumpForward10Frames"),
+    ("NudgeHorizontally", "NudgeLeft", "NudgeRight"),
+    ("NudgeVertically", "NudgeDown", "NudgeUp"),
+    ("ChangeEdit", "PreviousEdit", "NextEdit"),
+    ("ChangeMarker", "PreviousMarker", "NextMarker"),
+    ("ChangeKeyframe", "PreviousKeyframe", "NextKeyframe"),
+    ("ChangeClip", "SelectPreviousItem", "SelectNextItem"),
+];
+
+/// The shortcut of a command of the Final Cut Pro plug-in, from Final Cut's own list
+/// (`keys`): for a press, or for turning left (-1) or right (1). None when Final Cut Pro
+/// has no key for it.
+pub fn final_cut_shortcut(keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
+    let name = raw.strip_prefix("$FinalCutPro___")?;
+    let own = match direction {
+        // (the plug-in's "Shortcuts" are Final Cut's commands under their own name)
+        None => name.strip_prefix("Shortcuts___").or_else(|| FINAL_CUT_PRESS.iter().find(|(theirs, _)| *theirs == name).map(|(_, own)| *own))?,
+        Some(d) => FINAL_CUT_TURN.iter().find(|(theirs, _, _)| *theirs == name).map(|(_, left, right)| if d < 0 { *left } else { *right })?,
+    };
+    // Leaving full screen is the Escape key itself; it is no command with a key in
+    // Final Cut's list.
+    if own == "ExitFullscreen" {
+        return Some("escape".into());
+    }
+    keys.get(own).cloned().or_else(|| {
+        // a command without a key that does the same as one with a key (in Final Cut's
+        // own list both call the same thing: next clip is the down arrow)
+        let same = SAME_AS.iter().find(|(command, _)| *command == own)?.1;
+        keys.get(same).cloned()
+    })
 }
+
+/// Commands of Final Cut Pro without a key of their own that do the same as another
+/// command: (the command, the one with a key).
+const SAME_AS: [(&str, &str); 2] = [("NextClip", "Down"), ("PreviousClip", "Up")];
 
 /// `ctnext --import-check <file>`: what `profile_from` makes of a file, in words: the
 /// pages, how many actions work, and the commands that came in by name only.
@@ -560,8 +718,8 @@ pub fn check(file: &std::path::Path) -> String {
         Err(e) => return format!("Not read: {e}\n"),
     };
     let apps: Vec<String> = crate::catalog::list_apps().into_iter().map(|a| a.path).collect();
-    let keys = if original.plugin == "FinalCutPro" { final_cut_keys(&apps) } else { BTreeMap::new() };
-    let made = profile_from(&original, &|raw| final_cut_shortcut(&keys, raw));
+    let keys = if original.plugin == "FinalCutPro" { final_cut_keys(&apps, &crate::finalcut_set::kept_here()) } else { BTreeMap::new() };
+    let made = profile_from(&original, &|raw, direction| final_cut_shortcut(&keys, raw, direction));
     let p = &made.profile;
     let mut out = String::new();
     let _ = writeln!(out, "Profile \"{}\" (plug-in {}, app in the file \"{}\"), for app: \"{}\"", p.name, original.plugin, original.app, p.app);
@@ -615,7 +773,7 @@ pub fn check(file: &std::path::Path) -> String {
 mod tests {
     use super::*;
 
-    fn no_keys(_: &str) -> Option<String> {
+    fn no_keys(_: &str, _: Option<i32>) -> Option<String> {
         None
     }
 
@@ -636,7 +794,7 @@ mod tests {
         .join(",");
         let info = format!(
             r#"{{"displayName":"My edit","nativePluginName":"Editor",
-            "layout":{{"layoutModes":[{{"modeName":"Main",
+            "layout":{{"layoutModes":[{{"modeName":"Main","homeWorkspaceName":"W2",
               "touchPages":[{{"name":"T1","displayName":"Basics","controls":[{keys_a}]}},{{"name":"T2","displayName":"Tools","controls":[]}},{{"name":"T3","displayName":"Colour","controls":[]}}],
               "encoderPages":[{{"name":"E1","displayName":"Edit dials","controls":[{{"rotateAction":"$@Generic___@MouseWheel","pressAction":""}},{{"rotateAction":"$Editor___Zoom","pressAction":"$Editor___ResetZoom"}}]}},
                               {{"name":"E2","displayName":"Colour dials","controls":[]}}],
@@ -674,6 +832,17 @@ mod tests {
         // the round button of the original, with the workspace's name
         assert_eq!(p.round[0].action, Action::GotoPage { page: 2 });
         assert_eq!(p.round[0].label, "Colour");
+    }
+
+    #[test]
+    fn the_home_button_goes_to_the_workspace_the_original_calls_home() {
+        let home = |p: &Profile| p.square.iter().find(|k| k.fn_action == Action::MainProfile).map(|k| k.action.clone());
+        // the sample's home is its second workspace, whose first key page is the third
+        assert_eq!(home(&profile_from(&sample(), &no_keys).profile), Some(Action::GotoPage { page: 2 }));
+        // a home that is not in the file leaves the button as on a new profile
+        let mut lost = sample();
+        lost.home = "NOWHERE".into();
+        assert_eq!(home(&profile_from(&lost, &no_keys).profile), home(&Profile::general()));
     }
 
     #[test]
@@ -716,7 +885,7 @@ mod tests {
     #[test]
     fn a_command_whose_key_is_known_becomes_that_shortcut() {
         let keys = command_set_keys(&serde_json::json!({ "Paste": { "characterString": "v", "modifiers": "command" } }));
-        let known = |raw: &str| raw.strip_prefix("$Editor___Shortcuts___").and_then(|n| keys.get(n).cloned());
+        let known = |raw: &str, _: Option<i32>| raw.strip_prefix("$Editor___Shortcuts___").and_then(|n| keys.get(n).cloned());
         let made = profile_from(&sample(), &known);
         let key = &made.profile.pages[0].keys[4];
         // (the Fn action of that key was the known one; its press action still is not)
@@ -738,6 +907,158 @@ mod tests {
     }
 
     #[test]
+    fn the_select_edit_dial_goes_to_the_edit_and_selects_it_and_a_nudge_has_no_reset() {
+        let keys = BTreeMap::from([("NextEdit", "'"), ("PreviousEdit", ";"), ("SelectLeftEdge", "[")].map(|(k, v)| (k.to_string(), v.to_string())));
+        let wheel = |keys: BTreeMap<String, String>| {
+            let info = r#"{"displayName":"P","nativePluginName":"FinalCutPro","layout":{"layoutModes":[{"modeName":"Main",
+                "touchPages":[{"name":"T","displayName":"T","controls":[]}],
+                "encoderPages":[{"name":"E","displayName":"E","controls":[{"rotateAction":"$FinalCutPro___NudgeHorizontally","pressAction":"$FinalCutPro___ResetNudgeHorizontally"}]}],
+                "wheelPages":[{"name":"W","displayName":"W","templateName":"WheelToolGeneric2x1Vertical","parameters":{"adjustment":"","actions":"$FinalCutPro___SelectNextEdit"}}],
+                "workspaces":[]}]}}"#;
+            let original = crate::lp5::from_profile_info(info).unwrap();
+            profile_from(&original, &|raw, direction| final_cut_shortcut(&keys, raw, direction)).profile
+        };
+        let p = wheel(keys);
+        let item = &p.wheel_pages[0].items[0];
+        let shortcut = |k: &str| Action::Shortcut { keys: k.into() };
+        assert_eq!(item.right, Action::Sequence { steps: vec![shortcut("'"), shortcut("[")] });
+        assert_eq!(item.left, Action::Sequence { steps: vec![shortcut(";"), shortcut("[")] });
+        // the press of a nudge dial is empty, not amber
+        assert_eq!(p.knob_pages[0].knobs[0].press, Action::None);
+        // without the keys the dial stays amber rather than doing half of it
+        let bare = wheel(BTreeMap::new());
+        assert!(matches!(bare.wheel_pages[0].items[0].press, Action::Unavailable { .. }));
+    }
+
+    #[test]
+    fn the_jog_wheel_steps_frames_and_the_shuttle_plays_when_the_apps_keys_are_known() {
+        let info = r#"{"displayName":"P","nativePluginName":"FinalCutPro","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[]}],"encoderPages":[],
+            "wheelPages":[{"name":"J","displayName":"Jog Wheel","templateName":"WheelToolShuttle","parameters":{}},
+                          {"name":"S","displayName":"Shuttle","templateName":"FinalCutPro___WheelToolShuttle","parameters":{}}],
+            "workspaces":[]}]}}"#;
+        let original = crate::lp5::from_profile_info(info).unwrap();
+        let keys: BTreeMap<String, String> =
+            [("JumpToPreviousFrame", "left"), ("JumpToNextFrame", "right"), ("PlayPause", "space"), ("JogBackward", "j"), ("JogForward", "l"), ("Stop", "k")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into();
+        let p = profile_from(&original, &|raw, direction| final_cut_shortcut(&keys, raw, direction)).profile;
+        let shortcut = |k: &str| Action::Shortcut { keys: k.into() };
+        let (jog, shuttle) = (&p.wheel_pages[0].turn, &p.wheel_pages[1].turn);
+        assert_eq!([&jog.left, &jog.right, &jog.press], [&shortcut("left"), &shortcut("right"), &shortcut("space")]);
+        assert_eq!([&shuttle.left, &shuttle.right, &shuttle.press], [&shortcut("j"), &shortcut("l"), &shortcut("k")]);
+        // one key missing: the wheel stays empty rather than half working
+        let mut fewer = keys.clone();
+        fewer.remove("Stop");
+        let p = profile_from(&original, &|raw, direction| final_cut_shortcut(&fewer, raw, direction)).profile;
+        assert_eq!(p.wheel_pages[1].turn.right, Action::None);
+        assert_ne!(p.wheel_pages[0].turn.right, Action::None);
+    }
+
+    #[test]
+    fn a_dial_of_the_profiles_own_turns_with_its_own_steps_and_the_macs_sound_keys_are_the_volume() {
+        let info = r#"{"displayName":"P","nativePluginName":"Editor","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[{"pressAction":"$@Generic___@ProfileAction___MUTE","fnPressAction":""}]}],
+            "encoderPages":[{"name":"E","displayName":"E","controls":[
+                {"rotateAction":"$@Generic___@MacroAdjustment___VOL","pressAction":"$@Generic___@MacroAdjustment___VOL"},
+                {"rotateAction":"$@Generic___@MacroAdjustment___ZOOM","pressAction":""},
+                {"rotateAction":"$@Generic___@MacroAdjustment___GONE","pressAction":""}]}],
+            "wheelPages":[],"workspaces":[]}]},
+            "macroAdjustments":[
+              {"name":"VOL","displayName":"Mac Volume","actionsLeft":["L"],"actionsRight":["R"],"actionsReset":[],
+               "actionEditorCommands":[{"name":"L","actionParameters":{"keyboardKey":"VolumeDown___1035___VolumeDown___"}},{"name":"R","actionParameters":{"keyboardKey":"VolumeUp___1035___VolumeUp___"}}]},
+              {"name":"ZOOM","displayName":"Zoom","actionsLeft":["A","A"],"actionsRight":["B"],"actionsReset":[],
+               "actionEditorCommands":[{"name":"A","actionParameters":{"keyboardKey":"ControlOrCommand+Shift+KeyF___1___x___"}},{"name":"B","actionParameters":{"keyboardKey":"ControlOrCommand+Shift+KeyS___1___x___"}}]}],
+            "profileActions":[{"name":"$@Generic___@ProfileAction___MUTE","displayName":"Key: (Volume Mute)","actionParameters":{"parameters":{"keyboardKey":"VolumeMute___1035___VolumeMute___"}}}]}"#;
+        let p = profile_from(&crate::lp5::from_profile_info(info).unwrap(), &no_keys).profile;
+        let knobs = &p.knob_pages[0].knobs;
+        // quieter to the left, louder to the right, and no reset: an empty press
+        let (Action::Volume { step: left }, Action::Volume { step: right }) = (&knobs[0].left, &knobs[0].right) else { panic!("{:?}", knobs[0]) };
+        assert!(*left < 0 && *right > 0);
+        assert_eq!(knobs[0].press, Action::None);
+        // its own shortcuts, two steps to the left
+        assert!(matches!(&knobs[1].left, Action::Sequence { steps } if steps.len() == 2));
+        assert!(matches!(knobs[1].right, Action::Shortcut { .. }));
+        // a dial that is not in the file keeps its name
+        assert!(matches!(knobs[2].right, Action::Unavailable { .. }));
+        assert_eq!(p.pages[0].keys[0].action, Action::Mute);
+    }
+
+    #[test]
+    fn the_plug_ins_colour_wheel_pages_become_colour_wheels_of_the_right_wheel() {
+        let info = r#"{"displayName":"P","nativePluginName":"FinalCutPro","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[]}],"encoderPages":[],
+            "wheelPages":[{"name":"A","displayName":"Midtones Wheel","templateName":"WheelToolColorWheelMidtones","parameters":{}},
+                          {"name":"B","displayName":"Master","templateName":"FinalCutPro___WheelToolColorWheelMaster","parameters":{}},
+                          {"name":"C","displayName":"Odd","templateName":"WheelToolColorWheelPurple","parameters":{}}],
+            "workspaces":[]}]}}"#;
+        let p = profile_from(&crate::lp5::from_profile_info(info).unwrap(), &no_keys).profile;
+        let pages = &p.wheel_pages;
+        assert_eq!((pages[0].layout, pages[0].colour_wheel), (WheelLayout::Colour, 2));
+        assert_eq!((pages[1].layout, pages[1].colour_wheel), (WheelLayout::Colour, 0));
+        // turning is that wheel's saturation, both ways
+        assert!(
+            matches!((&pages[0].turn.left, &pages[0].turn.right), (Action::FinalCut { control: l, step: a }, Action::FinalCut { control: r, step: b }) if l == "midtones_saturation" && l == r && *a < 0 && *b > 0)
+        );
+        // a wheel the plug-in does not have is a plain page
+        assert_eq!(pages[2].layout, WheelLayout::List);
+    }
+
+    #[test]
+    fn macros_that_call_macros_that_call_macros_do_not_take_for_ever() {
+        // four macros of 200 steps, each step the next macro, the last one empty: without
+        // a limit that is 200 × 200 × 200 calls for every key that names the first
+        let steps = |to: &str| vec![format!("$@Generic___@Macro___{to}"); 200];
+        let chain = |name: &str, to: &str| serde_json::json!({ "name": name, "displayName": name, "actions": steps(to), "actionEditorCommands": [] });
+        let key = serde_json::json!({ "pressAction": "$@Generic___@Macro___A", "fnPressAction": "$@Generic___@Macro___A" });
+        let turn = serde_json::json!({ "rotateAction": "$@Generic___@MacroAdjustment___T", "pressAction": "$@Generic___@MacroAdjustment___T" });
+        let info = serde_json::json!({
+            "displayName": "Slow", "nativePluginName": "Editor",
+            "layout": { "layoutModes": [{ "modeName": "Main",
+                "touchPages": (0..40).map(|i| serde_json::json!({ "name": format!("T{i}"), "displayName": "T", "controls": vec![key.clone(); 12] })).collect::<Vec<_>>(),
+                "encoderPages": [{ "name": "E", "displayName": "E", "controls": vec![turn; 6] }],
+                "wheelPages": [], "workspaces": [] }] },
+            "macroCommands": [chain("A", "B"), chain("B", "C"), chain("C", "D"), serde_json::json!({ "name": "D", "displayName": "D", "actions": [], "actionEditorCommands": [] })],
+            "macroAdjustments": [{ "name": "T", "displayName": "T", "actionsLeft": steps("A"), "actionsRight": steps("A"), "actionsReset": steps("A"), "actionEditorCommands": [] }],
+        });
+        let original = crate::lp5::from_profile_info(&info.to_string()).unwrap();
+        let source = |work: usize| {
+            let of = |kind: &str| -> Vec<&Part> { original.parts.iter().filter(|p| p.kind == kind).collect() };
+            Source {
+                touches: of("Schermtoetsen"),
+                knobs: of("Draaiknoppen"),
+                wheels: vec![],
+                workspaces: vec![],
+                macros: of("Macro"),
+                turns: of("Draaimacro"),
+                own: vec![],
+                app_keys: &no_keys,
+                work: std::cell::Cell::new(work),
+            }
+        };
+        // the work that one key asks for is more than the whole profile's allowance…
+        let s = source(usize::MAX);
+        s.command("$@Generic___@Macro___C", None, 2);
+        let one_level = usize::MAX - s.work.get();
+        assert!(one_level > 100 && one_level.pow(3) > MAX_WORK * 10, "{one_level}");
+        // …so the import stops working things out, and still gives a profile
+        let made = profile_from(&original, &no_keys);
+        assert_eq!(made.profile.pages.len(), 40);
+    }
+
+    #[test]
+    fn a_command_without_a_key_borrows_the_key_of_the_command_that_does_the_same() {
+        let mut keys = BTreeMap::from([("Down".to_string(), "down".to_string())]);
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___NextClip", None).as_deref(), Some("down"));
+        // without that key there is nothing to borrow
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___PreviousClip", None), None);
+        // its own key goes first
+        keys.insert("NextClip".into(), "cmd+down".into());
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___NextClip", None).as_deref(), Some("cmd+down"));
+        assert_eq!(final_cut_shortcut(&BTreeMap::new(), "$FinalCutPro___ExitFullscreen", None).as_deref(), Some("escape"));
+    }
+
+    #[test]
     fn final_cuts_own_list_gives_keys_and_leaves_out_what_cannot_be_pressed() {
         let keys = command_set_keys(&serde_json::json!({
             "Copy": { "characterString": "c", "modifiers": "command" },
@@ -745,6 +1066,9 @@ mod tests {
             "Next": { "characterString": "NSRightArrowFunctionKey", "modifiers": "keypad function" },
             "Start": [{ "characterString": "9", "modifiers": "keypad" }, { "characterString": "i", "modifiers": "" }],
             "Capital": { "characterString": "F", "modifiers": "" },
+            "PlayFullscreen": { "characterString": "F", "modifiers": "shift command" },
+            "ZoomIn": { "characterString": "=", "modifiers": "command" },
+            "ZoomOut": { "characterString": "-", "modifiers": "command" },
             "Nothing": { "characterString": "", "modifiers": "" },
             "Strange": { "characterString": "c", "modifiers": "hyper" },
         }));
@@ -758,8 +1082,17 @@ mod tests {
         for missing in ["Capital", "Nothing", "Strange"] {
             assert!(!keys.contains_key(missing), "{missing}");
         }
-        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___Copy").as_deref(), Some("cmd+c"));
-        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Copy"), None);
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Shortcuts___Copy", None).as_deref(), Some("cmd+c"));
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___Copy", None), None);
+        // a capital with Shift named is that letter with Shift
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___EnterFullscreen", None).as_deref(), Some("cmd+shift+f"));
+        // a dial: one command of Final Cut Pro for each way, and none for a press
+        let (left, right) =
+            (final_cut_shortcut(&keys, "$FinalCutPro___AdjustTimelineZoom", Some(-1)), final_cut_shortcut(&keys, "$FinalCutPro___AdjustTimelineZoom", Some(1)));
+        assert_eq!((left.as_deref(), right.as_deref()), (Some("cmd+-"), Some("cmd+=")));
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___AdjustTimelineZoom", None), None);
+        // a colour dial has no command in Final Cut Pro: it stays what it was, a name
+        assert_eq!(final_cut_shortcut(&keys, "$FinalCutPro___MasterSaturation", Some(1)), None);
     }
 
     #[test]

@@ -277,6 +277,9 @@ impl CtnextApp {
                     edit,
                     layouts: super::editors::LAYOUTS.iter().map(|(_, n)| crate::i18n::tr(n).to_string()).collect(),
                     layout: edit.and_then(|i| super::editors::LAYOUTS.iter().position(|(l, _)| *l == p.wheel_pages[i].layout)).unwrap_or(0),
+                    colour: edit
+                        .filter(|i| p.wheel_pages[*i].layout == crate::config::WheelLayout::Colour)
+                        .map(|i| p.wheel_pages[i].colour_wheel.min(3) as usize),
                     ring: edit.map(|i| p.wheel_pages[i].ring).unwrap_or_default(),
                     tap_next: edit.is_some_and(|i| p.wheel_pages[i].tap_next),
                     place: match edit {
@@ -392,7 +395,7 @@ impl CtnextApp {
         let mut add_item = None;
         let item = |j: usize, k: usize| 10 + 3 * j + k;
         match wp.layout {
-            WheelLayout::Clock | WheelLayout::Info => {}
+            WheelLayout::Clock | WheelLayout::Info | WheelLayout::Colour => {}
             WheelLayout::List => {
                 for (j, it) in wp.items.iter().enumerate() {
                     names.insert(item(j, 1), (j, t!("Slider {p0}:", p0 = j + 1), it.label.clone()));
@@ -416,7 +419,7 @@ impl CtnextApp {
         // turning: the clock's, or with no area picked
         let turning = !matches!(wp.layout, WheelLayout::List);
         if turning {
-            let (l, r) = if matches!(wp.layout, WheelLayout::Clock | WheelLayout::Info) {
+            let (l, r) = if matches!(wp.layout, WheelLayout::Clock | WheelLayout::Info | WheelLayout::Colour) {
                 (t!("Turn left:").to_string(), t!("Turn right:").to_string())
             } else {
                 (t!("No area picked, turn left:").to_string(), t!("No area picked, turn right:").to_string())
@@ -537,6 +540,7 @@ impl CtnextApp {
                             }
                         }
                     }
+                    Edit::WheelColour(which) => p.wheel_pages[i].colour_wheel = (*which).min(3) as u8,
                     Edit::WheelRing(c) => p.wheel_pages[i].ring = c.unwrap_or_default(),
                     Edit::WheelTapNext(on) => p.wheel_pages[i].tap_next = *on,
                     Edit::WheelPlace(n) => {

@@ -108,6 +108,7 @@ pub fn inspector_shot(prefix: &str) {
                 .map(String::from)
                 .to_vec(),
             layout: 3,
+            colour: None,
             ring: [0, 0, 0],
             tap_next: false,
             place: 1,
@@ -147,6 +148,19 @@ pub fn inspector_shot(prefix: &str) {
                 println!("{path}");
             }
         }
+        // a colour wheel page: the choice of which wheel under the layout
+        if let Some(wheel) = k.wheel.as_mut() {
+            wheel.layouts.push("Kleurwiel (Final Cut Pro)".into());
+            wheel.layout = wheel.layouts.len() - 1;
+            wheel.colour = Some(2);
+        }
+        w.target.ivars().tab.set(1);
+        k.key = "demo-wheel-colour".into();
+        w.refresh(Some(k.clone()));
+        let path = format!("{prefix}-wheel-colour.png");
+        if w.save_picture(&path).is_ok() {
+            println!("{path}");
+        }
         // renaming the wheel page, letter by letter: the field stays (no rebuild while typing)
         w.target.ivars().tab.set(1);
         w.window.makeKeyAndOrderFront(None);
@@ -183,7 +197,16 @@ pub fn inspector_shot(prefix: &str) {
         }
     }
     let mac = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+c".into() }, Action::Wait { ms: 300 }, Action::GotoPage { page: 2 }] };
-    for (name, action) in [("shortcut", Action::Shortcut { keys: "cmd+v".into() }), ("page", Action::GotoPage { page: 1 }), ("macro", mac)] {
+    let final_cut = |control: &str, step: i32| Action::FinalCut { control: control.into(), step };
+    let samples = [
+        ("shortcut", Action::Shortcut { keys: "cmd+v".into() }),
+        ("page", Action::GotoPage { page: 1 }),
+        ("macro", mac),
+        ("final-cut", final_cut("highlights_saturation", 1)),
+        ("final-cut-add", final_cut("add_wheels", 0)),
+        ("final-cut-effect", Action::FinalCutApply { what: "effect".into(), name: "Gaussian".into() }),
+    ];
+    for (name, action) in samples {
         let info = ActionInfo {
             actions: vec![(0, "Als ik druk:".into(), action)],
             menu: menu.clone(),

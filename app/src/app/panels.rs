@@ -548,11 +548,11 @@ impl CtnextApp {
         let final_cut = original.plugin == "FinalCutPro";
         let keys = if final_cut {
             let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
-            crate::original_import::final_cut_keys(&paths)
+            crate::original_import::final_cut_keys(&paths, &crate::finalcut_set::kept_here())
         } else {
             Default::default()
         };
-        let made = crate::original_import::profile_from(original, &|raw| crate::original_import::final_cut_shortcut(&keys, raw));
+        let made = crate::original_import::profile_from(original, &|raw, direction| crate::original_import::final_cut_shortcut(&keys, raw, direction));
         let (pages, knobs, wheels) = (made.profile.pages.len(), made.profile.knob_pages.len(), made.profile.wheel_pages.len());
         crate::config::add_profiles(&mut self.cfg.profiles, vec![made.profile]);
         let last = self.cfg.profiles.len() - 1;
@@ -583,6 +583,85 @@ impl CtnextApp {
     fn not_imported(&mut self, line: String, why: String) {
         self.log(line);
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(t!("This profile was not taken over")).set_description(why).show();
+    }
+
+    /// File → Shortcut Set for Final Cut Pro: makes a file Final Cut can import, in which
+    /// the commands without a key have one, and keeps a copy so CTnext knows those keys.
+    /// With a copy kept already, it can also be given up.
+    pub(super) fn final_cut_set(&mut self) {
+        use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+        let title = t!("Shortcut set for Final Cut Pro");
+        let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
+        let Some(app) = crate::actions::app_path_for_bundle("com.apple.FinalCut", &paths) else {
+            MessageDialog::new().set_level(MessageLevel::Warning).set_title(title).set_description(t!("Final Cut Pro was not found on this Mac.")).show();
+            return;
+        };
+        let kept = crate::finalcut_set::kept_here();
+        let (standard, exported, stop, cancel) = (t!("Final Cut's standard set"), t!("A set I exported…"), t!("Stop using it"), t!("Cancel"));
+        if kept.is_file() {
+            let answer = MessageDialog::new()
+                .set_title(title)
+                .set_description(t!(
+                    "CTnext uses the keys of the shortcut set it made for Final Cut Pro. You can make it again (after an update of Final Cut Pro, say), or stop using it: CTnext then goes by Final Cut's standard keys again. The set stays in Final Cut Pro until you remove it there."
+                ))
+                .set_buttons(MessageButtons::YesNoCancelCustom(t!("Make it again").into(), stop.into(), cancel.into()))
+                .show();
+            match answer {
+                MessageDialogResult::Custom(chosen) if chosen == stop => {
+                    match std::fs::remove_file(&kept) {
+                        Ok(()) => self.log(t!("The shortcut set for Final Cut Pro is no longer used")),
+                        Err(e) => self.log(t!("The shortcut set could not be removed: {e}", e = e.to_string())),
+                    }
+                    return;
+                }
+                MessageDialogResult::Custom(chosen) if chosen == t!("Make it again") => {}
+                _ => return,
+            }
+        }
+        let answer = MessageDialog::new()
+            .set_title(title)
+            .set_description(t!(
+                "Many commands of Final Cut Pro have no key, so a key of the console cannot do them. CTnext can make a shortcut set in which they have one: your keys stay as they are, the commands without a key get a combination with Control that is still free. You import that set in Final Cut Pro yourself; nothing changes there until you do.\n\nStart from which set?"
+            ))
+            .set_buttons(MessageButtons::YesNoCancelCustom(standard.into(), exported.into(), cancel.into()))
+            .show();
+        let base = match answer {
+            MessageDialogResult::Custom(chosen) if chosen == standard => None,
+            MessageDialogResult::Custom(chosen) if chosen == exported => {
+                let Some(file) = rfd::FileDialog::new()
+                    .set_title(t!("Choose the set you exported from Final Cut Pro"))
+                    .add_filter(t!("Shortcut set"), &["commandset"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                Some(file)
+            }
+            _ => return,
+        };
+        let mut save = rfd::FileDialog::new().set_title(t!("Save the shortcut set")).set_file_name("CTnext.commandset");
+        if let Some(downloads) = dirs::download_dir() {
+            save = save.set_directory(downloads);
+        }
+        let Some(out) = save.save_file() else { return };
+        let resources = std::path::Path::new(&app).join("Contents/Resources");
+        let dir = kept.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        match crate::finalcut_set::make(&resources, base.as_deref(), &out, &dir) {
+            Ok(n) => {
+                self.log(t!("Shortcut set for Final Cut Pro made: {n} commands got a key", n = n));
+                MessageDialog::new()
+                    .set_title(title)
+                    .set_description(t!(
+                        "{n} commands got a key. Now in Final Cut Pro:\n\n1. Choose Final Cut Pro → Command Sets → Import… and pick the file you just saved.\n2. Choose Final Cut Pro → Command Sets → CTnext.\n\nFrom now on CTnext uses these keys. Import your original Final Cut Pro profile again and its amber keys that are a Final Cut command work.",
+                        n = n
+                    ))
+                    .show();
+            }
+            Err(e) => {
+                self.log(t!("The shortcut set for Final Cut Pro was not made: {e}", e = e.clone()));
+                MessageDialog::new().set_level(MessageLevel::Warning).set_title(title).set_description(e).show();
+            }
+        }
     }
 
     /// File → Add Basic Profiles: the general profile and the ready-made ones that are

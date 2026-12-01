@@ -173,6 +173,15 @@ impl Inspector {
             }
             if page_edited {
                 rows.push(vec![label(mtm, t!("Layout:")).v(), self.popup(&wi.layouts, wi.layout, Slot::WheelLayout, 260.0).v()]);
+                if let Some(which) = wi.colour {
+                    let wheels = [t!("Global"), t!("Shadows"), t!("Midtones"), t!("Highlights")].map(str::to_string);
+                    rows.push(vec![label(mtm, t!("Colour wheel:")).v(), self.popup(&wheels, which, Slot::WheelColour, 260.0).v()]);
+                    tall.push(rows.len());
+                    rows.push(vec![
+                        empty(mtm),
+                        note(mtm, t!("Slide a finger over the wheel's screen and this colour wheel of Final Cut Pro is pushed the same way. Turning and pressing the wheel do what you set below."), 300.0).v(),
+                    ]);
+                }
                 let mut ring: Vec<Retained<NSView>> = Vec::new();
                 for c in PALETTE {
                     let b = self.button("", Edit::WheelRing(Some(c)));
@@ -583,6 +592,12 @@ impl Inspector {
             Action::Back => Some(t!("Back to the profile and page from before the last switch on the console.")),
             Action::Media { command } if command == "pause" => Some(t!("Pauses what is playing, and Music, Spotify and Podcasts when they are open.")),
             Action::Unavailable { .. } => Some(t!("This original command is not available in CTnext yet.")),
+            Action::FinalCutApply { .. } => Some(t!(
+                "Applies an effect or a transition of Final Cut Pro to what is selected there, while Final Cut Pro is in front. Type its name as Final Cut's browser shows it. CTnext looks it up in the browser and double-clicks it, so the pointer jumps there and back."
+            )),
+            Action::FinalCut { .. } => Some(t!(
+                "Turns this control in Final Cut Pro's inspector, while Final Cut Pro is in front. For a colour control CTnext opens the Color inspector and chooses the clip's colour wheels or colour board itself, and adds them when the clip has none. Opacity, scale, rotation and position need the Video inspector to show. Step 0 puts the control back."
+            )),
             _ => None,
         };
         if let Some(text) = explain {
@@ -669,6 +684,23 @@ impl Inspector {
                 let labels: Vec<String> = list.iter().map(|(_, l)| l.clone()).collect();
                 let chosen = values.iter().position(|v| v == command);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(which, values), w));
+            }
+            Action::FinalCutApply { what, name } => {
+                let values = ["effect".to_string(), "transition".to_string()];
+                let labels = [t!("Effect").to_string(), t!("Transition").to_string()];
+                let chosen = values.iter().position(|v| v == what);
+                add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::FinalCutApply, values.to_vec()), w));
+                add!(t!("Name:"), self.text_field(name, Field::Text, w, "Gaussian").v());
+            }
+            Action::FinalCut { control, step } => {
+                let values: Vec<String> = crate::finalcut::CONTROLS.iter().map(|(v, _)| v.to_string()).collect();
+                let labels: Vec<String> = crate::finalcut::CONTROLS.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
+                let chosen = values.iter().position(|v| v == control);
+                add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::FinalCut, values), w));
+                // (adding a correction has no step)
+                if !control.starts_with("add_") {
+                    add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
+                }
             }
             Action::Lightroom { parameter, direction } => {
                 // the sliders and commands, and exporting with one of your presets

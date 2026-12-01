@@ -76,6 +76,8 @@ pub struct Live {
     /// A finger is on the wheel screen: where and when it came down, and whether
     /// the wheel was turned meanwhile (then it was no tap).
     pub wheel_touch: Option<(u16, u16, Instant, bool)>,
+    /// Colour wheel: where the finger on the wheel's screen was last, to follow it.
+    pub wheel_slide: Option<(u16, u16)>,
     /// Ring around the wheel's screen (setting, see Config::wheel_ring).
     pub wheel_ring: u8,
     /// Apps that never switch the profile (empty: the option is off).
@@ -274,6 +276,10 @@ fn wheel_page_canvas(r: &Renderer, wp: &crate::config::WheelPage, item: Option<u
     match wp.layout {
         WheelLayout::Clock => return r.wheel_clock(&crate::util::clock::Local::now(), rotation),
         WheelLayout::Info => return r.wheel_info(&crate::util::clock::Local::now(), rotation),
+        WheelLayout::Colour => {
+            let which = [t!("Global"), t!("Shadows"), t!("Midtones"), t!("Highlights")].get(wp.colour_wheel as usize).copied().unwrap_or("");
+            return r.wheel_colour(&wp.name, which);
+        }
         _ => {}
     }
     if wp.layout == WheelLayout::List {
@@ -411,6 +417,7 @@ impl Live {
             wheel_page: None,
             wheel_item: None,
             wheel_touch: None,
+            wheel_slide: None,
             wheel_ring: 0,
             ignored_apps: Vec::new(),
             lamp_brightness: 100,

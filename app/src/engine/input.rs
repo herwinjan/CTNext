@@ -273,7 +273,43 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
 }
 
 /// A finger on the wheel screen.
+/// A colour wheel page: the finger slid from where it was to (x, y) on the wheel's screen.
+/// The colour of Final Cut's wheel is pushed the same way, one step for every two
+/// pixels. A finger that only rests or taps moves nothing, and a jump (the screen now
+/// and then reports a place nobody touched) is no slide.
+fn colour_slide(live: &mut Live, x: u16, y: u16, ended: bool, fx: &mut Fx) -> bool {
+    let wheel = live.cur_wheel_page().filter(|w| w.layout == crate::config::WheelLayout::Colour && live.crop.is_none()).map(|w| w.colour_wheel.min(3) as usize);
+    let (Some(wheel), false) = (wheel, ended) else {
+        live.wheel_slide = None;
+        return false;
+    };
+    let Some((from_x, from_y)) = live.wheel_slide.replace((x, y)) else { return false };
+    let (dx, dy) = (i32::from(x) - i32::from(from_x), i32::from(y) - i32::from(from_y));
+    if dx.abs().max(dy.abs()) > SLIDE_JUMP {
+        return false;
+    }
+    let (right, up) = (dx / 2, -dy / 2);
+    // (what is left of an odd pixel is kept for the next move)
+    live.wheel_slide = Some(((i32::from(x) - dx % 2) as u16, (i32::from(y) - dy % 2) as u16));
+    let name = ["global", "shadows", "midtones", "highlights"][wheel];
+    for (steps, way) in [(right, "x"), (up, "y")] {
+        if steps != 0 {
+            apply(live, Action::FinalCut { control: format!("{name}_push_{way}"), step: steps }, fx);
+        }
+    }
+    right != 0 || up != 0
+}
+
+/// The furthest a finger gets between two reports of the wheel's screen, in pixels.
+const SLIDE_JUMP: i32 = 60;
+
 pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant, fx: &mut Fx) {
+    // a slide over a colour wheel is no tap (as a turn of the wheel is none)
+    if colour_slide(live, x, y, ended, fx)
+        && let Some(touch) = live.wheel_touch.as_mut()
+    {
+        touch.3 = true;
+    }
     // A tap counts when the finger lifts after a short touch without turning:
     // a finger resting on the screen while turning the wheel is no tap.
     let tap = if ended {

@@ -556,6 +556,17 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         }
         Action::Media { command } => one_of(command, &crate::config::MEDIA, "media command")?,
         Action::System { function } => one_of(function, &crate::config::SYSTEM, "macOS function")?,
+        Action::FinalCutApply { what, name } => {
+            one_of(what, &[("effect", ""), ("transition", "")], "kind (effect or transition)")?;
+            text(name, "name")?;
+            if name.trim().is_empty() || name.chars().count() > crate::finalcut::MAX_NAME || name.chars().any(char::is_control) {
+                return Err("Give the name of the effect or transition as Final Cut Pro's browser shows it.".into());
+            }
+        }
+        Action::FinalCut { control, step: s } => {
+            one_of(control, crate::finalcut::CONTROLS, "Final Cut Pro colour control")?;
+            step(*s, crate::finalcut::MAX_STEP, "step")?;
+        }
         Action::Info { what } => one_of(what, crate::config::INFO, "thing an info key shows")?,
         Action::HoldKey { key } => one_of(key, crate::actions::HOLD_KEYS, "key to hold")?,
         Action::Wait { ms } => {
@@ -824,6 +835,22 @@ An action is a JSON object with a "type". Page numbers count from 1.
 ## Lightroom Classic (only works in a profile for Lightroom Classic)
 {"type":"Lightroom","parameter":"Exposure2012","direction":1}   a slider: left -1, right 1, press 0 (reset)
 {"type":"Lightroom","parameter":"ToolCrop","direction":0}       a command
+
+## Final Cut Pro (works while Final Cut Pro is in front; CTnext shows the clip's colour wheels or colour board itself)
+{"type":"FinalCut","control":"temperature","step":1}   for a knob: left -1, right 1, press 0 (back to rest). Controls:
+    colour wheels: temperature, tint, hue, mix, and for each of global, shadows, midtones, highlights:
+    global_saturation, global_brightness, global_red, global_green, global_blue
+    global_push_x, global_push_y (the wheel's colour pushed right or up, as a finger on the wheel does)
+    colour board, for each of the same four: board_color_global (amount), board_angle_global,
+    board_saturation_global, board_exposure_global
+    Color Adjustments correction: adj_exposure, adj_contrast, adj_brightness, adj_highlights, adj_black_point,
+    adj_shadows, adj_saturation, adj_highlights_warmth, adj_highlights_tint, adj_midtones_warmth,
+    adj_midtones_tint, adj_shadows_warmth, adj_shadows_tint
+    Video inspector (must be showing): opacity, scale, rotation, position_x, position_y
+    for a key, adding a correction to the clip: add_wheels, add_board, add_curves, add_huesat, add_adjustments (step 0)
+
+{"type":"FinalCutApply","what":"effect","name":"Gaussian"}   applies an effect ("effect") or a transition ("transition")
+    to what is selected in Final Cut Pro, by its name in Final Cut's browser (in Final Cut's language)
 
 ## Several steps (a macro)
 {"type":"Sequence","steps":[{"type":"Shortcut","keys":"cmd+a"},{"type":"Wait","ms":200},{"type":"Shortcut","keys":"cmd+c"}]}

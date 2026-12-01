@@ -50,7 +50,7 @@ fn read_stored(text: &str) -> Option<crate::lp5::Original> {
             Some(crate::lp5::Part { mode: e.mode, kind: e.kind, name: e.name, raw })
         })
         .collect();
-    Some(crate::lp5::Original { name: "Lightroom Classic".into(), plugin: "Lightroom".into(), app: String::new(), parts })
+    Some(crate::lp5::Original { name: "Lightroom Classic".into(), plugin: "Lightroom".into(), app: String::new(), home: String::new(), parts })
 }
 
 fn all_parts() -> Parts {

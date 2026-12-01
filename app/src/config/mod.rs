@@ -125,6 +125,19 @@ pub enum Action {
     },
     /// Back to the profile and page before the last change made on the console.
     Back,
+    /// One control of Final Cut Pro's colour wheels (see `finalcut::CONTROLS`), `step`
+    /// steps up or down; 0 puts it back at rest.
+    FinalCut {
+        control: String,
+        #[serde(default)]
+        step: i32,
+    },
+    /// Applies an effect ("effect") or a transition ("transition") of Final Cut Pro to
+    /// what is selected there, by its name in Final Cut's browser.
+    FinalCutApply {
+        what: String,
+        name: String,
+    },
     /// An action of a plug-in (see the plugins module).
     Plugin {
         plugin: String,
@@ -319,6 +332,20 @@ impl Action {
             Action::Wait { ms } => *ms = (*ms).min(MAX_WAIT_MS),
             Action::SetVolume { level } => *level = (*level).min(100),
             Action::Volume { step } | Action::Brightness { step } => *step = (*step).clamp(-100, 100),
+            Action::FinalCutApply { what, name } => {
+                if what.len() > 20 {
+                    what.clear();
+                }
+                if name.chars().count() > crate::finalcut::MAX_NAME {
+                    *name = name.chars().take(crate::finalcut::MAX_NAME).collect();
+                }
+            }
+            Action::FinalCut { control, step } => {
+                *step = (*step).clamp(-crate::finalcut::MAX_STEP, crate::finalcut::MAX_STEP);
+                if control.len() > 40 {
+                    control.clear();
+                }
+            }
             Action::Scroll { dx, dy } | Action::Mouse { dx, dy, .. } => {
                 *dx = (*dx).clamp(-500, 500);
                 *dy = (*dy).clamp(-500, 500);
@@ -345,7 +372,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 33] = [
+    pub const KINDS: [&'static str; 35] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -379,6 +406,8 @@ impl Action {
         "Go to profile",
         "Back",
         "Plug-in",
+        "Final Cut Pro control",
+        "Final Cut Pro effect or transition",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -416,6 +445,8 @@ impl Action {
             Action::GotoProfile { .. } => 30,
             Action::Back => 31,
             Action::Plugin { .. } => 32,
+            Action::FinalCut { .. } => 33,
+            Action::FinalCutApply { .. } => 34,
         }
     }
 
@@ -453,6 +484,8 @@ impl Action {
             30 => Action::GotoProfile { name: String::new() },
             31 => Action::Back,
             32 => Action::Plugin { plugin: String::new(), action: String::new(), params: BTreeMap::new(), page: None },
+            33 => Action::FinalCut { control: "temperature".into(), step: 1 },
+            34 => Action::FinalCutApply { what: "effect".into(), name: String::new() },
             _ => Action::None,
         }
     }
@@ -499,6 +532,28 @@ impl Action {
             Action::Brightness { step } => t!("Brightness {step}", step = format!("{step:+}")),
             Action::Raycast { title, .. } => t!("Raycast: {title}", title = title),
             Action::RaycastScript { title, .. } => t!("Raycast: {title}", title = title),
+            Action::FinalCutApply { name, .. } if name.trim().is_empty() => t!("Final Cut: effect (not chosen yet)").into(),
+            Action::FinalCutApply { what, name } => {
+                if what == "transition" {
+                    t!("Final Cut transition: {name}", name = name)
+                } else {
+                    t!("Final Cut effect: {name}", name = name)
+                }
+            }
+            Action::FinalCut { control, step } => {
+                let name = crate::finalcut::CONTROLS
+                    .iter()
+                    .find(|(c, _)| c == control)
+                    .map(|(_, n)| crate::i18n::tr(n).to_string())
+                    .unwrap_or_else(|| control.clone());
+                if control.starts_with("add_") {
+                    t!("Final Cut: {name}", name = name)
+                } else if *step == 0 {
+                    t!("Final Cut: {name} back", name = name)
+                } else {
+                    t!("Final Cut: {name} {step}", name = name, step = format!("{step:+}"))
+                }
+            }
             Action::Media { command } => {
                 MEDIA.iter().find(|(c, _)| c == command).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| command.clone())
             }
@@ -691,12 +746,15 @@ pub enum WheelLayout {
     Clock,
     /// The time, the date and the moon.
     Info,
+    /// A colour wheel of Final Cut Pro: sliding a finger over the screen pushes that
+    /// wheel's colour the same way (see `WheelPage::colour_wheel`).
+    Colour,
 }
 
 impl WheelLayout {
     pub fn zones(self) -> usize {
         match self {
-            WheelLayout::List | WheelLayout::Clock | WheelLayout::Info => 0,
+            WheelLayout::List | WheelLayout::Clock | WheelLayout::Info | WheelLayout::Colour => 0,
             WheelLayout::Halves => 2,
             WheelLayout::Thirds => 3,
             WheelLayout::Grid | WheelLayout::Cross => 4,
@@ -707,7 +765,7 @@ impl WheelLayout {
     pub fn zone_at(self, x: u16, y: u16) -> usize {
         let (x, y) = (x.min(239) as i32, y.min(239) as i32);
         match self {
-            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info => usize::from(y >= 120),
+            WheelLayout::List | WheelLayout::Halves | WheelLayout::Clock | WheelLayout::Info | WheelLayout::Colour => usize::from(y >= 120),
             WheelLayout::Thirds => (x / 80) as usize,
             WheelLayout::Grid => usize::from(y >= 120) * 2 + usize::from(x >= 120),
             WheelLayout::Cross => {
@@ -743,6 +801,14 @@ pub struct WheelPage {
     /// Colour of the ring around the screen on this page; black = as set in Instellingen.
     #[serde(default)]
     pub ring: [u8; 3],
+    /// Colour wheel: which of Final Cut Pro's wheels (0 global, 1 shadows, 2 midtones,
+    /// 3 highlights).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub colour_wheel: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -126,8 +126,45 @@ tells you what it took over.
   only holds their *name*, not what they did. They land on the right key under that name,
   in amber. Select such a key and give it a shortcut of your own.
 - **Final Cut Pro** does better: most of its commands are Final Cut's own, and CTnext
-  looks up their keys in the Final Cut Pro on your Mac. Dials that turned a colour wheel
-  or a slider stay amber.
+  looks up their keys in the Final Cut Pro on your Mac. The editing dials work too (zoom,
+  clip height, volume, frame by frame, nudge, next edit or marker), and the wheel pages
+  for moving through the film: the jog wheel steps a frame at a time (press: play or
+  pause), the shuttle plays backward or forward, faster with every click (press: stop).
+  - **The colour dials** work as well: temperature, tint, mix, and for each of the four
+    colour wheels its saturation, brightness and red, green and blue. Final Cut Pro has no
+    key for these, so CTnext sets them in Final Cut's Color inspector itself, while
+    Final Cut Pro is in front. Turn a dial and CTnext opens the Color inspector and
+    chooses the clip's colour wheels; a clip that has none gets them. The four wheels
+    must show together (view *All Wheels*). Pressing the dial puts the control back.
+  - You can put these on a dial yourself too: choose *Final Cut Pro control* as the action.
+    That list also has the **colour board**: per puck (global, shadows, midtones,
+    highlights) the colour amount and angle, the saturation and the exposure. CTnext
+    chooses the right tab of the board itself. And for a key: adding colour wheels, a
+    colour board, colour curves, hue/saturation curves or colour adjustments to the clip.
+  - It also has the controls of the **Color Adjustments** correction (exposure, contrast,
+    brightness, highlights, black point, shadows, saturation, and the warmth and tint of
+    highlights, midtones and shadows).
+  - **A colour wheel on the wheel's screen**: a wheel page with the layout *Colour wheel
+    (Final Cut Pro)* shows a ring of colours. Slide a finger over it and that colour wheel
+    of Final Cut Pro is pushed the same way; turn the wheel for its saturation and press
+    it to take the colour out again. The colour wheel pages of an original profile become
+    these. This part is new and has not been tried on a console yet.
+  - The same action turns a clip's **opacity, scale, rotation and position** (with the
+    Video inspector showing, *Compositing* and *Transform* unfolded).
+  - **An effect or a transition on a key**: choose *Final Cut Pro effect or transition* and
+    type its name as Final Cut's browser shows it (in Final Cut's language). CTnext looks
+    it up in the browser and double-clicks it, so the pointer jumps there and back for a
+    moment. A name that fits more than one effect is not guessed: nothing is applied.
+  - **Commands without a key.** Some commands of Final Cut Pro have no key in its standard
+    set (switching a clip's effects off, audio fades, a new library…), so they stay amber.
+    Choose *File → Shortcut Set for Final Cut Pro…* and CTnext makes a shortcut set in
+    which they have one: your own keys stay as they are, the commands without a key get a
+    free combination with Control. You import that file in Final Cut Pro yourself
+    (*Final Cut Pro → Command Sets → Import…*) and choose it there (*Command Sets →
+    CTnext*); nothing changes in Final Cut Pro until you do. Then import your original
+    profile again. If you use a set of your own in Final Cut Pro, export it first
+    (*Command Sets → Export…*) and let CTnext start from that one.
+  - This is new and tried with Final Cut Pro 11 only; tell us how it goes with yours.
 - Pictures on the keys are not in the file; choose a symbol in the Inspector.
 
 This part is new. If a profile comes in wrong, please

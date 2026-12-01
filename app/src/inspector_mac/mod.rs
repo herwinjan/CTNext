@@ -62,6 +62,8 @@ pub enum Edit {
     WheelPick(Option<usize>),
     WheelNew,
     WheelLayout(usize),
+    /// Colour wheel page: which of Final Cut Pro's wheels (0 global … 3 highlights).
+    WheelColour(usize),
     /// The ring's colour (None: as set in Settings).
     WheelRing(Option<[u8; 3]>),
     WheelTapNext(bool),
@@ -102,6 +104,8 @@ pub struct WheelInfo {
     pub edit: Option<usize>,
     pub layouts: Vec<String>,
     pub layout: usize,
+    /// A colour wheel page: which of Final Cut Pro's wheels it is (None: another layout).
+    pub colour: Option<usize>,
     /// The ring's colour ([0, 0, 0]: as set in Settings).
     pub ring: [u8; 3],
     pub tap_next: bool,
@@ -239,6 +243,7 @@ enum Slot {
     /// pages: a new one).
     WheelPick(usize),
     WheelLayout,
+    WheelColour,
     /// One of "when is it on the wheel".
     WheelPlace(usize),
     /// The icon menu: symbol, app, picture, none.
@@ -378,6 +383,8 @@ pub enum ChooseField {
     System,
     Hold,
     Info,
+    FinalCut,
+    FinalCutApply,
 }
 
 /// The state of a plug-in action's lists, asked as the Action tab asks them (to build it
@@ -426,6 +433,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
     match (f, &mut a) {
         (Field::Keys, Action::Shortcut { keys }) => *keys = crate::config::shortcut_from_signs(text),
         (Field::Text, Action::Text { text: t }) => *t = text.to_string(),
+        (Field::Text, Action::FinalCutApply { name, .. }) => *name = text.trim().chars().take(crate::finalcut::MAX_NAME).collect(),
         (Field::Url, Action::OpenUrl { url }) => *url = text.trim().to_string(),
         (Field::Command, Action::Shell { command }) => *command = text.to_string(),
         (Field::App(paths), Action::OpenApp { name }) => *name = pick(paths).unwrap_or_else(|| text.trim().to_string()),
@@ -433,7 +441,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         (Field::Int(which), _) => {
             let v = int()?;
             match (which, &mut a) {
-                (IntField::Step, Action::Volume { step } | Action::Brightness { step }) => *step = v.clamp(-100, 100) as i32,
+                (IntField::Step, Action::Volume { step } | Action::Brightness { step } | Action::FinalCut { step, .. }) => *step = v.clamp(-100, 100) as i32,
                 (IntField::Dx, Action::Scroll { dx, .. } | Action::Mouse { dx, .. }) => *dx = v.clamp(-500, 500) as i32,
                 (IntField::Dy, Action::Scroll { dy, .. } | Action::Mouse { dy, .. }) => *dy = v.clamp(-500, 500) as i32,
                 (IntField::Level, Action::SetVolume { level }) => *level = v.clamp(0, 100) as u8,
@@ -451,6 +459,8 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
                 (ChooseField::System, Action::System { function }) => *function = v,
                 (ChooseField::Hold, Action::HoldKey { key }) => *key = v,
                 (ChooseField::Info, Action::Info { what }) => *what = v,
+                (ChooseField::FinalCut, Action::FinalCut { control, .. }) => *control = v,
+                (ChooseField::FinalCutApply, Action::FinalCutApply { what, .. }) => *what = v,
                 _ => return None,
             }
         }
@@ -607,6 +617,7 @@ define_class!(
                         Some(if i == 0 { Edit::WheelPick(None) } else if i <= *pages { Edit::WheelPick(Some(i - 1)) } else { Edit::WheelNew })
                     }
                     Some(Slot::WheelLayout) => Some(Edit::WheelLayout(index().max(0) as usize)),
+                    Some(Slot::WheelColour) => Some(Edit::WheelColour(index().max(0) as usize)),
                     Some(Slot::WheelPlace(p)) => Some(Edit::WheelPlace(*p)),
                     // line 0 is the menu's title
                     Some(Slot::IconMenu) => match index() {

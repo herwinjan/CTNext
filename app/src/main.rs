@@ -7,6 +7,9 @@ mod config;
 mod controls_mac;
 mod device;
 mod engine;
+mod finalcut;
+mod finalcut_mac;
+mod finalcut_set;
 mod font;
 mod icons;
 mod inspector_mac;
@@ -64,6 +67,42 @@ fn main() -> eframe::Result<()> {
     if let Some(file) = arg_value(&args, "--import-check") {
         util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         print!("{}", original_import::check(std::path::Path::new(&file)));
+        return Ok(());
+    }
+    // `ctnext --final-cut-check [control step]`: what CTnext sees of the colour wheels of
+    // the running Final Cut Pro; with a control and a step it turns that control once.
+    if let Some(pos) = args.iter().position(|a| a == "--final-cut-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        let turn = args.get(pos + 1).zip(args.get(pos + 2).and_then(|s| s.parse::<i32>().ok()));
+        print!("{}", finalcut_mac::check(turn.map(|(c, s)| (c.as_str(), s))));
+        return Ok(());
+    }
+    // `ctnext --final-cut-apply effect|transition <name>`: applies an effect or transition
+    // by name in the running Final Cut Pro, as the action does.
+    if let Some(pos) = args.iter().position(|a| a == "--final-cut-apply") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        match (args.get(pos + 1), args.get(pos + 2)) {
+            (Some(what), Some(name)) => print!("{}", finalcut_mac::apply_check(what == "transition", name)),
+            _ => println!("usage: ctnext --final-cut-apply effect|transition <name>"),
+        }
+        return Ok(());
+    }
+    // `ctnext --final-cut-set <out.commandset> [base.commandset]`: writes the shortcut set
+    // for Final Cut Pro with keys for the commands that have none (to a folder of its
+    // own beside the file, not to CTnext's settings).
+    if let Some(out) = arg_value(&args, "--final-cut-set") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        let out = std::path::PathBuf::from(out);
+        let base = args.iter().position(|a| a == "--final-cut-set").and_then(|p| args.get(p + 2)).map(std::path::PathBuf::from);
+        let apps: Vec<String> = catalog::list_apps().into_iter().map(|a| a.path).collect();
+        let made = match actions::app_path_for_bundle("com.apple.FinalCut", &apps) {
+            Some(app) => finalcut_set::make(&std::path::Path::new(&app).join("Contents/Resources"), base.as_deref(), &out, &out.with_extension("own")),
+            None => Err("Final Cut Pro was not found".to_string()),
+        };
+        match made {
+            Ok(n) => println!("{n} commands got a key; written to {}", out.display()),
+            Err(e) => println!("Not made: {e}"),
+        }
         return Ok(());
     }
     if args.iter().any(|a| a == "--probe") {

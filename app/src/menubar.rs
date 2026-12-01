@@ -34,6 +34,7 @@ pub enum Cmd {
     LampsDarker,
     StopMacros,
     ImportOriginal,
+    FinalCutSet,
     AddBasics,
     Plugins,
     Inspector,
@@ -42,7 +43,7 @@ pub enum Cmd {
     SelectAll,
 }
 
-const ALL: [Cmd; 26] = [
+const ALL: [Cmd; 27] = [
     Cmd::About,
     Cmd::Settings,
     Cmd::Quit,
@@ -63,6 +64,7 @@ const ALL: [Cmd; 26] = [
     Cmd::LampsDarker,
     Cmd::StopMacros,
     Cmd::ImportOriginal,
+    Cmd::FinalCutSet,
     Cmd::AddBasics,
     Cmd::Plugins,
     Cmd::Inspector,
@@ -205,6 +207,8 @@ pub fn install(wake: impl Fn() + 'static) {
             item(t!("Import Profile…"), Some(Cmd::Import), ""),
             item(t!("Import Original Loupedeck Profile (.lp5)…"), Some(Cmd::ImportOriginal), ""),
             item(t!("Add Basic Profiles"), Some(Cmd::AddBasics), ""),
+            sep(),
+            item(t!("Shortcut Set for Final Cut Pro…"), Some(Cmd::FinalCutSet), ""),
             sep(),
             item(t!("Backups…"), Some(Cmd::Backups), ""),
             item(t!("Reload Apps and Raycast"), Some(Cmd::Rescan), ""),
