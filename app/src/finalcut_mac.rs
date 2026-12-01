@@ -208,6 +208,17 @@ pub fn menu_keys() -> Option<Vec<(String, String)>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The name of the shortcut set in use in Final Cut, from its own menu: the checked one
+/// in the menu that holds "Customize…" (found by its key, Option-Command-K, so in any
+/// language). None when Final Cut is not running or the menu is not as expected.
+pub fn set_in_use() -> Option<String> {
+    limit_answers();
+    let customize = menu_item(running()?, "K", 2.0)?;
+    let menu = Element(customize.get("AXParent")?);
+    let checked = menu.children().into_iter().take(200).find(|item| item.text("AXMenuItemMarkChar").is_some_and(|mark| !mark.is_empty()))?;
+    checked.text("AXTitle").filter(|title| title.len() <= 400)
+}
+
 /// Sets how long any app gets to answer a question of ours, once. Set on one element
 /// the limit holds for that element only; set on the "system wide" one it holds for
 /// every element this process asks, also the parts of Final Cut's window kept for later.

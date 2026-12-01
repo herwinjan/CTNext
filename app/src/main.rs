@@ -117,6 +117,7 @@ fn main() -> eframe::Result<()> {
                         t.len()
                     ))
                 );
+                println!("Set in use in Final Cut Pro: {}", finalcut_mac::set_in_use().unwrap_or_else(|| "not known".to_string()));
                 let languages = finalcut_set::languages();
                 let resources = std::path::Path::new(&app).join("Contents/Resources");
                 println!("Standard set: {}", finalcut_set::standard(&resources, &languages).map_or("none".to_string(), |f| f.display().to_string()));

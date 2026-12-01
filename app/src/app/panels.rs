@@ -628,6 +628,20 @@ impl CtnextApp {
                 .show();
             return;
         };
+        // With the set made here earlier in use in Final Cut, its menus show the keys
+        // that set gave: they would all count as taken, and few would be left. Known by
+        // the name of the set its menu has checked (0.41.18 guessed it from the keys, and
+        // took a person's own set with many such keys for ours).
+        if crate::finalcut_mac::set_in_use().is_some_and(|name| name.trim().to_lowercase().starts_with("ctnext")) {
+            MessageDialog::new()
+                .set_level(MessageLevel::Warning)
+                .set_title(title)
+                .set_description(t!(
+                    "Final Cut Pro uses the set CTnext made before. Choose another set there first (Final Cut Pro → Command Sets), then make it again."
+                ))
+                .show();
+            return;
+        }
         let answer = MessageDialog::new()
             .set_title(title)
             .set_description(t!(

@@ -37,6 +37,8 @@ A summary per version. Small fixes are grouped under the version they belong to.
   and Y, plus and minus went to the wrong keys); Final Cut Pro's standard keys are read
   in the language Final Cut runs in; the shortcut set for Final Cut Pro no longer gives
   out a key you gave to a workspace or a menu item yourself (make the set again).
+- 0.41.19: making the shortcut set for Final Cut Pro again no longer stops with "Final
+  Cut Pro uses the set CTnext made before" while your own set is in use there.
 
 ## 0.40 — November 2026
 

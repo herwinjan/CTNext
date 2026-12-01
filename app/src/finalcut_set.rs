@@ -23,10 +23,6 @@ const HELD: [&str; 4] = ["control option shift", "control shift command", "contr
 /// mean different keys by it.
 const KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-/// How many of the keys an earlier set of ours gave may show in Final Cut's menus before
-/// that set counts as the one in use there.
-const OURS_IN_USE: usize = 5;
-
 /// Combinations macOS uses itself (screenshots to the clipboard, inverting colours,
 /// contrast): never given out.
 const TAKEN: [(&str, &str); 7] = [
@@ -86,10 +82,10 @@ fn combination(modifiers: &str, character: &str) -> (BTreeSet<String>, String) {
     (held, character.to_lowercase())
 }
 
-/// The combinations a set holds, of the commands `of` lets through.
-fn combinations(set: &Map<String, Value>, of: impl Fn(&str) -> bool) -> BTreeSet<(BTreeSet<String>, String)> {
+/// The combinations a set holds.
+fn combinations(set: &Map<String, Value>) -> BTreeSet<(BTreeSet<String>, String)> {
     let mut used = BTreeSet::new();
-    for (_, value) in set.iter().filter(|(command, _)| of(command)).take(MAX_COMMANDS) {
+    for value in set.values().take(MAX_COMMANDS) {
         for binding in value.as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(value)).iter().take(100) {
             // (anything that is not a key leaves the set as it is; it takes no combination)
             if let Some(character) = binding["characterString"].as_str() {
@@ -100,22 +96,13 @@ fn combinations(set: &Map<String, Value>, of: impl Fn(&str) -> bool) -> BTreeSet
     used
 }
 
-/// How many of the keys `ours` (a set made here earlier) added to `base` are among
-/// `taken`, the keys Final Cut's menus show: many means that set is the one in use.
-pub fn ours_shown(ours: &Value, base: &Value, taken: &[(String, String)]) -> usize {
-    let (Some(ours), Some(base)) = (ours.as_object(), base.as_object()) else { return 0 };
-    let added = combinations(ours, |command| !base.contains_key(command));
-    let shown: BTreeSet<_> = taken.iter().take(MAX_COMMANDS).map(|(held, key)| combination(held, key)).collect();
-    added.intersection(&shown).count()
-}
-
 /// The set with a key for every command of `commands` that has none in it, as far as
 /// the free combinations go, and how many got one. `taken` are combinations in use
 /// that the set does not say (what Final Cut's menus show: keys the person gave to a
 /// menu item or a workspace). None when `base` is no shortcut set.
 pub fn with_keys(base: &Value, commands: &[String], taken: &[(String, String)]) -> Option<(Value, usize)> {
     let base = base.as_object().filter(|b| b.len() <= MAX_COMMANDS)?;
-    let mut used = combinations(base, |_| true);
+    let mut used = combinations(base);
     used.extend(TAKEN.iter().map(|(held, key)| combination(held, key)));
     used.extend(taken.iter().take(MAX_COMMANDS).map(|(held, key)| combination(held, key)));
     let mut free =
@@ -232,13 +219,6 @@ pub fn make(resources: &Path, base: Option<&Path>, out: &Path, dir: &Path, langu
         .or_else(|| standard(resources, languages))
         .ok_or_else(|| t!("Final Cut Pro's standard shortcut set was not found").to_string())?;
     let base = read_plist(&base_file).ok_or_else(|| t!("This is not a shortcut set of Final Cut Pro").to_string())?;
-    // With the set made here earlier in use in Final Cut, its menus show the keys that
-    // set gave: they would all count as taken, and the new set would have few left.
-    if read_plist(&kept(dir)).is_some_and(|ours| ours_shown(&ours, &base, taken) >= OURS_IN_USE) {
-        return Err(
-            t!("Final Cut Pro uses the set CTnext made before. Choose another set there first (Final Cut Pro → Command Sets), then make it again.").to_string()
-        );
-    }
     let commands: Vec<String> = read_plist(&resources.join("NSProCommands.plist"))
         .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
         .ok_or_else(|| t!("Final Cut Pro's list of commands was not found").to_string())?;
@@ -388,24 +368,6 @@ mod tests {
         let shown = [(free.0.split(' ').rev().collect::<Vec<_>>().join(" "), free.1.clone())];
         let other = key_of(&with_keys(&base, &names(&["NewLibrary"]), &shown).unwrap().0);
         assert_ne!(other, free);
-    }
-
-    #[test]
-    fn a_set_made_here_before_is_seen_when_final_cut_uses_it() {
-        let base = json!({ "Copy": { "characterString": "c", "modifiers": "command" } });
-        let (ours, added) = with_keys(&base, &many_names(20), &[]).unwrap();
-        let shown: Vec<(String, String)> = ours
-            .as_object()
-            .unwrap()
-            .iter()
-            .filter(|(c, _)| c.starts_with("Command"))
-            .map(|(_, v)| (v["modifiers"].as_str().unwrap().to_string(), v["characterString"].as_str().unwrap().to_string()))
-            .collect();
-        assert_eq!(ours_shown(&ours, &base, &shown), added);
-        // the keys of the set it started from do not count, and neither does nonsense
-        assert_eq!(ours_shown(&ours, &base, &[("command".into(), "c".into())]), 0);
-        assert_eq!(ours_shown(&json!(3), &base, &shown), 0);
-        assert_eq!(ours_shown(&ours, &json!([]), &shown), 0);
     }
 
     #[test]
