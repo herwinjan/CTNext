@@ -568,8 +568,10 @@ impl CtnextApp {
         let final_cut = original.plugin == "FinalCutPro";
         let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
         let keys = crate::original_import::app_keys(&original.plugin, &paths);
-        let made =
+        let mut made =
             crate::original_import::profile_from(original, &|raw, direction| crate::original_import::app_shortcut(&original.plugin, &keys, raw, direction));
+        // the pictures the person put on keys in the original: kept in CTnext's folder
+        crate::original_import::store_pictures(&mut made.profile, &original.pictures, crate::icons::store_picture);
         let (pages, knobs, wheels) = (made.profile.pages.len(), made.profile.knob_pages.len(), made.profile.wheel_pages.len());
         // Importing the same original again (after an update of CTnext, say): the earlier
         // one can make way, so the list does not fill with profiles of one name.

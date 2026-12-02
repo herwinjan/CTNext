@@ -55,6 +55,7 @@ fn read_stored(text: &str) -> Option<crate::lp5::Original> {
         plugin: "Lightroom".into(),
         app: String::new(),
         bundle: String::new(),
+        pictures: Default::default(),
         home: String::new(),
         parts,
     })

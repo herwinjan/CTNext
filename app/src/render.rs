@@ -369,16 +369,36 @@ impl Renderer {
                     words.push(word.to_string());
                     continue;
                 }
-                let mut piece = String::new();
+                // A word with a slash or a dash in it breaks there first ("Play/" and
+                // "Pause", not "Play/Pau-" and "se"); only a part that is still too
+                // wide is broken inside, with a dash.
+                let mut parts: Vec<String> = Vec::new();
+                let mut part = String::new();
                 for ch in word.chars() {
-                    let trial = format!("{piece}{ch}-");
-                    if !piece.is_empty() && self.line_width(size, &trial) > max_w {
-                        words.push(format!("{piece}-"));
-                        piece.clear();
+                    part.push(ch);
+                    if ch == '/' || ch == '-' {
+                        parts.push(std::mem::take(&mut part));
                     }
-                    piece.push(ch);
                 }
-                words.push(piece);
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                for part in parts {
+                    if self.line_width(size, &part) <= max_w {
+                        words.push(part);
+                        continue;
+                    }
+                    let mut piece = String::new();
+                    for ch in part.chars() {
+                        let trial = format!("{piece}{ch}-");
+                        if !piece.is_empty() && self.line_width(size, &trial) > max_w {
+                            words.push(format!("{piece}-"));
+                            piece.clear();
+                        }
+                        piece.push(ch);
+                    }
+                    words.push(piece);
+                }
             }
             for word in words.iter().map(String::as_str) {
                 let trial = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
@@ -401,7 +421,7 @@ impl Renderer {
             return;
         }
         // shrink to keep words whole; below a readable size, break long words instead
-        let readable = (size * 0.6).max(11.0);
+        let readable = (size * 0.6).max(10.0);
         let mut size = size;
         let lines = loop {
             let split = size <= readable;
@@ -582,6 +602,11 @@ impl Renderer {
         // a symbol (drawn in one colour) takes the text's colour
         let tint = (tint || look.style == KeyStyle::Minimal).then_some(ink);
         match pic {
+            // "Icon only" with a picture of your own (not a symbol drawn in one colour):
+            // the picture is the key, nearly to its edges. A picture taken over from an
+            // original profile has the key's name drawn in it, too small to read at
+            // the size of a symbol.
+            Some(p) if look.style == KeyStyle::IconOnly && tint.is_none() => c.image(&p, 5.0, 5.0, 80.0, 80.0, None),
             Some(p) if label.is_empty() || look.style == KeyStyle::IconOnly => c.image(&p, 14.0, 10.0, 62.0, 62.0, tint),
             Some(p) => {
                 c.image(&p, 23.0, 9.0, 44.0, 44.0, tint);
@@ -595,7 +620,9 @@ impl Renderer {
                     self.text_in_box(&mut c, &letters, 26.0, 11.0, 38.0, 38.0, 19.0, white);
                     self.text_in_box(&mut c, label, 7.0, 52.0, 76.0, 26.0, 14.0, white);
                 } else if !label.is_empty() {
-                    self.text_in_box(&mut c, label, 8.0, 8.0, 74.0, 68.0, 19.0, white);
+                    // a little larger than a name under a picture (14), not so large that
+                    // one word reaches the key's edges
+                    self.text_in_box(&mut c, label, 10.0, 8.0, 70.0, 68.0, 16.0, white);
                 }
             }
         }
@@ -796,10 +823,13 @@ impl Renderer {
             let hint = hints[i];
             if !hint.is_empty() {
                 // name above, what it does below in grey
-                if let Some(p) = self.icon(icon) {
-                    c.image(&p, 20.0, y + 8.0, 20.0, 20.0, tint.then_some(white));
+                // Under a picture there is room for two lines of the name: a longer name
+                // goes without its picture, or it would run through the picture and the hint.
+                let pic = self.icon(icon).filter(|_| self.wrap(9.0, l, 54.0, true).len() <= 2);
+                if let Some(p) = &pic {
+                    c.image(p, 20.0, y + 8.0, 20.0, 20.0, tint.then_some(white));
                 }
-                let top = if self.icon(icon).is_some() { y + 28.0 } else { y + 6.0 };
+                let top = if pic.is_some() { y + 28.0 } else { y + 6.0 };
                 self.text_in_box(&mut c, l, 3.0, top, 54.0, y + 44.0 - top, 13.0, white);
                 self.lines_in_box(&mut c, hint, 2.0, y + 44.0, 56.0, 34.0, 13.0, [175, 175, 185]);
                 continue;
@@ -864,6 +894,11 @@ impl Renderer {
         for (i, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
             let label = labels.get(i).copied().unwrap_or("").replace("\\n", " ");
             let lit = chosen == Some(i);
+            // an area with nothing in it is not drawn: an original profile's wheel
+            // often has one area in use and the others empty
+            if label.is_empty() && icons.get(i).is_none_or(|(icon, _)| icon.is_empty()) && !lit {
+                continue;
+            }
             let fill = if lit {
                 [70, 55, 150]
             } else if label.is_empty() {

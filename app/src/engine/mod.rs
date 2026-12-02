@@ -475,14 +475,27 @@ impl Live {
             return false;
         }
         let vertical = dy.abs() > dx.abs();
-        let current = if vertical { self.knob_page } else { self.page };
         let delta = if (if vertical { dy } else { dx }) < 0.0 { 1 } else { -1 };
-        // (among the pages of the group the current one is in: an original's workspace)
-        let next = crate::config::page_step(if vertical { self.prof().knob_pages() } else { &self.prof().pages }, current, delta, false);
+        self.step(vertical, delta, false)
+    }
+
+    /// One page on (`delta` 1) or back (-1): the knob settings when `knobs`, else the
+    /// keys. Returns true when it changed. On the console a swipe stays among the pages
+    /// of the group the current one is in (an original's workspace); `every_page` is the
+    /// window's arrows, which have to reach every page: a page alone in its group (an
+    /// imported HOME) could not be left with them otherwise.
+    pub fn step(&mut self, knobs: bool, delta: isize, every_page: bool) -> bool {
+        let current = if knobs { self.knob_page } else { self.page };
+        let pages = if knobs { self.prof().knob_pages() } else { &self.prof().pages };
+        let next = if every_page {
+            current.saturating_add_signed(delta).min(pages.len().saturating_sub(1))
+        } else {
+            crate::config::page_step(pages, current, delta, false)
+        };
         if next == current {
             return false;
         }
-        if vertical {
+        if knobs {
             self.knob_page = next;
             self.wheel_note = (self.knob_page().name.clone(), format!("draaiknoppen {}", next + 1));
             self.wheel_icon = Default::default();

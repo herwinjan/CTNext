@@ -48,6 +48,8 @@ struct Source<'a> {
     /// a real profile needs a few thousand.
     work: std::cell::Cell<usize>,
     own: Vec<&'a Part>,
+    /// The pictures the file holds for controls (see `Original::pictures`).
+    pictures: &'a BTreeMap<String, Vec<u8>>,
     /// The shortcut of a command of the app's plug-in, when that is known for sure (for a
     /// press, or for turning left (-1) or right (1)).
     app_keys: &'a dyn Fn(&str, Option<i32>) -> Option<String>,
@@ -361,6 +363,30 @@ fn premiere_name(id: &str) -> Option<String> {
     (!out.is_empty()).then(|| out.join(" ").chars().take(40).collect())
 }
 
+/// How a key names a picture of the file until `store_pictures` has stored it.
+const PICTURE: &str = "lp5:";
+
+/// Puts the pictures of the file on the keys that name one (see `Source::key`): `store`
+/// keeps a picture and says where (None: it is no picture CTnext can show, or nothing
+/// is to be kept), and the key then has no picture. Gives how many keys got theirs.
+pub fn store_pictures(profile: &mut Profile, pictures: &BTreeMap<String, Vec<u8>>, store: impl Fn(&[u8]) -> Option<String>) -> usize {
+    let mut stored = 0;
+    for key in profile.pages.iter_mut().flat_map(|p| p.keys.iter_mut()) {
+        let Some(command) = key.icon.strip_prefix(PICTURE) else { continue };
+        match pictures.get(command).and_then(|bytes| store(bytes)) {
+            Some(path) => {
+                key.icon = path;
+                stored += 1;
+            }
+            None => {
+                key.icon.clear();
+                key.style = Default::default();
+            }
+        }
+    }
+    stored
+}
+
 /// The picture for a command of an original plug-in: one of CTnext's own symbols where
 /// it has one that fits (the original's pictures are its maker's and are not taken
 /// over), and whether it is drawn in white. Empty for none.
@@ -656,7 +682,14 @@ impl Source<'_> {
         };
         let label = self.title(press);
         let (icon, icon_tint) = symbol(press, &label);
-        KeyBinding { label, color: if open(&action) { UNAVAILABLE } else { color }, action, fn_action, icon, icon_tint, ..Default::default() }
+        let key = KeyBinding { label, color: if open(&action) { UNAVAILABLE } else { color }, action, fn_action, icon, icon_tint, ..Default::default() };
+        // The picture the person put on the key themselves, when the file holds one: it
+        // is the whole key (its name is drawn in it). Named here; `store_pictures`
+        // puts the picture itself in place.
+        match self.pictures.contains_key(&press.to_lowercase()) {
+            true => KeyBinding { icon: format!("{PICTURE}{}", press.to_lowercase()), icon_tint: false, style: crate::config::KeyStyle::IconOnly, ..key },
+            false => key,
+        }
     }
 
     fn knob(&self, turn: &str, press: &str) -> KnobBinding {
@@ -1211,6 +1244,15 @@ pub fn show_final_cut_corrections(profile: &mut Profile) {
     show_corrections(profile, &colour);
 }
 
+/// The colour of the nth key page of an imported profile: the colours a new profile's
+/// pages get, without the one that looks like the amber of a control that cannot run
+/// yet. A tester's whole page of working keys looked "not available" in that colour.
+fn page_colour(n: usize) -> [u8; 3] {
+    let like_amber = |c: &[u8; 3]| c[0] > 200 && c[1] > 130 && c[2] < 90;
+    let colours: Vec<[u8; 3]> = PALETTE.iter().copied().filter(|c| !like_amber(c)).collect();
+    colours.get(n % colours.len().max(1)).copied().unwrap_or(PALETTE[0])
+}
+
 /// The CTnext profile of an original profile. `app_keys` gives the shortcut of a command
 /// of the app's own plug-in where that is known (see `final_cut_keys`).
 pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) -> Option<String>) -> Made {
@@ -1240,6 +1282,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         turns: of("Draaimacro", 1000),
         work: std::cell::Cell::new(MAX_WORK),
         own: of("Eigen actie", 1000),
+        pictures: &original.pictures,
         app_keys,
     };
     let mut profile = Profile::general();
@@ -1258,7 +1301,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         profile.knob_defaults = BTreeMap::new();
     }
     for (i, touch) in s.touches.iter().enumerate() {
-        let color = PALETTE[i % PALETTE.len()];
+        let color = page_colour(i);
         let mut page = Page::empty(&page_name(touch, i, t!("Page")), color);
         page.group = s.group_of(touch, "touchPageNames", modes > 1);
         for (k, c) in touch.raw["controls"].as_array().into_iter().flatten().take(12).enumerate() {
@@ -1545,6 +1588,8 @@ pub fn import_into_settings(file: &std::path::Path) -> String {
         return "The settings could not be read: nothing was changed\n".into();
     }
     let (name, working, open) = (made.profile.name.clone(), made.working, made.open);
+    let mut made = made;
+    store_pictures(&mut made.profile, &original.pictures, crate::icons::store_picture);
     let how = match settings.profiles.iter().position(|p| p.name == made.profile.name && p.app == made.profile.app) {
         Some(at) => {
             settings.profiles[at] = made.profile;
@@ -1572,8 +1617,12 @@ pub fn check(file: &std::path::Path) -> String {
     let apps: Vec<String> = crate::catalog::list_apps().into_iter().map(|a| a.path).collect();
     let keys = app_keys(&original.plugin, &apps);
     let made = profile_from(&original, &|raw, direction| app_shortcut(&original.plugin, &keys, raw, direction));
+    // (a check keeps nothing: the keys are counted, not given their picture)
+    let mut made = made;
+    let pictured = store_pictures(&mut made.profile, &original.pictures, |bytes| crate::icons::picture_path(bytes).map(|_| String::new()));
     let p = &made.profile;
     let mut out = String::new();
+    let _ = writeln!(out, "Pictures in the file: {}, of which on a key: {pictured}", original.pictures.len());
     let _ = writeln!(out, "Profile \"{}\" (plug-in {}, app in the file \"{}\"), for app: \"{}\"", p.name, original.plugin, original.app, p.app);
     let _ = writeln!(out, "Keys of the app's own commands found: {}", keys.len());
     let _ = writeln!(out, "{} actions work, {} came in by name only", made.working, made.open);
@@ -1902,6 +1951,7 @@ mod tests {
                 macros: of("Macro"),
                 turns: of("Draaimacro"),
                 own: vec![],
+                pictures: &original.pictures,
                 app_keys: &no_keys,
                 work: std::cell::Cell::new(work),
             }
@@ -2266,6 +2316,52 @@ mod tests {
         other.knob_pages[0].knobs[0] = KnobBinding { right: Action::Mouse { dx: 2, dy: 0, drag: true }, ..Default::default() };
         resolve_colour(&mut other);
         assert_eq!(other.knob_pages.len(), 1);
+    }
+
+    #[test]
+    fn no_page_of_an_import_has_the_colour_that_says_not_available() {
+        // the page colour nearest to the amber is the one that is never used
+        let far = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).map(|(x, y)| (i32::from(*x) - i32::from(y)).abs()).sum::<i32>();
+        let nearest = PALETTE.iter().copied().min_by_key(|c| far(*c, UNAVAILABLE)).unwrap();
+        for n in 0..40 {
+            let colour = page_colour(n);
+            assert!(PALETTE.contains(&colour) && colour != nearest, "page {n}: {colour:?}");
+        }
+        // and the pages still differ from their neighbours
+        assert_ne!(page_colour(2), page_colour(3));
+    }
+
+    #[test]
+    fn a_picture_the_file_holds_for_a_key_is_on_that_key() {
+        // (a real PNG, one pixel: what is stored must be a picture)
+        let png: Vec<u8> = {
+            let mut out = Vec::new();
+            let mut e = png::Encoder::new(&mut out, 1, 1);
+            e.set_color(png::ColorType::Rgba);
+            e.write_header().unwrap().write_image_data(&[1, 2, 3, 255]).unwrap();
+            out
+        };
+        let mut original = sample();
+        // (the file writes the command in other capitals than the layout does)
+        original.pictures.insert("$@generic___@macro___m1".into(), png.clone());
+        original.pictures.insert("$editor___shortcuts___copyattributes".into(), b"no picture".to_vec());
+        let mut profile = profile_from(&original, &no_keys).profile;
+        let stored = store_pictures(&mut profile, &original.pictures, crate::icons::store_picture);
+        assert_eq!(stored, 1);
+        let keys = &profile.pages[at(&profile.pages, "Basics")].keys;
+        // the key of that macro shows the picture alone, kept in CTnext's own folder
+        assert!(std::path::Path::new(&keys[2].icon).starts_with(crate::icons::icons_dir()), "{}", keys[2].icon);
+        assert_eq!(std::fs::read(&keys[2].icon).unwrap(), png);
+        assert_eq!(keys[2].style, crate::config::KeyStyle::IconOnly);
+        // what is no picture leaves the key as it would have been, and no key is left
+        // naming a picture that was not stored
+        assert!(keys[4].icon.is_empty() && keys[4].style == Default::default());
+        assert!(profile.pages.iter().flat_map(|p| &p.keys).all(|k| !k.icon.starts_with(PICTURE)));
+        // nothing kept: no key has one; and a second time changes nothing
+        let mut again = profile_from(&original, &no_keys).profile;
+        assert_eq!(store_pictures(&mut again, &original.pictures, |_| None), 0);
+        assert!(again.pages.iter().flat_map(|p| &p.keys).all(|k| k.icon.is_empty() || k.icon.starts_with("tabler:")));
+        assert_eq!(store_pictures(&mut profile, &original.pictures, crate::icons::store_picture), 0);
     }
 
     #[test]

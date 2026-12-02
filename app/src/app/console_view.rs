@@ -49,6 +49,16 @@ struct Drawing {
 impl CtnextApp {
     pub(super) fn swipe_preview(&mut self, dx: f32, dy: f32) {
         let changed = self.engine.live.lk().swipe(dx, dy);
+        self.after_step(changed);
+    }
+
+    /// The window's arrows: one page on or back among all pages of the profile (see `Live::step`).
+    fn step_preview(&mut self, knobs: bool, delta: isize) {
+        let changed = self.engine.live.lk().step(knobs, delta, true);
+        self.after_step(changed);
+    }
+
+    fn after_step(&mut self, changed: bool) {
         if changed {
             self.page = self.engine.live.lk().page;
             self.preview_dirty = true;
@@ -185,13 +195,19 @@ impl CtnextApp {
         }
         let bank = self.knob_bank();
         let count = self.prof().pages.len();
-        for (label, x, y, dx, dy) in
-            [("‹", 340.0, 477.0, 60.0, 0.0), ("›", 660.0, 477.0, -60.0, 0.0), ("↑", 850.0, 213.0, 0.0, 60.0), ("↓", 850.0, 313.0, 0.0, -60.0)]
+        let knob_pages = self.prof().knob_pages().len();
+        for (label, x, y, knobs, delta) in
+            [("‹", 340.0, 477.0, false, -1), ("›", 660.0, 477.0, false, 1), ("↑", 850.0, 213.0, true, -1), ("↓", 850.0, 313.0, true, 1)]
         {
             let r = rr(x - 18.0, y - 18.0, x + 18.0, y + 18.0);
-            d.painter.text(r.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(25.0 * s), Color32::WHITE);
-            if ui.interact(r, ui.scope_id().with(label), Sense::click()).clicked() {
-                self.swipe_preview(dx, dy);
+            // an arrow at the end of the list is grey: there is no page further that way
+            let (at, of) = if knobs { (bank, knob_pages) } else { (self.page, count) };
+            let can = if delta < 0 { at > 0 } else { at + 1 < of };
+            let colour = if can { Color32::WHITE } else { Color32::from_gray(80) };
+            d.painter.text(r.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(25.0 * s), colour);
+            let sense = if can { Sense::click() } else { Sense::hover() };
+            if ui.interact(r, ui.scope_id().with(label), sense).clicked() {
+                self.step_preview(knobs, delta);
             }
         }
         d.painter.text(
@@ -202,7 +218,6 @@ impl CtnextApp {
             Color32::WHITE,
         );
         // no spaces, a small letter and against the knob: "12/35" has to fit between the screen and the knob
-        let knob_pages = self.prof().knob_pages().len();
         d.painter.text(p(865.0, 263.0), egui::Align2::RIGHT_CENTER, format!("{}/{}", bank + 1, knob_pages), FontId::proportional(13.0 * s), Color32::WHITE);
         ui.interact(rr(832.0, 250.0, 868.0, 276.0), ui.scope_id().with("knob-count"), Sense::hover()).on_hover_text(t!(
             "Knob settings {p0} of {p1}",

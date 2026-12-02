@@ -31,7 +31,7 @@ impl Default for Config {
             last_port: None,
             vibrate: true,
             show_hints: true,
-            letter_tiles: true,
+            letter_tiles: false,
             plugins: BTreeMap::new(),
             language: String::new(),
             agent_access: false,

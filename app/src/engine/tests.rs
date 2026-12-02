@@ -800,6 +800,27 @@ fn swiping_and_next_page_stay_among_the_pages_of_one_group() {
 }
 
 #[test]
+fn the_windows_arrows_leave_a_page_that_is_alone_in_its_group() {
+    use crate::config::Page;
+    let page = |name: &str, group: &str| Page { group: group.into(), ..Page::empty(name, [0; 3]) };
+    let mut profiles = Config::default().profiles;
+    profiles[0].pages = vec![page("home", "Home"), page("a", "Edit"), page("b", "Edit")];
+    let mut l = Live::new(profiles, 8, false, false);
+    // a swipe on the console stays in the group of one
+    assert!(!l.swipe(-80.0, 0.0));
+    assert_eq!(l.page, 0);
+    // the arrows walk the whole list and stop at its ends
+    assert!(l.step(false, 1, true));
+    assert_eq!(l.page, 1);
+    assert!(l.step(false, -1, true));
+    assert!(!l.step(false, -1, true));
+    assert_eq!(l.page, 0);
+    assert!(l.step(true, 1, true) && l.step(true, 1, true));
+    assert!(!l.step(true, 1, true));
+    assert_eq!(l.knob_page, 2);
+}
+
+#[test]
 fn swipes_navigate_independent_banks_and_respect_edges() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
     assert!(l.swipe(-80.0, 2.0));

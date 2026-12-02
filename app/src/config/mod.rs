@@ -979,8 +979,9 @@ pub struct Config {
     /// Under the knobs' and the wheel's names: what turning and pressing do.
     #[serde(default = "yes")]
     pub show_hints: bool,
-    /// Keys without a picture get a tile with two letters.
-    #[serde(default = "yes")]
+    /// Keys without a picture get a tile with two letters (off unless chosen: a key
+    /// without a picture shows its name only).
+    #[serde(default)]
     pub letter_tiles: bool,
     /// Per plug-in: allowed or not, and its defaults.
     #[serde(default)]

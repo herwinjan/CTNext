@@ -34,6 +34,10 @@ pub struct Original {
     /// the file gives one; empty otherwise.
     #[serde(default)]
     pub bundle: String,
+    /// The pictures the person put on controls, as the file holds them: the command of
+    /// the control (in small letters) and the picture, a PNG. Not kept in the settings.
+    #[serde(skip)]
+    pub pictures: std::collections::BTreeMap<String, Vec<u8>>,
     /// The workspace its Home button goes to (the workspace's id); empty when the file
     /// does not say.
     #[serde(default)]
@@ -59,6 +63,37 @@ const MODES: &[(&str, &str)] = &[
     ("web", "Web"),
     ("masking", "Masking"),
 ];
+
+/// The most pictures taken from a profile, and the largest of them and all together.
+const MAX_PICTURES: usize = 500;
+const MAX_PICTURE: u64 = 2_000_000;
+const MAX_ALL_PICTURES: u64 = 40_000_000;
+
+/// The command a picture in the file is for, from the picture's name: the file writes
+/// signs a file name cannot hold as "%7C" (that is "|"). In small letters, as the file
+/// is not sure of its capitals ("$@generic", "$@Generic").
+fn picture_command(entry: &str) -> Option<String> {
+    let name = entry.strip_prefix("ActionImages/")?.strip_suffix(".png")?;
+    if name.is_empty() || name.len() > 300 || name.contains('/') {
+        return None;
+    }
+    let bytes = name.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%').then(|| name.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok().map(|n| n.to_lowercase())
+}
 
 /// The largest ProfileInfo.json taken in.
 const MAX_SIZE: u64 = 50_000_000;
@@ -86,6 +121,22 @@ pub fn read(path: &std::path::Path) -> Result<Original, String> {
             if id.len() <= 120 && id.contains('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_') {
                 original.bundle = id.to_string();
             }
+        }
+    }
+    // the pictures the person put on controls (a damaged or huge one is left out)
+    let names: Vec<String> =
+        zip.file_names().filter_map(|n| n.ok()).filter(|n| n.starts_with("ActionImages/")).take(MAX_PICTURES).map(|n| n.to_string()).collect();
+    let mut room = MAX_ALL_PICTURES;
+    for name in names {
+        let Some(command) = picture_command(&name) else { continue };
+        let Ok(entry) = zip.by_name(&name) else { continue };
+        if entry.size() == 0 || entry.size() > MAX_PICTURE.min(room) {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if entry.take(MAX_PICTURE).read_to_end(&mut bytes).is_ok() {
+            room = room.saturating_sub(bytes.len() as u64);
+            original.pictures.insert(command, bytes);
         }
     }
     Ok(original)
@@ -124,6 +175,7 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
         plugin: info["nativePluginName"].as_str().unwrap_or("").to_string(),
         app: String::new(),
         bundle: String::new(),
+        pictures: Default::default(),
         // (several modes: the first one is the app's main mode)
         home: info["layout"]["layoutModes"]
             .as_array()
@@ -220,5 +272,42 @@ mod against_the_old_export {
             }
             let _ = std::fs::remove_file(&path);
         });
+    }
+
+    /// The pictures in a file come from outside: an empty one, one that is too large and
+    /// one with a name that is no command are left out, and the profile is still read.
+    #[test]
+    fn odd_pictures_in_a_file_are_left_out_and_the_rest_is_read() {
+        use std::io::Write;
+        let info = r#"{"displayName":"Test","nativePluginName":"X","layout":{"layoutModes":[{"modeName":"m","touchPages":[{"$type":"p","name":"A","displayName":"Keys","controls":[{"$type":"c","x":1}]}],"encoderPages":[],"wheelPages":[]}]}}"#;
+        let too_large = vec![0u8; super::MAX_PICTURE as usize + 1];
+        let long_name = format!("ActionImages/{}.png", "a".repeat(400));
+        let entries: [(&str, &[u8]); 8] = [
+            ("ProfileInfo.json", info.as_bytes()),
+            ("ActionImages/Good%7CName.png", b"bytes"),
+            ("ActionImages/empty.png", b""),
+            ("ActionImages/large.png", &too_large),
+            ("ActionImages/deeper/inside.png", b"bytes"),
+            ("ActionImages/no-picture.txt", b"bytes"),
+            // (what "%FF" stands for is no text; a "%" without two hex digits stays as it is)
+            ("ActionImages/bad%FF.png", b"bytes"),
+            (&long_name, b"bytes"),
+        ];
+        let mut file = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut file));
+            for (name, bytes) in entries {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let path = std::env::temp_dir().join(format!("ctnext-odd-pictures-{}.lp5", std::process::id()));
+        std::fs::write(&path, &file).unwrap();
+        let original = super::read(&path);
+        let _ = std::fs::remove_file(&path);
+        let original = original.unwrap();
+        assert_eq!(original.pictures.keys().collect::<Vec<_>>(), ["good|name"]);
+        assert_eq!(super::picture_command("ActionImages/50%.png").as_deref(), Some("50%"));
     }
 }

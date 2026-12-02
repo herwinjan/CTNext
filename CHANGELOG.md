@@ -2,6 +2,19 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.43 — December 2026
+
+- The pictures you put on keys in the original Loupedeck software come over with an
+  imported profile, and fill the key.
+- A key without a picture shows its name only. The tile with two letters is off unless
+  you switch it on in Settings; your own choice is kept if you used CTnext before.
+- The arrows around the console in the window go through all pages of a profile (in an
+  imported profile they did nothing on its Home page), and are grey at the end of the list.
+- A page of an imported profile no longer gets the colour that looks like "not
+  available"; a name with a slash breaks there; a long name on a side screen no longer
+  runs through the line under it.
+- The steps are in the lines 0.42.6 to 0.42.11 below.
+
 ## 0.42 — December 2026
 
 - Final Cut Pro, far beyond shortcuts: the colour wheels, the colour board, the curves
@@ -32,6 +45,17 @@ A summary per version. Small fixes are grouped under the version they belong to.
   contrast, saturation, hue, lift, gamma, gain, offset…): choose *DaVinci Resolve
   control*. The colour pages of an imported Resolve profile get dials and a wheel for
   them, in place of dials that drag the mouse.
+- 0.42.6: a page of an imported profile no longer gets the colour that looks like "not
+  available"; a name with a slash breaks there ("Play/" "Pause").
+- 0.42.7: the pictures you put on keys in the original software come over with an
+  imported profile; an empty area on the wheel's screen is no longer drawn.
+- 0.42.8: the arrows around the console in the window go through all pages of an imported
+  profile (they did nothing on its Home page); an arrow at the end of the list is grey.
+- 0.42.9: a key without a picture shows its name only; the tile with two letters is off
+  unless you switch it on in Settings (your own choice is kept if you used CTnext before).
+- 0.42.10: the name on a key without a picture is a little smaller.
+- 0.42.11: a long name on a side screen no longer runs through its symbol and the line
+  under it.
 
 ## 0.41 — November 2026
 

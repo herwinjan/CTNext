@@ -192,8 +192,9 @@ tells you what it took over.
   Capture One (*Capture One → Edit Keyboard Shortcuts…*). What stays amber: pressing a
   dial to reset one slider and commands that toggle, for which that set has no key.
   **Not tried with Capture One yet**: we do not have it. Tell us how it goes.
-- Pictures on the keys are not in the file; choose a symbol in the Inspector (a Final Cut
-  Pro profile gets CTnext's own symbols for the commands it knows).
+- Pictures you put on keys yourself in the original software are in the file and come
+  over onto those keys. The original's own pictures are not in the file: there CTnext
+  shows its own symbol where it has one that fits, or you choose one in the Inspector.
 - Shortcuts are pressed as the keyboard in use has them, so a profile works on a German or
   French keyboard too.
 
