@@ -271,6 +271,63 @@ pub const PICKER: &[(&str, &str)] = &[
 
 /// Icon for a Lightroom command of the original software (as its imported settings
 /// name it), e.g. "ResetLocalizedExposure" → "sun". None when it has no own icon.
+/// One of our symbols for a control by its name ("Play/Pause", "Fast Forward"), for the
+/// names an original profile's own macros have. A word of the name must be one we know,
+/// as a whole word: no picture is better than a wrong one.
+pub fn by_name(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(12).collect();
+    let has = |word: &str| words.contains(&word);
+    let both = |a: &str, b: &str| has(a) && has(b);
+    Some(if both("fast", "forward") || has("ffwd") {
+        "player-track-next"
+    } else if both("fast", "reverse") || has("rewind") || both("fast", "backward") {
+        "player-track-prev"
+    } else if has("play") || has("pause") {
+        "player-play"
+    } else if has("stop") {
+        "player-stop"
+    } else if has("zoom") {
+        "zoom-in"
+    } else if has("volume") {
+        "volume"
+    } else if has("mute") {
+        "volume-off"
+    } else if has("undo") {
+        "arrow-back-up"
+    } else if has("redo") {
+        "arrow-forward-up"
+    } else if has("copy") {
+        "copy"
+    } else if has("paste") {
+        "clipboard"
+    } else if has("delete") {
+        "trash"
+    } else if has("save") {
+        "device-floppy"
+    } else if has("marker") {
+        "bookmark"
+    } else if has("razor") || has("blade") {
+        "cut"
+    } else if has("keyframe") {
+        "circle-dot"
+    } else if has("jog") {
+        "arrows-left-right"
+    } else if has("shuttle") {
+        "player-track-next"
+    } else if has("scroll") {
+        "arrows-exchange"
+    } else if has("crop") {
+        "crop"
+    } else if has("export") {
+        "file-export"
+    } else if has("import") {
+        "file-import"
+    } else {
+        return None;
+    })
+}
+
 /// One of our symbols for a command of Final Cut Pro, as an original profile names it
 /// ("CopyAttributes", "MasterSaturation"). None where none fits: no picture is better
 /// than a wrong one.
@@ -713,6 +770,17 @@ mod tests {
         ] {
             let n = final_cut(command).unwrap_or_else(|| panic!("{command}"));
             assert!(svg(n).is_some(), "{command}: {n}");
+        }
+        // a symbol by a control's name: whole words only, and one we have
+        for name in
+            ["Play/Pause", "Stop", "Fast Forward", "Fast Reverse", "Zoom", "Volume", "Undo", "Go To Marker", "Go to Keyframe", "Jog", "Shuttle", "Scroll"]
+        {
+            let n = by_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(svg(n).is_some(), "{name}: {n}");
+        }
+        assert_ne!(by_name("Fast Forward"), by_name("Fast Reverse"));
+        for none in ["", "Display", "Stopwatch settings", "Replay", "\u{1F600}", "Select Clip"] {
+            assert_eq!(by_name(none), None, "{none:?}");
         }
         // the reset of a dial has the dial's symbol; what we do not know has none
         assert_eq!(final_cut("ResetTemperature"), final_cut("Temperature"));

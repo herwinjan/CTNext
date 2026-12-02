@@ -97,6 +97,15 @@ pub struct CtnextApp {
     /// The last app in front that was not CTnext itself: the one "Use the active app"
     /// means, since a click on that button brings CTnext to the front.
     other_app: Option<actions::FrontApp>,
+    /// The profile just made in the window (its name) that has no app chosen yet. Going
+    /// to that app to choose it makes the console follow to another profile; back in
+    /// CTnext the window shows this one again, not the one the console went to (a
+    /// tester gave the app to his general profile that way, twice).
+    fresh: Option<String>,
+    /// Whether CTnext was the app in front at the last look, and until when (the app's
+    /// own clock) the window goes back to the fresh profile after it came to the front.
+    was_front: bool,
+    fresh_until: f64,
     perm_ok: bool,
     last_perm_check: f64,
     last_connect_try: f64,
@@ -174,11 +183,23 @@ const OWN_BUNDLE: &str = "app.ctnext";
 /// The last app in front that is not CTnext itself: `front` when it is another app,
 /// otherwise what it was. `own` is the path of this program, which lies inside the app.
 fn other_app(last: Option<actions::FrontApp>, front: Option<actions::FrontApp>, own: &str) -> Option<actions::FrontApp> {
-    let is_self = |f: &actions::FrontApp| f.bundle == OWN_BUNDLE || (!f.path.is_empty() && std::path::Path::new(own).starts_with(&f.path));
     match front {
-        Some(f) if !is_self(&f) => Some(f),
+        Some(f) if !is_self(&f, own) => Some(f),
         _ => last,
     }
+}
+
+/// Whether an app is CTnext itself (`own`: the path of this program, inside the app).
+fn is_self(app: &actions::FrontApp, own: &str) -> bool {
+    app.bundle == OWN_BUNDLE || (!app.path.is_empty() && std::path::Path::new(own).starts_with(&app.path))
+}
+
+/// The profile the window goes back to: the one just made (`fresh`, by name), when
+/// CTnext just came to the front (`now`) and the window shows another. None otherwise,
+/// and when that profile is gone.
+fn back_to_fresh(fresh: Option<&str>, names: &[&str], shown: usize, now: bool) -> Option<usize> {
+    let to = names.iter().position(|n| Some(*n) == fresh)?;
+    (now && to != shown).then_some(to)
 }
 
 /// One look at the app in front, from reading to telling the worker, under one lock:
@@ -438,6 +459,9 @@ impl CtnextApp {
             preview_dirty: true,
             front_app,
             other_app: None,
+            fresh: None,
+            was_front: false,
+            fresh_until: 0.0,
             perm_ok: screenshot.is_some() || actions::has_input_permission(),
             last_perm_check: 0.0,
             last_connect_try: -10.0,
@@ -1454,7 +1478,18 @@ impl eframe::App for CtnextApp {
         crate::keyboard_mac::refresh(now);
         let front = self.front_app.lk().clone();
         let own = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let is_front = front.as_ref().is_some_and(|f| is_self(f, &own));
         self.other_app = other_app(self.other_app.take(), front, &own);
+        // back in CTnext: the profile just made, for a moment (the console's worker may
+        // still be switching to the profile of CTnext itself)
+        if is_front && !self.was_front {
+            self.fresh_until = now + 2.0;
+        }
+        self.was_front = is_front;
+        let names: Vec<&str> = self.cfg.profiles.iter().map(|p| p.name.as_str()).collect();
+        if let Some(to) = back_to_fresh(self.fresh.as_deref(), &names, self.profile, is_front && now < self.fresh_until) {
+            self.set_profile(to);
+        }
         // a native window of its own: it must answer also while the main window is closed
         self.plugins_window(&ctx, now);
         self.agent_calls(&ctx, now);
@@ -1764,6 +1799,19 @@ mod tests {
         let (at, failed, line) = after_save(Ok(()), failed, 115.0);
         assert_eq!((at, failed), (None, None));
         assert_eq!(line.as_deref(), Some("Changes saved after all"));
+    }
+
+    #[test]
+    fn back_in_ctnext_the_window_shows_the_profile_just_made() {
+        let names = ["General", "Photos", "New"];
+        // the console followed the other app to General; back in CTnext: the new one
+        assert_eq!(back_to_fresh(Some("New"), &names, 0, true), Some(2));
+        // not while another app is in front, not when it shows already, not without one
+        // just made, and not when it was removed meanwhile
+        assert_eq!(back_to_fresh(Some("New"), &names, 0, false), None);
+        assert_eq!(back_to_fresh(Some("New"), &names, 2, true), None);
+        assert_eq!(back_to_fresh(None, &names, 0, true), None);
+        assert_eq!(back_to_fresh(Some("Gone"), &names, 0, true), None);
     }
 
     #[test]

@@ -847,7 +847,8 @@ impl Renderer {
     }
 
     /// A wheel page with areas to tap (2, 3 or 4), the picked one lit.
-    pub fn wheel_zones(&self, layout: crate::config::WheelLayout, labels: &[&str], chosen: Option<usize>, rotation: f32) -> Canvas {
+    /// `icons`: per area its picture ("" for none) and whether it is drawn white.
+    pub fn wheel_zones(&self, layout: crate::config::WheelLayout, labels: &[&str], icons: &[(&str, bool)], chosen: Option<usize>, rotation: f32) -> Canvas {
         use crate::config::WheelLayout;
         let mut c = Canvas::new(240, 240, [0, 0, 0]);
         self.draw_ring(&mut c, rotation);
@@ -872,7 +873,21 @@ impl Renderer {
             };
             c.rounded_rect(x0, y0, x1, y1, 10.0, fill);
             let color = if lit { [250, 250, 250] } else { [190, 190, 200] };
-            self.text_in_box(&mut c, &label, x0 + 3.0, y0 + 3.0, x1 - x0 - 6.0, y1 - y0 - 6.0, 17.0, color);
+            let (icon, tint) = icons.get(i).copied().unwrap_or(("", false));
+            match self.icon(icon) {
+                // a picture alone in the middle, or above the name
+                Some(picture) if label.is_empty() => {
+                    let size = (x1 - x0).min(y1 - y0) * 0.55;
+                    c.image(&picture, (x0 + x1 - size) / 2.0, (y0 + y1 - size) / 2.0, size, size, tint.then_some(color));
+                }
+                Some(picture) => {
+                    let size = ((y1 - y0) * 0.42).min(x1 - x0 - 10.0).min(30.0);
+                    c.image(&picture, (x0 + x1 - size) / 2.0, y0 + 4.0, size, size, tint.then_some(color));
+                    let top = y0 + 5.0 + size;
+                    self.text_in_box(&mut c, &label, x0 + 3.0, top, x1 - x0 - 6.0, y1 - top - 3.0, 14.0, color);
+                }
+                None => self.text_in_box(&mut c, &label, x0 + 3.0, y0 + 3.0, x1 - x0 - 6.0, y1 - y0 - 6.0, 17.0, color),
+            }
         }
         c
     }
@@ -1084,6 +1099,31 @@ mod blocks {
     /// A wide picture in a square block: "fill" covers it all (cut off at the sides),
     /// "whole" leaves black edges above and below.
     /// The colour wheel page shows each colour where a slide of the finger adds it.
+    /// An area of a wheel page shows its picture: with one the screen differs from the
+    /// same page without, inside that area and nowhere else.
+    #[test]
+    fn an_area_of_the_wheels_screen_shows_its_picture() {
+        use crate::config::WheelLayout;
+        let r = Renderer::new();
+        let labels = ["Jog", "Scroll", "Play / Stop", "Shuttle"];
+        let plain = r.wheel_zones(WheelLayout::Cross, &labels, &[], Some(0), 0.0);
+        let icons = [("tabler:arrows-left-right", true), ("", false), ("tabler:player-play", true), ("", false)];
+        let pictured = r.wheel_zones(WheelLayout::Cross, &labels, &icons, Some(0), 0.0);
+        // (for a look at it: CTNEXT_WHEEL_SHOTS=<folder> writes the picture there)
+        if let Ok(dir) = std::env::var("CTNEXT_WHEEL_SHOTS") {
+            let f = std::fs::File::create(format!("{dir}/jog-shuttle-scroll.png")).unwrap();
+            let mut e = png::Encoder::new(f, 240, 240);
+            e.set_color(png::ColorType::Rgba);
+            e.write_header().unwrap().write_image_data(&pictured.rgba).unwrap();
+        }
+        let differs = |x0: usize, y0: usize, x1: usize, y1: usize| {
+            (y0..y1).any(|y| (x0..x1).any(|x| plain.rgba[(y * 240 + x) * 4..(y * 240 + x) * 4 + 3] != pictured.rgba[(y * 240 + x) * 4..(y * 240 + x) * 4 + 3]))
+        };
+        // the top and the bottom area changed, the right and the left one did not
+        assert!(differs(72, 26, 168, 82) && differs(72, 158, 168, 214));
+        assert!(!differs(152, 92, 214, 148) && !differs(26, 92, 88, 148));
+    }
+
     #[test]
     fn the_colour_wheel_shows_a_colour_where_a_push_that_way_adds_it() {
         let c = Renderer::new().wheel_colour("Midtones Wheel", "Midtones");

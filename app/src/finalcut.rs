@@ -386,7 +386,7 @@ fn video_in<N: Node>(children: Vec<N>, names: &Names) -> Option<Video<N>> {
 }
 
 /// A number as Final Cut shows it ("5000,0" where the Mac writes a comma).
-fn number(text: &str) -> Option<f64> {
+pub fn number(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.len() > 40 {
         return None;
@@ -571,6 +571,9 @@ pub struct Browser<N> {
     pub kinds: Option<N>,
 }
 
+/// Parts of Final Cut's window the walk for the browser does not go into (see there).
+const HEAVY: [&str; 8] = ["AXScrollArea", "AXTable", "AXOutline", "AXGrid", "AXList", "AXLayoutArea", "AXRow", "AXMenuBar"];
+
 /// Finds the browser of effects or transitions (both look the same; which of the two
 /// shows is known from Final Cut's menu): the group with a search field and a split
 /// area that holds a grid.
@@ -595,7 +598,16 @@ pub fn find_browser<N: Node>(root: N) -> Option<Browser<N>> {
         if node.role() == "AXGroup" {
             let roles: Vec<String> = children.iter().map(|c| c.role()).collect();
             let split = roles.iter().position(|r| r == "AXSplitGroup");
-            let field = roles.iter().position(|r| r == "AXTextField");
+            // The search field is beside the split area in Final Cut 11; in Final Cut 13
+            // it is inside one of the groups beside it (a tester's window showed that).
+            let nth = |i: usize| node.children().into_iter().nth(i);
+            let search = match roles.iter().position(|r| r == "AXTextField") {
+                Some(field) => nth(field),
+                None => {
+                    let groups: Vec<usize> = roles.iter().enumerate().filter(|(_, r)| *r == "AXGroup").map(|(i, _)| i).take(8).collect();
+                    groups.into_iter().find_map(|i| inside(nth(i)?, "AXTextField", 0, seen))
+                }
+            };
             // (the pop-up "installed effects" tells it from the titles browser, which has
             // a search field and a grid too. In Final Cut 11 it sits in the split area;
             // beside the search field counts as well: a newer Final Cut shows it in the
@@ -604,15 +616,18 @@ pub fn find_browser<N: Node>(root: N) -> Option<Browser<N>> {
                 roles.iter().any(|r| r == "AXPopUpButton")
                     || node.children().into_iter().nth(split).is_some_and(|s| s.children().into_iter().take(MAX_CHILDREN).any(|c| c.role() == "AXPopUpButton"))
             };
-            if let (Some(split), Some(field)) = (split, field)
+            if let (Some(split), Some(search)) = (split, search)
                 && has_popup(split)
                 && let Some(grid) = inside(node.children().into_iter().nth(split)?, "AXGrid", 0, seen)
             {
                 let kinds = inside(node.children().into_iter().nth(split)?, "AXTable", 0, seen);
-                return Some(Browser { search: children.into_iter().nth(field)?, grid, kinds });
+                return Some(Browser { search, grid, kinds });
             }
         }
-        children.into_iter().find_map(|c| walk(c, depth + 1, seen))
+        // The browser is never inside a list, a table or a scrolling area, and those
+        // are what makes the window large (every clip, every row of the timeline): a
+        // tester's Final Cut took ten seconds for a walk of everything. They are passed.
+        children.into_iter().filter(|c| !HEAVY.contains(&c.role().as_str())).find_map(|c| walk(c, depth + 1, seen))
     }
     walk(root, 0, &mut 0)
 }
@@ -1431,6 +1446,21 @@ mod tests {
         let bare = Fake("AXGroup", vec![leaf("AXTextField", 3), Fake("AXSplitGroup", vec![leaf("AXPopUpButton", 0), grid], 0)], 0);
         assert!(find_browser(Fake("AXWindow", vec![bare], 0)).is_some_and(|b| b.kinds.is_none()));
         assert!(find_browser(Fake("AXWindow", vec![media], 0)).is_none());
+        // the search field inside a group beside the split area (Final Cut 13): found too
+        let grid13 = Fake("AXScrollArea", vec![Fake("AXGrid", vec![leaf("AXImage", 5)], 7)], 0);
+        let newer = Fake(
+            "AXGroup",
+            vec![
+                Fake("AXSplitGroup", vec![leaf("AXPopUpButton", 0), grid13], 0),
+                leaf("AXStaticText", 0),
+                Fake("AXGroup", vec![leaf("AXButton", 0)], 0),
+                Fake("AXGroup", vec![leaf("AXTextField", 4)], 0),
+            ],
+            0,
+        );
+        assert!(find_browser(Fake("AXWindow", vec![newer.clone()], 0)).is_some_and(|b| b.search.2 == 4 && b.grid.2 == 7));
+        // a browser is not looked for inside a list or a scrolling area
+        assert!(find_browser(Fake("AXWindow", vec![Fake("AXScrollArea", vec![newer], 0)], 0)).is_none());
         // the pop-up beside the search field instead of in the split area: the browser too
         let grid = Fake("AXScrollArea", vec![Fake("AXGrid", vec![leaf("AXImage", 5)], 7)], 0);
         let heading = Fake("AXGroup", vec![leaf("AXPopUpButton", 0), Fake("AXSplitGroup", vec![grid], 0), leaf("AXTextField", 3)], 0);

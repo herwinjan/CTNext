@@ -595,6 +595,9 @@ impl Inspector {
             Action::FinalCutApply { .. } => Some(t!(
                 "Applies an effect or a transition of Final Cut Pro to what is selected there, while Final Cut Pro is in front. Type its name as Final Cut's browser shows it. CTnext looks it up in the browser and double-clicks it, so the pointer jumps there and back."
             )),
+            Action::Resolve { .. } => Some(t!(
+                "Turns this colour control on DaVinci Resolve's Color page, while Resolve is in front and shows its colour wheels (Primaries). CTnext drags over the control's number as you would with the mouse: the pointer goes there while you turn and comes back afterwards. Step 0 puts the control back."
+            )),
             Action::FinalCut { .. } => Some(t!(
                 "Turns this control in Final Cut Pro's inspector, while Final Cut Pro is in front. For a colour control CTnext opens the Color inspector and chooses the clip's colour wheels or colour board itself, and adds them when the clip has none. Opacity, scale, rotation and position need the Video inspector to show. Step 0 puts the control back."
             )),
@@ -701,6 +704,13 @@ impl Inspector {
                 if !crate::finalcut::is_command(control) {
                     add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
                 }
+            }
+            Action::Resolve { control, step } => {
+                let values: Vec<String> = crate::resolve::CONTROLS.iter().map(|(v, _)| v.to_string()).collect();
+                let labels: Vec<String> = crate::resolve::CONTROLS.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
+                let chosen = values.iter().position(|v| v == control);
+                add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Resolve, values), w));
+                add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
             }
             Action::Lightroom { parameter, direction } => {
                 // the sliders and commands, and exporting with one of your presets

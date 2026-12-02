@@ -86,7 +86,11 @@ fn shortcut(spec: &str) -> Option<String> {
             "Shift" => "shift".into(),
             "AltOrOption" | "Alt" | "Option" => "alt".into(),
             "Control" => "ctrl".into(),
-            "Backspace" => "delete".into(),
+            "Backspace" | "Back" => "delete".into(),
+            "Equals" => "=".into(),
+            // (the plus and minus of the number pad: keys of their own)
+            "Add" => "numplus".into(),
+            "Subtract" => "numminus".into(),
             "Enter" | "Return" => "return".into(),
             "Minus" => "-".into(),
             "Equal" => "=".into(),
@@ -183,12 +187,187 @@ fn key_at(made: Option<char>, american: &str) -> String {
     }
 }
 
+/// The words Premiere Pro's command names are made of ("pasteattributes"), for reading
+/// them apart. Our own list, from the names in a tester's profile.
+const PREMIERE_WORDS: [&str; 125] = [
+    "add",
+    "adjustment",
+    "all",
+    "and",
+    "apply",
+    "area",
+    "around",
+    "as",
+    "at",
+    "attributes",
+    "audio",
+    "auto",
+    "back",
+    "backward",
+    "bin",
+    "bypass",
+    "clear",
+    "clip",
+    "color",
+    "common",
+    "controls",
+    "copy",
+    "cut",
+    "default",
+    "delete",
+    "deselect",
+    "down",
+    "dynamic",
+    "ease",
+    "edit",
+    "effect",
+    "effects",
+    "ellipse",
+    "enable",
+    "enabled",
+    "expand",
+    "expander",
+    "export",
+    "file",
+    "fit",
+    "footage",
+    "forward",
+    "frame",
+    "fullscreen",
+    "gain",
+    "goto",
+    "hand",
+    "high",
+    "import",
+    "in",
+    "insert",
+    "interpolation",
+    "keyframe",
+    "layer",
+    "line",
+    "linear",
+    "lock",
+    "lumetri",
+    "marker",
+    "mixer",
+    "monitor",
+    "mono",
+    "movie",
+    "new",
+    "next",
+    "nudge",
+    "open",
+    "options",
+    "out",
+    "overlay",
+    "overlays",
+    "paste",
+    "pen",
+    "play",
+    "pointer",
+    "prev",
+    "previous",
+    "program",
+    "project",
+    "projects",
+    "properties",
+    "range",
+    "rate",
+    "razor",
+    "redo",
+    "remove",
+    "replace",
+    "reveal",
+    "ripple",
+    "roll",
+    "rough",
+    "safe",
+    "save",
+    "screen",
+    "scrubbing",
+    "select",
+    "selection",
+    "sequence",
+    "set",
+    "shape",
+    "source",
+    "speed",
+    "split",
+    "step",
+    "stereo",
+    "stretch",
+    "target",
+    "text",
+    "timeline",
+    "timelines",
+    "to",
+    "toggle",
+    "tone",
+    "track",
+    "tracks",
+    "transition",
+    "transport",
+    "undo",
+    "units",
+    "up",
+    "user",
+    "video",
+    "volume",
+    "window",
+    "workspace",
+];
+
+/// A name to read for one of Premiere Pro's own commands
+/// ("global_cmd.edit.pasteattributes" -> "Paste Attributes"): the parts after the first,
+/// each read apart into words. The part that only says where the command lives (edit,
+/// common…) is left out when more follows. None when a part is not made of words we
+/// know: the plain name is better than a wrong reading.
+fn premiere_name(id: &str) -> Option<String> {
+    // ("monitor_cmd" inside a name is a part like the first: it only says where)
+    let mut parts: Vec<&str> = id.split('.').skip(1).flat_map(|p| p.split('_')).filter(|p| !p.is_empty() && *p != "cmd").take(8).collect();
+    if parts.len() > 1 && ["edit", "common", "tlnav", "uif", "tools"].contains(&parts[0]) {
+        parts.remove(0);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for part in parts {
+        // (a number in front only orders Premiere's tools: "06razor")
+        let ordered = part.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_');
+        let part = if ordered.is_empty() { part } else { ordered }.to_lowercase();
+        if part.is_empty() || part.len() > 60 {
+            continue;
+        }
+        // the fewest words that make up the part, found from the end backwards
+        let n = part.len();
+        let mut best: Vec<Option<(usize, usize)>> = vec![None; n + 1];
+        best[n] = Some((0, n));
+        for at in (0..n).rev() {
+            if !part.is_char_boundary(at) {
+                continue;
+            }
+            let rest = &part[at..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let ends = PREMIERE_WORDS.iter().filter(|w| rest.starts_with(**w)).map(|w| at + w.len()).chain((digits > 0).then_some(at + digits));
+            best[at] = ends.filter_map(|end| best[end].map(|(count, _)| (count + 1, end))).min();
+        }
+        let mut at = 0;
+        while at < n {
+            let (_, end) = best[at]?;
+            let word = &part[at..end];
+            let mut letters = word.chars();
+            out.push(letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default());
+            at = end;
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" ").chars().take(40).collect())
+}
+
 /// The picture for a command of an original plug-in: one of CTnext's own symbols where
 /// it has one that fits (the original's pictures are its maker's and are not taken
 /// over), and whether it is drawn in white. Empty for none.
-fn symbol(raw: &str) -> (String, bool) {
+fn symbol(raw: &str, name: &str) -> (String, bool) {
     let command = raw.strip_prefix("$FinalCutPro___").map(|c| c.strip_prefix("Shortcuts___").unwrap_or(c));
-    match command.and_then(crate::symbols::final_cut) {
+    // (a command we know, else what the control is called: "Play/Pause")
+    match command.and_then(crate::symbols::final_cut).or_else(|| crate::symbols::by_name(name)) {
         Some(name) => (format!("tabler:{name}"), true),
         None => (String::new(), false),
     }
@@ -197,6 +376,9 @@ fn symbol(raw: &str) -> (String, bool) {
 /// A name to read for a command that has none of its own: its last part, in words.
 /// "$FinalCutPro___Shortcuts___CopyAttributes" -> "Copy Attributes".
 fn words(raw: &str) -> String {
+    if let Some(name) = raw.strip_prefix("$PremierePro___Commands___").and_then(premiere_name) {
+        return name;
+    }
     let last = raw.rsplit("___").next().unwrap_or(raw).trim_start_matches(['$', '@', '#']);
     let last = last.rsplit(['.', '/']).next().unwrap_or(last);
     // A code instead of a name (the long number some plug-ins give a command, or a part
@@ -472,22 +654,16 @@ impl Source<'_> {
             a if open(&a) => Action::None,
             a => a,
         };
-        let (icon, icon_tint) = symbol(press);
-        KeyBinding {
-            label: self.title(press),
-            color: if open(&action) { UNAVAILABLE } else { color },
-            action,
-            fn_action,
-            icon,
-            icon_tint,
-            ..Default::default()
-        }
+        let label = self.title(press);
+        let (icon, icon_tint) = symbol(press, &label);
+        KeyBinding { label, color: if open(&action) { UNAVAILABLE } else { color }, action, fn_action, icon, icon_tint, ..Default::default() }
     }
 
     fn knob(&self, turn: &str, press: &str) -> KnobBinding {
-        let (icon, icon_tint) = symbol(if turn.is_empty() { press } else { turn });
+        let label = if turn.is_empty() { self.title(press) } else { self.title(turn) };
+        let (icon, icon_tint) = symbol(if turn.is_empty() { press } else { turn }, &label);
         KnobBinding {
-            label: if turn.is_empty() { self.title(press) } else { self.title(turn) },
+            label,
             left: self.command(turn, Some(-1), 0),
             right: self.command(turn, Some(1), 0),
             press: self.command(press, None, 0),
@@ -600,7 +776,11 @@ fn app_of(original: &Original) -> String {
         "FinalCutPro" => "bundle:com.apple.FinalCut|Final Cut Pro".into(),
         "Photoshop" => "bundle:com.adobe.Photoshop|Adobe Photoshop".into(),
         // the profile for everything without one of its own
-        "DefaultMac" | "DefaultWin" | "" => String::new(),
+        "DefaultMac" | "DefaultWin" => String::new(),
+        // A profile for an app the original had no plug-in for (DaVinci Resolve: only
+        // shortcuts): the file names the app. It came in as a second profile for all
+        // apps before. By its fixed name when the file has it, which fits every version.
+        _ if !original.bundle.is_empty() && !original.app.trim().is_empty() => format!("bundle:{}|{}", original.bundle, original.app.trim()),
         _ => original.app.clone(),
     }
 }
@@ -785,6 +965,165 @@ fn wheels_for_dials(profile: &mut Profile) {
     for (p, k, wheel) in found {
         if let Action::Sequence { steps } = &mut profile.pages[p].keys[k].action {
             steps.push(Action::GotoWheelPage { page: wheel });
+        }
+    }
+}
+
+/// A wheel for DaVinci Resolve with three ways of turning, as Resolve's own editing
+/// keyboard has them: jog (a frame at a time), shuttle (play backward or forward, faster
+/// with every click) and scroll (a second at a time). Tap an area to choose the way;
+/// the fourth area plays and stops. Resolve's standard keys do it. Every workspace
+/// whose wheel steps through frames gets this page after that one, so a swipe over the
+/// wheel's screen reaches it. Only for a Resolve profile, and only once.
+fn resolve_wheels(profile: &mut Profile) {
+    const NAME: &str = "Jog / Shuttle / Scroll";
+    if !profile.app.to_lowercase().contains("davinciresolve") || profile.wheel_pages.iter().any(|w| w.name == NAME) {
+        return;
+    }
+    let key = |keys: &str| Action::Shortcut { keys: keys.into() };
+    let pictured = |label: &str| crate::symbols::by_name(label).map(|s| format!("tabler:{s}")).unwrap_or_default();
+    let area = |label: &str, left: &str, right: &str| KnobBinding {
+        label: label.into(),
+        left: key(left),
+        right: key(right),
+        icon: pictured(label),
+        icon_tint: true,
+        ..Default::default()
+    };
+    let steps_frames = |w: &WheelPage| w.turn.left == key("left") && w.turn.right == key("right");
+    let mut done = std::collections::BTreeSet::new();
+    let mut at = 0;
+    while at < profile.wheel_pages.len() && profile.wheel_pages.len() < MAX_PAGES {
+        let page = &profile.wheel_pages[at];
+        if !steps_frames(page) || page.name == NAME || !done.insert(page.group.clone()) {
+            at += 1;
+            continue;
+        }
+        let new = WheelPage {
+            name: NAME.into(),
+            layout: WheelLayout::Cross,
+            // (top, right, bottom, left)
+            items: vec![
+                area("Jog", "left", "right"),
+                area("Scroll", "shift+left", "shift+right"),
+                KnobBinding { label: "Play / Stop".into(), press: key("space"), icon: pictured("Play"), icon_tint: true, ..Default::default() },
+                area("Shuttle", "j", "l"),
+            ],
+            turn: KnobBinding { left: key("left"), right: key("right"), press: key("space"), ..Default::default() },
+            group: page.group.clone(),
+            ..Default::default()
+        };
+        insert_wheel_page(profile, at + 1, new);
+        at += 2;
+    }
+}
+
+/// Dials and a wheel for DaVinci Resolve's colour controls. An original Resolve profile
+/// has dials that drag the mouse on its colour pages: the pointer had to be put on a
+/// control by hand first. CTnext turns Resolve's primaries itself (`Action::Resolve`),
+/// so the workspace of those pages gets five pages of dials and a wheel page for them,
+/// and its key pages start with those. The original pages stay (a swipe reaches them).
+/// Only for a Resolve profile, and only once.
+fn resolve_colour(profile: &mut Profile) {
+    const PAGES: [(&str, [(&str, &str); 6]); 5] = [
+        ("Primaries", [("Temp", "temp"), ("Tint", "tint"), ("Contrast", "contrast"), ("Saturation", "saturation"), ("Hue", "hue"), ("Pivot", "pivot")]),
+        (
+            "Lift",
+            [("Lift", "lift_y"), ("Lift R", "lift_r"), ("Lift G", "lift_g"), ("Lift B", "lift_b"), ("Shadows", "shadows"), ("Color Boost", "color_boost")],
+        ),
+        (
+            "Gamma",
+            [
+                ("Gamma", "gamma_y"),
+                ("Gamma R", "gamma_r"),
+                ("Gamma G", "gamma_g"),
+                ("Gamma B", "gamma_b"),
+                ("Mid/Detail", "mid_detail"),
+                ("Lum Mix", "lum_mix"),
+            ],
+        ),
+        ("Gain", [("Gain", "gain_y"), ("Gain R", "gain_r"), ("Gain G", "gain_g"), ("Gain B", "gain_b"), ("Highlights", "highlights"), ("", "")]),
+        ("Offset", [("Offset R", "offset_r"), ("Offset G", "offset_g"), ("Offset B", "offset_b"), ("", ""), ("", ""), ("", "")]),
+    ];
+    const WHEEL: &str = "Lift / Gamma / Gain";
+    if !profile.app.to_lowercase().contains("davinciresolve") || profile.knob_pages.iter().any(|p| p.name == PAGES[0].0) {
+        return;
+    }
+    let drags = |a: &Action| matches!(a, Action::Mouse { drag: true, .. });
+    // the workspace whose dials drag the mouse
+    let Some(old_dials) = profile.knob_pages.iter().position(|p| p.knobs.iter().any(|k| drags(&k.right))) else { return };
+    if profile.knob_pages.len() + PAGES.len() > MAX_PAGES || profile.wheel_pages.len() >= MAX_PAGES {
+        return;
+    }
+    let group = profile.knob_pages[old_dials].group.clone();
+    let dial = |label: &str, control: &str| KnobBinding {
+        label: label.into(),
+        left: Action::Resolve { control: control.into(), step: -1 },
+        right: Action::Resolve { control: control.into(), step: 1 },
+        press: Action::Resolve { control: control.into(), step: 0 },
+        ..Default::default()
+    };
+    let first = profile.knob_pages.len();
+    for (name, dials) in PAGES {
+        let mut page = Page::empty(name, PALETTE[1]);
+        page.group = group.clone();
+        for (k, (label, control)) in dials.iter().enumerate().filter(|(_, (_, control))| !control.is_empty()) {
+            page.knobs[k] = dial(label, control);
+        }
+        profile.knob_pages.push(page);
+    }
+    // the wheel: tap for the next of the three, turn for its brightness
+    let wheel = WheelPage {
+        name: WHEEL.into(),
+        layout: WheelLayout::List,
+        items: vec![dial("Lift", "lift_y"), dial("Gamma", "gamma_y"), dial("Gain", "gain_y"), dial("Saturation", "saturation"), dial("Contrast", "contrast")],
+        group: profile
+            .wheel_pages
+            .iter()
+            .find(|w| drags(&w.turn.right) || w.items.iter().any(|i| drags(&i.right)))
+            .map(|w| w.group.clone())
+            .unwrap_or_else(|| group.clone()),
+        ..Default::default()
+    };
+    profile.wheel_pages.push(wheel);
+    let new_wheel = profile.wheel_pages.len() - 1;
+    // the key pages that started with the dragging dials or wheel start with these
+    for page in 0..profile.pages.len() {
+        if profile.knob_defaults.get(&page) == Some(&old_dials) {
+            profile.knob_defaults.insert(page, first);
+            let old_wheel = profile.wheel_defaults.get(&page).and_then(|w| profile.wheel_pages.get(*w));
+            if old_wheel.is_none_or(|w| drags(&w.turn.right) || w.items.iter().any(|i| drags(&i.right))) {
+                profile.wheel_defaults.insert(page, new_wheel);
+            }
+        }
+    }
+}
+
+/// Puts a wheel page at a place in the list; everything that points at a later wheel
+/// page (keys, areas, the wheel page a key page starts with) moves along.
+fn insert_wheel_page(profile: &mut Profile, at: usize, page: WheelPage) {
+    fn moved(action: &mut Action, at: usize) {
+        match action {
+            Action::GotoWheelPage { page } if *page >= at => *page += 1,
+            Action::Sequence { steps } => steps.iter_mut().for_each(|s| moved(s, at)),
+            _ => {}
+        }
+    }
+    let at = at.min(profile.wheel_pages.len());
+    profile.wheel_pages.insert(at, page);
+    for p in profile.pages.iter_mut().chain(profile.knob_pages.iter_mut()) {
+        p.keys.iter_mut().for_each(|k| [&mut k.action, &mut k.fn_action].into_iter().for_each(|a| moved(a, at)));
+        p.knobs.iter_mut().for_each(|k| [&mut k.left, &mut k.right, &mut k.press].into_iter().for_each(|a| moved(a, at)));
+    }
+    for k in profile.round.iter_mut().chain(profile.square.iter_mut()) {
+        [&mut k.action, &mut k.fn_action].into_iter().for_each(|a| moved(a, at));
+    }
+    for w in profile.wheel_pages.iter_mut() {
+        w.items.iter_mut().chain(std::iter::once(&mut w.turn)).for_each(|k| [&mut k.left, &mut k.right, &mut k.press].into_iter().for_each(|a| moved(a, at)));
+    }
+    for wheel in profile.wheel_defaults.values_mut().chain(profile.wheel_default.iter_mut()) {
+        if *wheel >= at {
+            *wheel += 1;
         }
     }
 }
@@ -1006,6 +1345,8 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         a if open(a) => unfilled += 1,
         _ => working += 1,
     };
+    resolve_wheels(&mut profile);
+    resolve_colour(&mut profile);
     if let Some(colour) = app_keys("$FinalCutPro___Shortcuts___GoToColorBoard", None) {
         show_corrections(&mut profile, &colour);
         let tabs = ["Color", "Saturation", "Exposure"].map(|tab| app_keys(&format!("$FinalCutPro___Shortcuts___ColorBoard-SwitchTo{tab}Tab"), None));
@@ -1814,13 +2155,151 @@ mod tests {
     }
 
     #[test]
-    fn a_final_cut_command_gets_one_of_our_symbols_and_another_apps_none() {
-        let (icon, white) = symbol("$FinalCutPro___Shortcuts___CopyAttributes");
-        assert!(icon.starts_with("tabler:") && white);
-        assert_eq!(symbol("$FinalCutPro___TrimStart").0, symbol("$FinalCutPro___Shortcuts___TrimStart").0);
-        for none in ["$Editor___Shortcuts___CopyAttributes", "$FinalCutPro___Shortcuts___SomethingNew", "", "$@Generic___@Macro___M1"] {
-            assert_eq!(symbol(none), (String::new(), false), "{none}");
+    fn a_profile_for_an_app_without_a_plug_in_is_for_that_app() {
+        let mut original = sample();
+        (original.plugin, original.app, original.bundle) = (String::new(), "DaVinci Resolve".into(), "com.blackmagic-design.davinciresolve".into());
+        let app = profile_from(&original, &no_keys).profile.app;
+        let front = |bundle: &str| crate::actions::FrontApp { name: "x".into(), path: String::new(), bundle: bundle.into() };
+        assert!(crate::actions::app_matches(&app, &front("com.blackmagic-design.davinciresolve")));
+        assert!(!crate::actions::app_matches(&app, &front("com.apple.Safari")));
+        // without a fixed name: the app's name; the profile for everything stays that
+        original.bundle = String::new();
+        assert_eq!(profile_from(&original, &no_keys).profile.app, "DaVinci Resolve");
+        original.plugin = "DefaultMac".into();
+        assert_eq!(profile_from(&original, &no_keys).profile.app, "");
+    }
+
+    #[test]
+    fn the_keys_of_the_number_pad_and_other_names_of_keys_are_known() {
+        for (spec, keys) in [("ControlOrCommand+Equals", "cmd+="), ("Shift+Back", "shift+delete"), ("Add", "numplus"), ("Subtract", "numminus")] {
+            assert_eq!(shortcut(spec).as_deref(), Some(keys), "{spec}");
         }
+        assert_ne!(shortcut("Add"), shortcut("Equals"));
+    }
+
+    #[test]
+    fn a_resolve_profile_gets_a_wheel_with_jog_shuttle_and_scroll_per_workspace() {
+        let key = |keys: &str| Action::Shortcut { keys: keys.into() };
+        let frames = |group: &str| WheelPage {
+            name: "Navigation".into(),
+            group: group.into(),
+            turn: KnobBinding { left: key("left"), right: key("right"), ..Default::default() },
+            ..Default::default()
+        };
+        let mut profile = Profile::general();
+        profile.app = "bundle:com.blackmagic-design.davinciresolve|DaVinci Resolve".into();
+        profile.wheel_pages =
+            vec![frames("Edit"), WheelPage { name: "Clock".into(), group: "Home".into(), ..Default::default() }, frames("Color"), frames("Edit")];
+        profile.wheel_defaults = [(0, 0), (1, 1), (2, 2)].into();
+        profile.pages[0].keys[0].action = Action::Sequence { steps: vec![Action::GotoWheelPage { page: 2 }] };
+        resolve_wheels(&mut profile);
+        // one new page after the first frame-stepping page of each workspace, in its group
+        let names: Vec<(&str, &str)> = profile.wheel_pages.iter().map(|w| (w.name.as_str(), w.group.as_str())).collect();
+        assert_eq!(names.len(), 6);
+        assert_eq!((names[1].1, names[4].1), ("Edit", "Color"));
+        assert!(names[1].0 == names[4].0 && names[1].0 != "Navigation");
+        // its areas: three ways of turning that differ, and one that only plays
+        let page = &profile.wheel_pages[1];
+        let turns: Vec<_> = page.items.iter().filter(|i| i.right != Action::None).map(|i| (&i.left, &i.right)).collect();
+        assert_eq!(turns.len(), 3);
+        assert!(turns.iter().all(|(l, r)| l != r) && turns[0] != turns[1] && turns[1] != turns[2] && turns[0] != turns[2]);
+        assert_eq!(page.items.iter().filter(|i| i.right == Action::None && i.press != Action::None).count(), 1);
+        // what pointed at a later wheel page still points at it
+        assert_eq!(profile.pages[0].keys[0].action, Action::Sequence { steps: vec![Action::GotoWheelPage { page: 3 }] });
+        assert_eq!(profile.wheel_defaults.get(&2), Some(&3));
+        assert_eq!(profile.wheel_defaults.get(&0), Some(&0));
+        // a second time, and another app's profile: nothing
+        resolve_wheels(&mut profile);
+        assert_eq!(profile.wheel_pages.len(), 6);
+        let mut other = Profile::general();
+        other.wheel_pages = vec![frames("Edit")];
+        resolve_wheels(&mut other);
+        assert_eq!(other.wheel_pages.len(), 1);
+    }
+
+    #[test]
+    fn the_colour_pages_of_a_resolve_profile_get_dials_and_a_wheel_for_resolves_own_controls() {
+        let drag = KnobBinding { right: Action::Mouse { dx: 2, dy: 0, drag: true }, ..Default::default() };
+        let mut profile = Profile::general();
+        profile.app = "bundle:com.blackmagic-design.davinciresolve|DaVinci Resolve".into();
+        profile.pages = vec![Page::empty("edit", [0; 3]), Page::empty("colour", [0; 3])];
+        profile.knob_pages = vec![Page::empty("edit dials", [0; 3]), Page::empty("colour dials", [0; 3])];
+        profile.knob_pages[1].knobs[0] = drag.clone();
+        profile.knob_pages[1].group = "Color".into();
+        profile.wheel_pages = vec![WheelPage::default(), WheelPage { name: "Mouse".into(), group: "Color".into(), turn: drag, ..Default::default() }];
+        profile.knob_defaults = [(0, 0), (1, 1)].into();
+        profile.wheel_defaults = [(0, 0), (1, 1)].into();
+        resolve_colour(&mut profile);
+        // five pages of dials in the colour workspace, each dial one of Resolve's controls
+        let new = &profile.knob_pages[2..];
+        assert_eq!(new.len(), 5);
+        let controls: Vec<&str> = new
+            .iter()
+            .flat_map(|p| p.knobs.iter())
+            .filter_map(|k| match (&k.left, &k.right, &k.press) {
+                (Action::Resolve { control: l, step: sl }, Action::Resolve { control: r, step: sr }, Action::Resolve { control: p, step: 0 })
+                    if l == r && r == p && sl < &0 && sr > &0 =>
+                {
+                    Some(r.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(new.iter().all(|p| p.group == "Color"));
+        // every control of Resolve is on exactly one dial
+        let mut once: Vec<&str> = controls.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!((controls.len(), once.len()), (crate::resolve::CONTROLS.len(), crate::resolve::CONTROLS.len()));
+        assert!(controls.iter().all(|c| crate::resolve::index(c).is_some()));
+        // the colour page starts with the new dials and the new wheel, the edit page not
+        assert_eq!((profile.default_knobs(1), profile.default_knobs(0)), (2, 0));
+        let wheel = profile.default_wheel(1).unwrap();
+        assert!(wheel == profile.wheel_pages.len() - 1 && profile.wheel_pages[wheel].group == "Color");
+        assert_eq!(profile.default_wheel(0), Some(0));
+        // a second time, and a profile of another app: nothing
+        let (dials, wheels) = (profile.knob_pages.len(), profile.wheel_pages.len());
+        resolve_colour(&mut profile);
+        assert_eq!((profile.knob_pages.len(), profile.wheel_pages.len()), (dials, wheels));
+        let mut other = Profile::general();
+        other.knob_pages = vec![Page::empty("x", [0; 3])];
+        other.knob_pages[0].knobs[0] = KnobBinding { right: Action::Mouse { dx: 2, dy: 0, drag: true }, ..Default::default() };
+        resolve_colour(&mut other);
+        assert_eq!(other.knob_pages.len(), 1);
+    }
+
+    #[test]
+    fn a_premiere_command_is_read_apart_into_words() {
+        for (id, name) in [
+            ("global_cmd.edit.selectall", "Select All"),
+            ("global_cmd.edit.pasteattributes", "Paste Attributes"),
+            ("global_cmd.clip.enable", "Clip Enable"),
+            ("global_cmd.tools.06razor", "Razor"),
+            ("global_cmd.tlnav.toggle.target.audio.2", "Toggle Target Audio 2"),
+            ("global_cmd.clip.audiooptions.nudgevolumedown3", "Clip Audio Options Nudge Volume Down 3"),
+        ] {
+            assert_eq!(words(&format!("$PremierePro___Commands___{id}")), name);
+        }
+        // a long one is cut off, not left out
+        assert!(words("$PremierePro___Commands___global_cmd.marker.setsequenceinoutmarkeraroundtargetclip").starts_with("Marker Set Sequence In Out"));
+        // a part we cannot read apart keeps the plain name, as before; nonsense is no name
+        assert_eq!(words("$PremierePro___Commands___global_cmd.edit.zzzunknownzzz"), "zzzunknownzzz");
+        let long = "x".repeat(500);
+        for odd in ["", ".", "a..b", long.as_str(), "cmd.\u{e9}t\u{e9}"] {
+            assert_eq!(premiere_name(odd), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_final_cut_command_gets_one_of_our_symbols_and_another_apps_none() {
+        let (icon, white) = symbol("$FinalCutPro___Shortcuts___CopyAttributes", "");
+        assert!(icon.starts_with("tabler:") && white);
+        assert_eq!(symbol("$FinalCutPro___TrimStart", "").0, symbol("$FinalCutPro___Shortcuts___TrimStart", "").0);
+        for none in ["$Editor___Shortcuts___CopyAttributes", "$FinalCutPro___Shortcuts___SomethingNew", "", "$@Generic___@Macro___M1"] {
+            assert_eq!(symbol(none, "Something"), (String::new(), false), "{none}");
+        }
+        // a macro of the person's own gets one by what it is called
+        assert!(symbol("$@Generic___@Macro___M1", "Play/Pause").0.starts_with("tabler:"));
     }
 
     #[test]

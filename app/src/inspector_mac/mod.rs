@@ -384,6 +384,7 @@ pub enum ChooseField {
     Hold,
     Info,
     FinalCut,
+    Resolve,
     FinalCutApply,
 }
 
@@ -441,7 +442,9 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         (Field::Int(which), _) => {
             let v = int()?;
             match (which, &mut a) {
-                (IntField::Step, Action::Volume { step } | Action::Brightness { step } | Action::FinalCut { step, .. }) => *step = v.clamp(-100, 100) as i32,
+                (IntField::Step, Action::Volume { step } | Action::Brightness { step } | Action::FinalCut { step, .. } | Action::Resolve { step, .. }) => {
+                    *step = v.clamp(-100, 100) as i32
+                }
                 (IntField::Dx, Action::Scroll { dx, .. } | Action::Mouse { dx, .. }) => *dx = v.clamp(-500, 500) as i32,
                 (IntField::Dy, Action::Scroll { dy, .. } | Action::Mouse { dy, .. }) => *dy = v.clamp(-500, 500) as i32,
                 (IntField::Level, Action::SetVolume { level }) => *level = v.clamp(0, 100) as u8,
@@ -460,6 +463,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
                 (ChooseField::Hold, Action::HoldKey { key }) => *key = v,
                 (ChooseField::Info, Action::Info { what }) => *what = v,
                 (ChooseField::FinalCut, Action::FinalCut { control, .. }) => *control = v,
+                (ChooseField::Resolve, Action::Resolve { control, .. }) => *control = v,
                 (ChooseField::FinalCutApply, Action::FinalCutApply { what, .. }) => *what = v,
                 _ => return None,
             }

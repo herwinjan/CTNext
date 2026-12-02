@@ -30,6 +30,10 @@ pub struct Original {
     /// empty when the file does not say.
     #[serde(default)]
     pub app: String,
+    /// The app's fixed name for macOS ("com.blackmagic-design.davinciresolve"), when
+    /// the file gives one; empty otherwise.
+    #[serde(default)]
+    pub bundle: String,
     /// The workspace its Home button goes to (the workspace's id); empty when the file
     /// does not say.
     #[serde(default)]
@@ -77,6 +81,11 @@ pub fn read(path: &std::path::Path) -> Result<Original, String> {
             && let Ok(v) = serde_json::from_str::<Value>(info.trim_start_matches('\u{feff}'))
         {
             original.app = v["displayName"].as_str().unwrap_or("").chars().take(80).collect();
+            // (a fixed name is letters, digits, dots and dashes, with a dot in it)
+            let id = v["processOrBundleName"].as_str().unwrap_or("");
+            if id.len() <= 120 && id.contains('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_') {
+                original.bundle = id.to_string();
+            }
         }
     }
     Ok(original)
@@ -114,6 +123,7 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
         name: info["displayName"].as_str().unwrap_or("Loupedeck").to_string(),
         plugin: info["nativePluginName"].as_str().unwrap_or("").to_string(),
         app: String::new(),
+        bundle: String::new(),
         // (several modes: the first one is the app's main mode)
         home: info["layout"]["layoutModes"]
             .as_array()

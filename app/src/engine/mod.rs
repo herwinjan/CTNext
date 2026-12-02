@@ -298,7 +298,8 @@ fn wheel_page_canvas(r: &Renderer, wp: &crate::config::WheelPage, item: Option<u
     }
     let labels: Vec<String> = (0..wp.layout.zones()).map(with_value).collect();
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-    r.wheel_zones(wp.layout, &labels, item, rotation)
+    let icons: Vec<(&str, bool)> = (0..wp.layout.zones()).map(|i| wp.items.get(i).map_or(("", false), |b| (b.icon.as_str(), b.icon_tint))).collect();
+    r.wheel_zones(wp.layout, &labels, &icons, item, rotation)
 }
 
 /// Waveform the console plays for a press: effect 1, a short firm click

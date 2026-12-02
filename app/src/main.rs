@@ -27,6 +27,7 @@ mod plugins_mac;
 mod profile_reader;
 mod protocol;
 mod render;
+mod resolve;
 mod secrets;
 mod settings_mac;
 mod symbols;
@@ -69,6 +70,22 @@ fn main() -> eframe::Result<()> {
     if let Some(file) = arg_value(&args, "--import-check") {
         util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         print!("{}", original_import::check(std::path::Path::new(&file)));
+        return Ok(());
+    }
+    // `ctnext --resolve-check`: what CTnext sees of the colour controls of the running
+    // DaVinci Resolve (their numbers and where they stand). Only reads.
+    if let Some(pos) = args.iter().position(|a| a == "--resolve-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        // with a control and a step: turn it once, as a dial does (Resolve must be in
+        // front; the pointer goes to the number and back), then show what it is now
+        if let (Some(control), Some(step)) = (args.get(pos + 1), args.get(pos + 2).and_then(|s| s.parse::<i32>().ok())) {
+            match finalcut_mac::resolve_adjust(control, step) {
+                Ok(()) => println!("turned {control} {step:+}"),
+                Err(e) => println!("not turned: {e}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+        print!("{}", finalcut_mac::resolve_check());
         return Ok(());
     }
     // `ctnext --import-original <file.lp5>`: takes that original profile over into the

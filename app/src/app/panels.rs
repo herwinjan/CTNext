@@ -158,6 +158,8 @@ impl CtnextApp {
             self.move_profile(from, to, now);
         }
         if let Some(i) = pick {
+            // (choosing a profile by hand: that is the one meant from now on)
+            self.fresh = None;
             self.set_profile(i);
         }
         let mut new_profile = None;
@@ -204,6 +206,7 @@ impl CtnextApp {
             {
                 self.log(e);
             }
+            self.fresh = Some(p.name.clone());
             self.cfg.profiles.push(p);
             let n = self.cfg.profiles.len() - 1;
             self.set_profile(n);
@@ -238,6 +241,10 @@ impl CtnextApp {
                 {
                     self.cfg.profiles[pi].app = if f.path.is_empty() { f.name.clone() } else { f.path.clone() };
                     changed = true;
+                }
+                // (its app is chosen: the profile just made needs no coming back to)
+                if previous_app != self.cfg.profiles[pi].app {
+                    self.fresh = None;
                 }
                 let linked = crate::lightroom::is_classic(&self.cfg.profiles[pi].app);
                 if linked && previous_app != self.cfg.profiles[pi].app {

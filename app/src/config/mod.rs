@@ -132,6 +132,13 @@ pub enum Action {
         #[serde(default)]
         step: i32,
     },
+    /// One of the colour controls of DaVinci Resolve's Color page (see
+    /// `resolve::CONTROLS`), `step` steps up or down; 0 puts it back.
+    Resolve {
+        control: String,
+        #[serde(default)]
+        step: i32,
+    },
     /// Applies an effect ("effect") or a transition ("transition") of Final Cut Pro to
     /// what is selected there, by its name in Final Cut's browser.
     FinalCutApply {
@@ -340,7 +347,7 @@ impl Action {
                     *name = name.chars().take(crate::finalcut::MAX_NAME).collect();
                 }
             }
-            Action::FinalCut { control, step } => {
+            Action::FinalCut { control, step } | Action::Resolve { control, step } => {
                 *step = (*step).clamp(-crate::finalcut::MAX_STEP, crate::finalcut::MAX_STEP);
                 if control.len() > 40 {
                     control.clear();
@@ -372,7 +379,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 35] = [
+    pub const KINDS: [&'static str; 36] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -408,6 +415,7 @@ impl Action {
         "Plug-in",
         "Final Cut Pro control",
         "Final Cut Pro effect or transition",
+        "DaVinci Resolve control",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -447,6 +455,7 @@ impl Action {
             Action::Plugin { .. } => 32,
             Action::FinalCut { .. } => 33,
             Action::FinalCutApply { .. } => 34,
+            Action::Resolve { .. } => 35,
         }
     }
 
@@ -486,6 +495,7 @@ impl Action {
             32 => Action::Plugin { plugin: String::new(), action: String::new(), params: BTreeMap::new(), page: None },
             33 => Action::FinalCut { control: "temperature".into(), step: 1 },
             34 => Action::FinalCutApply { what: "effect".into(), name: String::new() },
+            35 => Action::Resolve { control: "contrast".into(), step: 1 },
             _ => Action::None,
         }
     }
@@ -553,6 +563,11 @@ impl Action {
                 } else {
                     t!("Final Cut: {name} {step}", name = name, step = format!("{step:+}"))
                 }
+            }
+            Action::Resolve { control, step } => {
+                let name =
+                    crate::resolve::CONTROLS.iter().find(|(c, _)| c == control).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| control.clone());
+                if *step == 0 { t!("Resolve: {name} back", name = name) } else { t!("Resolve: {name} {step}", name = name, step = format!("{step:+}")) }
             }
             Action::Media { command } => {
                 MEDIA.iter().find(|(c, _)| c == command).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| command.clone())

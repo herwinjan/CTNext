@@ -44,11 +44,8 @@ other products are used only to say what CTnext works with.
   and the Loupedeck+ are other devices and do not work.
 - A Mac with Apple silicon and macOS 13 or newer. CTnext is built and used on the current
   macOS only: older versions are untested, so tell us what you find.
-- **A Mac with an Intel processor: a test version.** There is a separate download for
-  Intel Macs. It starts, but nobody has tried it on a real Intel Mac with a console yet.
-  If you have one, please try it and
-  [tell us what happens](https://github.com/herwinjan/CTNext/issues), also when it
-  simply works.
+- **A Mac with an Intel processor** has a download of its own. We build it on a Mac with
+  Apple silicon; a user reported that it works on an Intel Mac.
 - The original software must not hold the console at the same time. CTnext can keep the
   Logi Plugin Service closed for you (in the menu of its menu bar icon). Logi Options+
   is left alone.
@@ -176,6 +173,16 @@ tells you what it took over.
   - Keys and dials get one of CTnext's own symbols where one fits. The original's
     pictures are not taken over.
   - This is new and tried with Final Cut Pro 11 only; tell us how it goes with yours.
+- **DaVinci Resolve**: an original Resolve profile is shortcuts only, and they come over.
+  On top of that CTnext turns the colour controls of Resolve's Color page itself (choose
+  *DaVinci Resolve control* as the action): temperature, tint, contrast, pivot,
+  saturation, hue, and of lift, gamma, gain and offset the brightness and red, green and
+  blue. Resolve has no keys for these; CTnext drags over the control's number as you
+  would with the mouse, so the pointer goes there while you turn and comes back
+  afterwards. Resolve must be in front and show its colour wheels (*Primaries*). The
+  colour pages of an imported profile get dials and a wheel page for these, and every
+  workspace gets a wheel page *Jog / Shuttle / Scroll*. Tried with DaVinci Resolve 21 in
+  English.
 - **Capture One**: the original software worked with keys here too. It put a shortcut set
   of its own in Capture One (*LogiPlugin_Default*), in which Capture One's commands have
   a key, also "exposure up" and "exposure down". If that set is still on your Mac, CTnext

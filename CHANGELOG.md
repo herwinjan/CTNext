@@ -16,6 +16,22 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - An original Capture One profile works with the shortcut set the original software made
   (not yet tried with Capture One: we do not have it).
 - The steps are in the lines 0.41.3 to 0.41.27 below; three of them were test versions.
+- 0.42.1: applying an effect or a transition in Final Cut Pro 13 (its browser is built
+  differently, and a large library made looking for it take seconds); a profile you just
+  made stays the one shown when you come back from the app you want to give it; the
+  commands of an original Premiere Pro profile get names you can read.
+- 0.42.2: an original profile for an app the original software had no plug-in for (DaVinci
+  Resolve) is for that app, not for all apps; the plus and minus of the number pad and a
+  few more key names are taken over.
+- 0.42.3: an imported DaVinci Resolve profile gets a wheel page *Jog / Shuttle / Scroll*:
+  tap an area on the wheel's screen to choose how the wheel turns (a frame at a time,
+  playing faster with every click, or a second at a time).
+- 0.42.4: the areas on the wheel's screen show a symbol; keys, dials and wheel areas of
+  an imported profile get one of CTnext's symbols by their name (play, stop, zoom…).
+- 0.42.5: DaVinci Resolve's colour controls on a dial or the wheel (temperature, tint,
+  contrast, saturation, hue, lift, gamma, gain, offset…): choose *DaVinci Resolve
+  control*. The colour pages of an imported Resolve profile get dials and a wheel for
+  them, in place of dials that drag the mouse.
 
 ## 0.41 — November 2026
 

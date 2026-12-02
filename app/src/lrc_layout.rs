@@ -50,7 +50,14 @@ fn read_stored(text: &str) -> Option<crate::lp5::Original> {
             Some(crate::lp5::Part { mode: e.mode, kind: e.kind, name: e.name, raw })
         })
         .collect();
-    Some(crate::lp5::Original { name: "Lightroom Classic".into(), plugin: "Lightroom".into(), app: String::new(), home: String::new(), parts })
+    Some(crate::lp5::Original {
+        name: "Lightroom Classic".into(),
+        plugin: "Lightroom".into(),
+        app: String::new(),
+        bundle: String::new(),
+        home: String::new(),
+        parts,
+    })
 }
 
 fn all_parts() -> Parts {
@@ -1207,7 +1214,7 @@ mod wheel_import {
                     r.wheel_list(w.items.first().map(|i| i.label.as_str()).unwrap_or(""), &w.name, 0.0)
                 } else {
                     let labels: Vec<&str> = w.items.iter().map(|i| i.label.as_str()).collect();
-                    r.wheel_zones(w.layout, &labels, Some(0), 0.0)
+                    r.wheel_zones(w.layout, &labels, &[], Some(0), 0.0)
                 };
                 let f = std::fs::File::create(format!("{dir}/{name}.png")).unwrap();
                 let mut e = png::Encoder::new(f, 240, 240);

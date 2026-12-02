@@ -567,6 +567,10 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             one_of(control, crate::finalcut::CONTROLS, "Final Cut Pro colour control")?;
             step(*s, crate::finalcut::MAX_STEP, "step")?;
         }
+        Action::Resolve { control, step: s } => {
+            one_of(control, crate::resolve::CONTROLS, "DaVinci Resolve colour control")?;
+            step(*s, crate::resolve::MAX_STEP, "step")?;
+        }
         Action::Info { what } => one_of(what, crate::config::INFO, "thing an info key shows")?,
         Action::HoldKey { key } => one_of(key, crate::actions::HOLD_KEYS, "key to hold")?,
         Action::Wait { ms } => {
@@ -848,6 +852,8 @@ An action is a JSON object with a "type". Page numbers count from 1.
     adj_midtones_tint, adj_shadows_warmth, adj_shadows_tint
     Video inspector (must be showing): opacity, scale, rotation, position_x, position_y
     for a key, adding a correction to the clip: add_wheels, add_board, add_curves, add_huesat, add_adjustments (step 0)
+    (DaVinci Resolve has its own: {"type":"Resolve","control":"contrast","step":1} with temp, tint, contrast, pivot,
+    mid_detail, lift_y/_r/_g/_b, gamma_…, gain_…, offset_r/_g/_b, color_boost, shadows, highlights, saturation, hue, lum_mix)
     for a key, showing the clip's correction of a kind (adds one when it has none): show_wheels, show_board,
     show_curves, show_huesat, show_adjustments (step 0)
 

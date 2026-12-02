@@ -58,6 +58,7 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::Plugin { plugin, action, params, page } => crate::plugins::run(plugin, action, params, page.as_ref().unwrap_or(&Default::default())),
         Action::System { function } => system(function),
         Action::FinalCut { control, step } => crate::finalcut_mac::adjust(control, *step),
+        Action::Resolve { control, step } => crate::finalcut_mac::resolve_adjust(control, *step),
         Action::FinalCutApply { what, name } => crate::finalcut_mac::apply_named(what == "transition", name),
         // "Probeer" in the editor: a short press of the Mac's Fn key
         Action::MacFn => mac_fn(true).and_then(|_| mac_fn(false)),
@@ -525,6 +526,8 @@ mod mac {
             "delete" | "backspace" => 51,
             "escape" | "esc" => 53,
             "forwarddelete" | "del" => 117,
+            "numplus" => 69,
+            "numminus" => 78,
             "home" => 115,
             "end" => 119,
             "pageup" => 116,
@@ -1268,8 +1271,10 @@ pub fn app_matches(wanted: &str, front: &FrontApp) -> bool {
     }
     // "bundle:com.adobe.Photoshop|Photoshop": every version whose fixed macOS name
     // starts with that (Photoshop 2026, 2027…, Final Cut Pro and its trial)
+    // (capitals do not count: an original profile writes DaVinci Resolve's name in
+    // small letters, the app itself with capitals)
     if let Some(id) = bundle_of(w) {
-        return !front.bundle.is_empty() && front.bundle.starts_with(id);
+        return !front.bundle.is_empty() && front.bundle.to_lowercase().starts_with(&id.to_lowercase());
     }
     (crate::lightroom::is_classic(w) && (crate::lightroom::is_classic(&front.name) || crate::lightroom::is_classic(&front.path)))
         || (!front.path.is_empty() && w == front.path)
@@ -1422,6 +1427,7 @@ mod tests {
     fn apps_by_their_fixed_macos_name() {
         let app = |b: &str| FrontApp { name: "x".into(), path: String::new(), bundle: b.into() };
         assert!(app_matches("bundle:com.apple.FinalCut|Final Cut Pro", &app("com.apple.FinalCutTrial")));
+        assert!(app_matches("bundle:com.blackmagic-design.davinciresolve|DaVinci Resolve", &app("com.blackmagic-design.DaVinciResolve")));
         assert!(app_matches("bundle:com.adobe.LightroomClassic|Lightroom Classic", &app("com.adobe.LightroomClassicCC7")));
         assert!(!app_matches("bundle:com.apple.Safari|Safari", &app("com.google.Chrome")));
         assert!(!app_matches("bundle:com.apple.Safari|Safari", &app("")));

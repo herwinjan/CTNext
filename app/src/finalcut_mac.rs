@@ -29,6 +29,11 @@ unsafe extern "C" {
 const ANSWER_SECONDS: f32 = 0.5;
 
 /// A part of Final Cut's window.
+/// DaVinci Resolve's colour controls (see the file).
+#[path = "resolve_mac.rs"]
+mod resolve_mac;
+pub use resolve_mac::{adjust as resolve_adjust, check as resolve_check};
+
 #[derive(Clone)]
 struct Element(CFType);
 
@@ -90,6 +95,20 @@ impl Element {
         // SAFETY: `value` is a live AXValue (checked just above); the call checks that it holds a rectangle (kind 3, CGRect: four doubles) before it writes those four doubles to `rect`, and says whether it did.
         let filled = unsafe { AXValueGetValue(value.as_CFTypeRef(), 3, rect.as_mut_ptr().cast()) };
         filled.then_some(rect)
+    }
+
+    /// Where it is on the screen (left, top, width, height), also for an app that says
+    /// it as a place and a size apart (DaVinci Resolve).
+    fn place(&self) -> Option<[f64; 4]> {
+        if let Some(frame) = self.frame() {
+            return Some(frame);
+        }
+        let (x, y) = Node::position(self)?;
+        let value = self.get("AXSize").filter(is_ax_value)?;
+        let mut size = [0.0f64; 2];
+        // SAFETY: `value` is a live AXValue (checked just above); the call checks that it holds a size (kind 2, CGSize: two doubles) before it writes those two doubles to `size`, and says whether it did.
+        let filled = unsafe { AXValueGetValue(value.as_CFTypeRef(), 2, size.as_mut_ptr().cast()) };
+        filled.then_some([x, y, size[0], size[1]])
     }
 
     fn confirm(&self) -> bool {
@@ -332,6 +351,7 @@ pub fn shape() -> String {
         }
         if e.role() == "AXGrid" {
             let _ = writeln!(out, "A list of pictures, {} parts deep:", above.len());
+            let _ = writeln!(out, "  the way to it: {}", above.iter().map(kind).collect::<Vec<_>>().join(" > "));
             // the four parts around it, the nearest last
             for (level, part) in above.iter().enumerate().skip(above.len().saturating_sub(4)) {
                 let _ = writeln!(out, "  level {level} {}: [{}]", kind(part), inside(part));
