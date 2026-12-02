@@ -353,11 +353,8 @@ impl CtnextApp {
         }
     }
 
-    /// "Dit start programma's": keep those actions, leave them out, or stop. Asked in a
-    /// window of macOS itself; the safe answer is the first button.
+    /// "Dit start programma's": keep those actions, leave them out, or stop (see `ask_outside`).
     pub(super) fn incoming_window(&mut self, now: f64) {
-        /// So many are listed in full; a question taller than the screen cannot be read.
-        const LISTED: usize = 10;
         let Some(mut incoming) = self.incoming.take() else { return };
         let found = incoming.review();
         let dest = self.dest_text(&incoming);
@@ -366,47 +363,65 @@ impl CtnextApp {
             Incoming::Page(..) => t!("This pasted page"),
             Incoming::Profiles(..) => t!("This profile"),
         };
-        let n = found.len();
-        let intro = if n == 1 {
-            t!(
-                "{what} comes from outside CTnext and contains 1 action that starts an app, command, script, link or Raycast command, or works through a plug-in.",
-                what = what
-            )
-        } else {
-            t!(
-                "{what} comes from outside CTnext and contains {n} actions that start an app, command, script, link or Raycast command, or work through a plug-in.",
-                what = what,
-                n = n
-            )
-        };
-        let mut text = format!(
-            "{intro} {}\n\n{dest}\n",
-            t!("Below is what really happens (names given by the maker say nothing). Only take them over if you know what they do.")
-        );
-        for f in found.iter().take(LISTED) {
-            let detail: String = f.what.chars().take(400).collect();
-            text.push_str(&format!("\n{}\n{detail}{}\n", f.place, if detail.len() < f.what.len() { "…" } else { "" }));
-        }
-        if n > LISTED {
-            text.push_str(&format!("\n{}\n", t!("… and {n} more that do not fit here.", n = n - LISTED)));
-        }
-        text.push_str(&format!("\n{}", t!("Without: those buttons (and macros with such a step) then do nothing; the rest does come in.")));
-        let (without, with) = (t!("Without these actions").to_string(), t!("With these actions too").to_string());
-        let answer = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title(t!("Actions that start something"))
-            .set_description(text)
-            .set_buttons(rfd::MessageButtons::YesNoCancelCustom(without.clone(), with.clone(), t!("Cancel").to_string()))
-            .show();
-        match answer {
-            rfd::MessageDialogResult::Custom(chosen) if chosen == with => self.place(incoming, now),
-            rfd::MessageDialogResult::Custom(chosen) if chosen == without => {
+        match ask_outside(what, &dest, &found) {
+            Some(true) => self.place(incoming, now),
+            Some(false) => {
                 incoming.drop_reviewed();
                 self.place(incoming, now);
             }
-            // Cancel, Esc, or anything unexpected: nothing comes in
-            _ => self.log(t!("Nothing taken over")),
+            None => self.log(t!("Nothing taken over")),
         }
+    }
+}
+
+/// Asks about actions that start something in settings from outside CTnext: Some(true)
+/// with them, Some(false) without them, None nothing at all. Asked in a window of macOS
+/// itself; the safe answer is the first button. When not all of them fit in the window,
+/// taking them is not offered: a yes would cover what was not shown.
+pub(super) fn ask_outside(what: &str, dest: &str, found: &[crate::config::Finding]) -> Option<bool> {
+    let n = found.len();
+    let intro = if n == 1 {
+        t!(
+            "{what} comes from outside CTnext and contains 1 action that starts an app, command, script, link or Raycast command, or works through a plug-in.",
+            what = what
+        )
+    } else {
+        t!(
+            "{what} comes from outside CTnext and contains {n} actions that start an app, command, script, link or Raycast command, or work through a plug-in.",
+            what = what,
+            n = n
+        )
+    };
+    let mut text = format!(
+        "{intro} {}\n\n{dest}\n",
+        t!("Below is what really happens (names given by the maker say nothing). Only take them over if you know what they do.")
+    );
+    let (listing, whole) = crate::config::review_listing(found);
+    text.push_str(&listing);
+    text.push_str(&format!("\n{}", t!("Without: those buttons (and macros with such a step) then do nothing; the rest does come in.")));
+    if !whole {
+        text.push_str(&format!(
+            "\n\n{}",
+            t!("Not all of them fit in this window, so they cannot be taken over here. Take the rest without them, and set the ones you want yourself.")
+        ));
+    }
+    let (without, with, cancel) = (t!("Without these actions").to_string(), t!("With these actions too").to_string(), t!("Cancel").to_string());
+    let buttons = if whole {
+        rfd::MessageButtons::YesNoCancelCustom(without.clone(), with.clone(), cancel)
+    } else {
+        rfd::MessageButtons::OkCancelCustom(without.clone(), cancel)
+    };
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title(t!("Actions that start something"))
+        .set_description(text)
+        .set_buttons(buttons)
+        .show();
+    match answer {
+        rfd::MessageDialogResult::Custom(chosen) if whole && chosen == with => Some(true),
+        rfd::MessageDialogResult::Custom(chosen) if chosen == without => Some(false),
+        // Cancel, Esc, or anything unexpected: nothing comes in
+        _ => None,
     }
 }
 

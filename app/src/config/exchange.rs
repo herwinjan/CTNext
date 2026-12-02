@@ -40,6 +40,10 @@ pub(super) const EXPORT_VERSION: u32 = 1;
 /// reason, ready to show) when it would not come back whole on import.
 pub fn export_text(p: &Profile) -> Result<String, String> {
     use base64::Engine;
+    // what goes out must come back in: the import refuses a profile this big
+    if let Some(why) = p.too_big() {
+        return Err(t!("Not exported: {why}", why = why));
+    }
     let mut p = p.clone();
     let mut pictures = BTreeMap::new();
     for icon in icons_mut(&mut p) {
@@ -265,6 +269,28 @@ pub fn review(visit: &mut dyn FnMut(&mut Visit)) -> Vec<Finding> {
         }
     });
     out
+}
+
+/// So many findings are listed in a question, and so many characters of each: a question
+/// taller than the screen cannot be read.
+pub const REVIEW_LISTED: usize = 10;
+pub const REVIEW_DETAIL: usize = 400;
+
+/// The findings as a question lists them, and whether all of them is in it. When it is
+/// not, a question must not offer to take them: a yes would cover what was not shown.
+pub fn review_listing(found: &[Finding]) -> (String, bool) {
+    let mut text = String::new();
+    let mut whole = found.len() <= REVIEW_LISTED;
+    for f in found.iter().take(REVIEW_LISTED) {
+        let detail: String = f.what.chars().take(REVIEW_DETAIL).collect();
+        let cut = detail.len() < f.what.len();
+        whole &= !cut;
+        text.push_str(&format!("\n{}\n{detail}{}\n", f.place, if cut { "…" } else { "" }));
+    }
+    if found.len() > REVIEW_LISTED {
+        text.push_str(&format!("\n{}\n", t!("… and {n} more that do not fit here.", n = found.len() - REVIEW_LISTED)));
+    }
+    (text, whole)
 }
 
 /// Takes those out: such an action, or the whole macro it is in, does nothing then.

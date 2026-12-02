@@ -16,6 +16,10 @@ fn ghosts_seen_on_the_console() {
     }
     // real taps: in the middle, or on the rim but longer, or moving
     assert!(!is_ghost(120, 200, 120, 200, ms(60)));
+    // quick real taps in the middle (on Tone Curve, 2 Dec): as short as a ghost
+    for (x, y, t) in [(121, 63, 9), (121, 60, 32), (125, 72, 32), (120, 62, 11)] {
+        assert!(!is_ghost(x, y, x, y, ms(t)), "{x},{y} {t} ms");
+    }
     assert!(!is_ghost(45, 195, 45, 195, ms(150)));
     assert!(!is_ghost(45, 195, 60, 180, ms(80)));
 }
@@ -51,6 +55,8 @@ fn ghost_touches_of_the_wheel_screen_are_ignored() {
     handle_input(&mut l, InputEvent::WheelTouch { x: 46, y: 194, id: 0, ended: false }, &mut fx);
     handle_input(&mut l, InputEvent::WheelTouch { x: 46, y: 194, id: 0, ended: true }, &mut fx);
     assert!(fx.run().is_empty() && !fx.buzz);
+    // the log says why it did nothing
+    assert!(l.logs.iter().any(|m| m.contains("46,194")), "{:?}", l.logs);
     // a real tap
     handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 1, ended: false }, &mut fx);
     age_touch(&mut l);
@@ -110,6 +116,91 @@ fn resting_on_the_wheel_screen_while_turning_is_no_tap() {
     handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 0, ended: true }, &mut fx);
     assert!(!fx.buzz);
     assert_eq!(l.wheel_item, Some(0));
+}
+
+/// On a list page a finger sliding over the wheel's screen goes through the sliders
+/// a notch at a time, up for the next; it stops at the ends, and lifting it is no tap.
+#[test]
+fn a_finger_sliding_over_a_list_goes_through_its_sliders() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let mut p = crate::config::Profile::general();
+    let lr = |d| Action::Lightroom { parameter: "Exposure2012".into(), direction: d };
+    p.wheel_pages = vec![WheelPage {
+        name: "L".into(),
+        layout: WheelLayout::List,
+        items: vec![KnobBinding { left: lr(-1), right: lr(1), ..Default::default() }; 4],
+        ..Default::default()
+    }];
+    p.wheel_default = Some(0);
+    let mut l = Live::new(vec![p], 8, false, false);
+    let touch = |l: &mut Live, y: u16, ended: bool| {
+        let mut fx = Fx::default();
+        handle_input(l, InputEvent::WheelTouch { x: 120, y, id: 0, ended }, &mut fx);
+        fx.buzz
+    };
+    assert_eq!(l.wheel_item, Some(0));
+    touch(&mut l, 200, false);
+    // up, in small moves as the screen reports them
+    let mut y = 200;
+    let mut seen = vec![];
+    while y > 40 {
+        y -= 10;
+        touch(&mut l, y, false);
+        seen.push(l.wheel_item);
+    }
+    assert!(seen.windows(2).all(|w| w[1] >= w[0]), "{seen:?}");
+    assert!(seen.contains(&Some(1)) && seen.contains(&Some(2)), "one at a time: {seen:?}");
+    assert_eq!(l.wheel_item, Some(3), "stops at the last");
+    // back down a little: the one before
+    let at = l.wheel_item;
+    for _ in 0..4 {
+        y += 10;
+        touch(&mut l, y, false);
+    }
+    assert!(l.wheel_item < at);
+    let now = l.wheel_item;
+    // lifting the finger after a slide is no tap (a tap low on the list would go on)
+    touch(&mut l, y, true);
+    assert_eq!(l.wheel_item, now);
+    // a jump of the finger moves nothing
+    touch(&mut l, 200, false);
+    touch(&mut l, 40, false);
+    assert_eq!(l.wheel_item, now);
+}
+
+/// In a Lightroom Classic profile the dot on the wheel's ring shows where the chosen
+/// slider stands in Lightroom, not how far the wheel was turned.
+#[test]
+fn the_wheels_dot_shows_where_the_slider_stands() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let mut p = crate::config::Profile::general();
+    p.app = "Lightroom Classic".into();
+    let lr = |d| Action::Lightroom { parameter: "Temperature".into(), direction: d };
+    p.wheel_pages = vec![WheelPage {
+        name: "Basic".into(),
+        layout: WheelLayout::List,
+        items: vec![KnobBinding { left: lr(-1), right: lr(1), ..Default::default() }],
+        ..Default::default()
+    }];
+    let mut l = Live::new(vec![p], 8, false, false);
+    l.show_wheel_page(Some(0));
+    assert_eq!(l.wheel_slider().as_deref(), Some("Temperature"));
+    let turned = l.ring_turn();
+    let slider = |name: &str, at: f32, zero| Some(crate::lightroom::Slider { name: name.into(), at, zero });
+    l.lr_slider = slider("Temperature", 0.0, None);
+    let left = l.ring_turn();
+    l.lr_slider = slider("Temperature", 1.0, None);
+    let right = l.ring_turn();
+    assert!(left < right, "{left} {right}");
+    // marks for both ends and the 0, which lies between them
+    l.lr_slider = slider("Temperature", 0.3, Some(0.25));
+    let marks = l.ring_marks();
+    assert_eq!(marks.len(), 3);
+    assert!(marks[0] == left && marks[2] == right && left < marks[1] && marks[1] < l.ring_turn(), "{marks:?}");
+    // the answer about another slider is not this one's: the wheel's own turn again
+    l.lr_slider = slider("Tint", 1.0, None);
+    assert_eq!(l.ring_turn(), turned);
+    assert!(l.ring_marks().is_empty());
 }
 
 #[test]
@@ -204,9 +295,9 @@ fn wheel_pages_list_and_areas() {
     handle_input(&mut l, InputEvent::Turned(Control::Wheel, 1), &mut fx);
     assert_eq!(fx.run(), vec![Action::Shortcut { keys: "right".into() }]);
     // tap the right arm (a slider): turning now changes it
-    handle_input(&mut l, InputEvent::WheelTouch { x: 220, y: 120, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 190, y: 120, id: 0, ended: false }, &mut fx);
     age_touch(&mut l);
-    handle_input(&mut l, InputEvent::WheelTouch { x: 220, y: 120, id: 0, ended: true }, &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 190, y: 120, id: 0, ended: true }, &mut fx);
     fx.ops.clear();
     handle_input(&mut l, InputEvent::Turned(Control::Wheel, -1), &mut fx);
     assert_eq!(fx.run(), vec![lr("Texture", -1)]);
@@ -277,6 +368,70 @@ fn a_lost_release_with_nothing_after_it_still_lets_go() {
     let mut fx = Fx::default();
     handle_taken(&mut l, link.take_input(MAX_BATCH), &mut fx);
     assert_eq!(fx.hold(), vec![("shift".to_string(), false)]);
+    assert!(l.holding.is_empty());
+}
+
+#[test]
+fn a_down_reported_twice_is_let_go_by_one_release() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    l.profiles[0].square[5].action = Action::MacFn;
+    let mut fx = Fx::default();
+    for c in [Control::Round(3), Control::Square(5)] {
+        handle_input(&mut l, InputEvent::Pressed(c), &mut fx);
+        handle_input(&mut l, InputEvent::Pressed(c), &mut fx);
+        handle_input(&mut l, InputEvent::Released(c), &mut fx);
+    }
+    // as many downs as ups reach the Mac
+    let holds = fx.hold();
+    assert_eq!(holds.iter().filter(|h| h.1).count(), holds.iter().filter(|h| !h.1).count(), "{holds:?}");
+    let fns = fx.mac_fn();
+    assert_eq!(fns.iter().filter(|d| **d).count(), fns.iter().filter(|d| !**d).count(), "{fns:?}");
+    assert!(l.holding.is_empty() && l.fn_held_by.is_none());
+}
+
+/// Removing the profiles before the one shown moves it up in the list: it then shows
+/// its own wheel page, not the one the removed profile had at that number.
+#[test]
+fn after_profiles_are_removed_the_wheel_shows_a_page_of_the_profile_shown() {
+    let mut profiles = Config::default().profiles;
+    let mut other = profiles[0].clone();
+    other.name = "Other".into();
+    other.wheel_pages = vec![crate::config::WheelPage::default(); 3];
+    let mut shown = profiles[0].clone();
+    shown.name = "Shown".into();
+    shown.wheel_pages = vec![crate::config::WheelPage::default(); 3];
+    profiles = vec![other.clone(), shown.clone()];
+    let mut l = Live::new(profiles, 8, false, false);
+    l.set_profile(0);
+    l.show_wheel_page(Some(2));
+    // "Other" removed while it was shown: the window shows "Shown", now first
+    l.take_profiles(vec![shown.clone()], 0, 0);
+    assert_eq!(l.prof().name, "Shown");
+    assert_eq!(l.wheel_page, l.prof().default_wheel(0).filter(|p| *p < 3));
+    // the same profile keeps the wheel page it is on
+    l.show_wheel_page(Some(1));
+    l.take_profiles(vec![shown], 0, 0);
+    assert_eq!(l.wheel_page, Some(1));
+}
+
+#[test]
+fn a_second_down_after_a_change_of_profile_lets_go_the_key_first_held() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].round[3].action = Action::HoldKey { key: "cmd".into() };
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(3)), &mut fx);
+    // the profile in use changed: the same button now holds another key
+    l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
+    handle_input(&mut l, InputEvent::Pressed(Control::Round(3)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Round(3)), &mut fx);
+    // every key that went down came up again
+    let holds = fx.hold();
+    for (key, _) in &holds {
+        let downs = holds.iter().filter(|h| &h.0 == key && h.1).count();
+        let ups = holds.iter().filter(|h| &h.0 == key && !h.1).count();
+        assert_eq!(downs, ups, "{key}: {holds:?}");
+    }
     assert!(l.holding.is_empty());
 }
 
@@ -554,6 +709,20 @@ fn a_block_acts_and_shows_as_one() {
     assert!(l.plugin_watch().is_empty());
 }
 
+/// A key with an action but no name or picture shows what it does: it does not look
+/// like an empty key.
+#[test]
+fn a_key_with_an_action_but_no_name_shows_what_it_does() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let r = Renderer::new();
+    let key = &mut l.profiles[0].pages[0].keys[0];
+    *key = crate::config::KeyBinding { color: [30, 200, 140], ..Default::default() };
+    let empty = l.key_canvas(&r, 0);
+    l.profiles[0].pages[0].keys[0].action = Action::Lightroom { parameter: "Exposure2012".into(), direction: 1 };
+    let unnamed = l.key_canvas(&r, 0);
+    assert_ne!(empty.rgba, unnamed.rgba);
+}
+
 /// A plug-in action in an item of a wheel page (or on the wheel itself) is watched, so
 /// its value shows on the wheel's screen.
 #[test]
@@ -689,7 +858,7 @@ fn crop_tool_switches_pages_and_wheel_then_returns() {
     let crop_page = p.pages.len() - 1;
     let mut l = Live::new(vec![p], 8, false, false);
     l.set_page(1);
-    let state = |tool: &str, angle| crate::lightroom::LrState { tool: tool.into(), angle };
+    let state = |tool: &str, angle| crate::lightroom::LrState { tool: tool.into(), angle, ..Default::default() };
     assert!(l.follow_lightroom(&state("crop", Some(1.5))));
     assert_eq!(l.page, crop_page);
     assert!(!l.follow_lightroom(&state("crop", Some(1.5))));
@@ -724,7 +893,7 @@ fn masking_brings_mask_pages_and_brush_wheel() {
     p.pages.push(Page::empty("Crop Overlay · Crop Main Page", [0, 0, 0]));
     let mut l = Live::new(vec![p], 8, false, false);
     l.set_page(2);
-    let state = |tool: &str| crate::lightroom::LrState { tool: tool.into(), angle: None };
+    let state = |tool: &str| crate::lightroom::LrState { tool: tool.into(), angle: None, ..Default::default() };
     assert!(l.follow_lightroom(&state("masking")));
     assert_eq!(l.page, 3);
     let mut fx = Fx::default();
@@ -776,6 +945,34 @@ fn a_swipe_over_the_wheels_screen_goes_to_the_next_wheel_page_of_the_workspace()
         slide(&mut l, &mut fx, (200, 120), to);
         assert_eq!(l.wheel_page, Some(0), "{to:?}");
     }
+}
+
+/// A list opened by tapping an area of a selector wheel page: a swipe sideways goes
+/// back to the selector (it has no group to swipe through).
+#[test]
+fn a_swipe_goes_back_to_the_wheel_page_that_opened_this_one() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let open = |page| KnobBinding { press: Action::GotoWheelPage { page }, ..Default::default() };
+    let selector = WheelPage { name: "Tools".into(), layout: WheelLayout::Cross, items: vec![open(1), open(1), open(1), open(1)], ..Default::default() };
+    let list = WheelPage { name: "Tone Curve".into(), layout: WheelLayout::List, items: vec![KnobBinding::default(); 3], ..Default::default() };
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = vec![selector, list];
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let touch = |l: &mut Live, fx: &mut Fx, from: (u16, u16), to: (u16, u16)| {
+        handle_input(l, InputEvent::WheelTouch { x: from.0, y: from.1, id: 0, ended: false }, fx);
+        age_touch(l);
+        handle_input(l, InputEvent::WheelTouch { x: to.0, y: to.1, id: 0, ended: true }, fx);
+    };
+    // the top area of the selector
+    touch(&mut l, &mut fx, (120, 50), (120, 50));
+    assert_eq!(l.wheel_page, Some(1));
+    touch(&mut l, &mut fx, (200, 120), (80, 125));
+    assert_eq!(l.wheel_page, Some(0));
+    // shown from a key (not from a selector), a swipe has nowhere to go back to
+    l.show_wheel_page(Some(1));
+    touch(&mut l, &mut fx, (200, 120), (80, 125));
+    assert_eq!(l.wheel_page, Some(1));
 }
 
 #[test]

@@ -1589,6 +1589,12 @@ pub fn import_into_settings(file: &std::path::Path) -> String {
     }
     let (name, working, open) = (made.profile.name.clone(), made.working, made.open);
     let mut made = made;
+    // (the owner runs this on a file of their choice; what starts something is said, as the window shows it)
+    let found = crate::config::review(&mut |f| made.profile.for_each_top("", f));
+    let mut said = String::new();
+    for f in &found {
+        said.push_str(&format!("Starts something: {}: {}\n", f.place, f.what.chars().take(400).collect::<String>()));
+    }
     store_pictures(&mut made.profile, &original.pictures, crate::icons::store_picture);
     let how = match settings.profiles.iter().position(|p| p.name == made.profile.name && p.app == made.profile.app) {
         Some(at) => {
@@ -1601,7 +1607,7 @@ pub fn import_into_settings(file: &std::path::Path) -> String {
         }
     };
     match settings.save() {
-        Ok(()) => format!("Profile \"{name}\" {how}: {working} actions work, {open} came in by name only\n"),
+        Ok(()) => format!("{said}Profile \"{name}\" {how}: {working} actions work, {open} came in by name only\n"),
         Err(e) => format!("Not saved: {e}\n"),
     }
 }
@@ -1623,6 +1629,17 @@ pub fn check(file: &std::path::Path) -> String {
     let p = &made.profile;
     let mut out = String::new();
     let _ = writeln!(out, "Pictures in the file: {}, of which on a key: {pictured}", original.pictures.len());
+    // what importing it in the window asks about first (see `ask_outside`)
+    let found = crate::config::review(&mut |f| p.clone().for_each_top("", f));
+    let _ = writeln!(
+        out,
+        "Actions that start something (asked about first): {}, all shown in one question: {}",
+        found.len(),
+        crate::config::review_listing(&found).1
+    );
+    for f in &found {
+        let _ = writeln!(out, "  {}: {}", f.place, f.what.chars().take(120).collect::<String>());
+    }
     let _ = writeln!(out, "Profile \"{}\" (plug-in {}, app in the file \"{}\"), for app: \"{}\"", p.name, original.plugin, original.app, p.app);
     let _ = writeln!(out, "Keys of the app's own commands found: {}", keys.len());
     let _ = writeln!(out, "{} actions work, {} came in by name only", made.working, made.open);

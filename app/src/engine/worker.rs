@@ -291,6 +291,10 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                         fx.wheel = true;
                     }
                     EngineIn::Lightroom(state) => {
+                        if l.lr_slider != state.slider {
+                            l.lr_slider = state.slider.clone();
+                            fx.wheel = true;
+                        }
                         let was = l.crop.is_some();
                         if l.follow_lightroom(&state) {
                             if was != l.crop.is_some() {

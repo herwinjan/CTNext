@@ -32,20 +32,27 @@ local function flag(value)
         elseif value == 1 then Selection.flagAsPick() else Selection.flagAsReject() end
     end
 end
+-- A brush or gradient: a new mask of that kind where Lightroom has masks (11 and
+-- later), else the tool of that name.
+local function maskTool(old, kind)
+    if Develop.createNewMask then Develop.createNewMask(kind) else Develop.selectTool(old) end
+end
 local commands = {
     ToolCrop = { 'develop', function() Develop.selectTool('crop') end },
     CropApply = { 'develop', function() Develop.selectTool('loupe') end },
     CropReset = { 'develop', function() Develop.resetCrop() end },
     ToolSpot = { 'develop', function() Develop.selectTool('dust') end },
-    ToolBrush = { 'develop', function() Develop.selectTool('localized') end },
-    ToolGradient = { 'develop', function() Develop.selectTool('gradient') end },
-    ToolRadial = { 'develop', function() Develop.selectTool('circularGradient') end },
+    -- (since Lightroom 11 these tools are masks: selectTool refuses their old names)
+    ToolBrush = { 'develop', function() maskTool('localized', 'brush') end },
+    ToolGradient = { 'develop', function() maskTool('gradient', 'gradient') end },
+    ToolRadial = { 'develop', function() maskTool('circularGradient', 'radialGradient') end },
     AutoTone = { 'develop', function() Develop.setAutoTone() end },
     AutoWhiteBalance = { 'develop', function() Develop.setAutoWhiteBalance() end },
     ToggleColorMode = { 'develop', function() Develop.setValue('ConvertToGrayscale', not Develop.getValue('ConvertToGrayscale')) end },
     ModuleDevelop = { 'any', function() View.switchToModule('develop') end },
-    LibraryGrid = { 'any', function() View.gridView() end },
-    LibraryLoupe = { 'any', function() View.loupeView() end },
+    -- (gridView and loupeView alone do nothing while Develop is shown: to the Library first)
+    LibraryGrid = { 'any', function() View.switchToModule('library'); View.gridView() end },
+    LibraryLoupe = { 'any', function() View.switchToModule('library'); View.loupeView() end },
     FlagPick = { 'photo', function() Selection.flagAsPick() end },
     FlagReject = { 'photo', function() Selection.flagAsReject() end },
     FlagNone = { 'photo', function() Selection.removeFlag() end },
@@ -384,6 +391,19 @@ end
 
 -- What CTnext needs to follow Lightroom: the module, or in Develop the selected
 -- tool, plus the straighten angle while cropping.
+local allowed
+-- Where the slider CTnext watches stands (its wheel's dot shows it), and where its 0 is
+-- when that lies inside its range: "name=0..1,0..1" (the second part may be empty).
+local function slider()
+    local name = readText(Paths.child(root, 'watch'))
+    if not name or not allowed[name] then return '' end
+    local value = Develop.getValue(name)
+    local low, high = Develop.getRange(name)
+    if type(value) ~= 'number' or type(low) ~= 'number' or type(high) ~= 'number' or high <= low then return '' end
+    local zero = ''
+    if low < 0 and high > 0 then zero = string.format('%.4f', -low / (high - low)) end
+    return name .. '=' .. string.format('%.4f', math.max(0, math.min(1, (value - low) / (high - low)))) .. ',' .. zero
+end
 local function state()
     local ok, text = Tasks.pcall(function()
         local module = View.getCurrentModuleName() or ''
@@ -391,11 +411,12 @@ local function state()
         local tool = Develop.getSelectedTool() or 'loupe'
         local angle = ''
         if tool == 'crop' then angle = string.format('%.2f', Develop.getValue('straightenAngle') or 0) end
-        return tool .. '|' .. angle
+        local ok2, where = Tasks.pcall(slider)
+        return tool .. '|' .. angle .. '|' .. (ok2 and where or '')
     end)
     return ok and text or '|'
 end
-local allowed = {
+allowed = {
     Texture=true, SplitToningHighlightHue=true, SplitToningHighlightSaturation=true, SplitToningBalance=true, SplitToningShadowHue=true, SplitToningShadowSaturation=true, HueAdjustmentRed=true, SaturationAdjustmentRed=true, LuminanceAdjustmentRed=true, HueAdjustmentOrange=true, SaturationAdjustmentOrange=true, LuminanceAdjustmentOrange=true, HueAdjustmentYellow=true, SaturationAdjustmentYellow=true, LuminanceAdjustmentYellow=true, HueAdjustmentGreen=true, SaturationAdjustmentGreen=true, LuminanceAdjustmentGreen=true, HueAdjustmentAqua=true, SaturationAdjustmentAqua=true, LuminanceAdjustmentAqua=true, HueAdjustmentBlue=true, SaturationAdjustmentBlue=true, LuminanceAdjustmentBlue=true, HueAdjustmentPurple=true, SaturationAdjustmentPurple=true, LuminanceAdjustmentPurple=true, HueAdjustmentMagenta=true, SaturationAdjustmentMagenta=true, LuminanceAdjustmentMagenta=true, GrayMixerRed=true, GrayMixerOrange=true, GrayMixerYellow=true, GrayMixerGreen=true, GrayMixerAqua=true, GrayMixerBlue=true, GrayMixerPurple=true, GrayMixerMagenta=true, DefringePurpleAmount=true, DefringePurpleHueHi=true, DefringePurpleHueLo=true, DefringeGreenAmount=true, DefringeGreenHueHi=true, DefringeGreenHueLo=true, Exposure2012=true, Contrast2012=true, Highlights2012=true,
     Shadows2012=true, Whites2012=true, Blacks2012=true, Temperature=true,
     Tint=true, Clarity2012=true, Vibrance=true, Saturation=true, Dehaze=true,
@@ -421,7 +442,7 @@ Tasks.startAsyncTask(function()
         if os.time() ~= beat or now ~= written then
             beat, written = os.time(), now
             local f = io.open(Paths.child(root, 'heartbeat'), 'w')
-            if f then f:write('7|' .. tostring(beat) .. '|' .. now); f:close() end
+            if f then f:write('8|' .. tostring(beat) .. '|' .. now); f:close() end
         end
         local pending = {}
         if Files.exists(queue) then

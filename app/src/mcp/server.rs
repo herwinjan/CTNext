@@ -16,8 +16,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-/// How long a caller may take to send its line, and to take the answer.
+/// How long a caller may take to send its line (all of it, not each piece: one that
+/// sends a byte now and then would keep the door shut for everyone), and to take the answer.
 const SLOW: Duration = Duration::from_secs(5);
+
+/// A stream that ends with an error once `until` has passed, however slowly it comes in.
+pub(super) struct Deadline<'a> {
+    pub(super) stream: &'a UnixStream,
+    pub(super) until: std::time::Instant,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "too slow"));
+        }
+        // (a zero timeout would mean "wait for ever")
+        self.stream.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+        let mut stream = self.stream;
+        stream.read(buf)
+    }
+}
 /// How long the app may take to answer: the owner may be reading a question.
 pub const ANSWER: Duration = Duration::from_secs(600);
 
@@ -120,9 +140,8 @@ impl Drop for Server {
 
 /// One caller: its line to the app, the app's answer back.
 fn serve(stream: UnixStream, jobs: &Sender<Job>, wake: &impl Fn()) {
-    let _ = stream.set_read_timeout(Some(SLOW));
     let _ = stream.set_write_timeout(Some(SLOW));
-    let mut input = BufReader::new(&stream);
+    let mut input = BufReader::new(Deadline { stream: &stream, until: std::time::Instant::now() + SLOW });
     let (ok, text) = match read_line(&mut input, MAX_REQUEST) {
         // (the caller that only woke this thread, or one that went away)
         None => return,

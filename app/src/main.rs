@@ -33,6 +33,7 @@ mod settings_mac;
 mod symbols;
 mod templates;
 mod tray;
+mod update;
 mod util;
 
 use eframe::egui;
@@ -128,6 +129,13 @@ fn main() -> eframe::Result<()> {
         keyboard_mac::refresh(0.0);
         let named = args.iter().position(|a| a == "--keyboard-check").and_then(|p| args.get(p + 1));
         print!("{}", actions::keyboard_check(named.map(String::as_str)));
+        return Ok(());
+    }
+    // `ctnext --update-check`: asks GitHub once for the newest version and says what
+    // CTnext makes of the answer (changes nothing).
+    if args.iter().any(|a| a == "--update-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        print!("{}", update::check());
         return Ok(());
     }
     // `ctnext --final-cut-set <out.commandset> [base.commandset]`: writes the shortcut set

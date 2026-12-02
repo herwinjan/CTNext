@@ -78,6 +78,17 @@ pub struct Live {
     pub wheel_touch: Option<(u16, u16, Instant, bool)>,
     /// Colour wheel: where the finger on the wheel's screen was last, to follow it.
     pub wheel_slide: Option<(u16, u16)>,
+    /// A list on the wheel: the height the finger last moved the list from, and where it
+    /// was at the last report (see `input::list_slide`).
+    pub list_slide: Option<(i32, i32)>,
+    /// The wheel page whose area opened the one shown (a selector's "Tone Curve", say):
+    /// a swipe sideways goes back to it.
+    pub wheel_back: Option<usize>,
+    /// Where Lightroom's slider stands that the wheel changes now (see `wheel_slider`).
+    pub lr_slider: Option<crate::lightroom::Slider>,
+    /// The finger on the wheel screen slid through a list or over a colour wheel (so
+    /// that touch was no tap, and not because the wheel turned).
+    pub slid: bool,
     /// Ring around the wheel's screen (setting, see Config::wheel_ring).
     pub wheel_ring: u8,
     /// Apps that never switch the profile (empty: the option is off).
@@ -302,6 +313,12 @@ fn wheel_page_canvas(r: &Renderer, wp: &crate::config::WheelPage, item: Option<u
     r.wheel_zones(wp.layout, &labels, &icons, item, rotation)
 }
 
+/// Where on the wheel's ring a slider at `at` (0..=1 over its range) is shown, as a turn:
+/// its left end at the lower left, its right end at the lower right.
+fn slider_turn(at: f32) -> f32 {
+    (at - 0.5) * 0.75
+}
+
 /// Waveform the console plays for a press: effect 1, a short firm click
 /// (the console's vibration command 0x1B takes one waveform number).
 pub const PRESS_BUZZ: u8 = 1;
@@ -418,6 +435,10 @@ impl Live {
             wheel_page: None,
             wheel_item: None,
             wheel_touch: None,
+            list_slide: None,
+            wheel_back: None,
+            lr_slider: None,
+            slid: false,
             wheel_slide: None,
             wheel_ring: 0,
             ignored_apps: Vec::new(),
@@ -445,6 +466,8 @@ impl Live {
     pub fn show_wheel_page(&mut self, page: Option<usize>) {
         let page = page.filter(|p| *p < self.prof().wheel_pages.len());
         self.wheel_page = page;
+        // (set again by a tap that opened this page from another one)
+        self.wheel_back = None;
         // a list starts on its first slider, areas on "nothing picked"
         self.wheel_item = page.and_then(|p| {
             let wp = &self.prof().wheel_pages[p];
@@ -531,6 +554,31 @@ impl Live {
         self.wheel_note = (name, t!("page {p0} of {p1}", p0 = p + 1, p1 = n));
         self.wheel_icon = Default::default();
         true
+    }
+
+    /// New settings from the window: the profiles, and which profile and page it shows.
+    /// When that is another profile than before (one before it was removed, say), its
+    /// own knob and wheel pages come with it: the numbers of the old one's would show
+    /// pages of this one that do not belong to the key page (or none at all).
+    pub fn take_profiles(&mut self, profiles: Vec<Profile>, shown: usize, page: usize) {
+        if profiles.is_empty() {
+            return;
+        }
+        let before = self.prof().name.clone();
+        self.profiles = profiles;
+        self.profile = shown.min(self.profiles.len() - 1);
+        self.page = page;
+        let page = self.page.min(self.prof().pages.len() - 1);
+        if self.prof().name != before {
+            self.knob_page = self.prof().default_knobs(page);
+            self.show_wheel_page(self.prof().default_wheel(page));
+            return;
+        }
+        self.knob_page = self.knob_page.min(self.prof().knob_pages().len() - 1);
+        // (a wheel page removed: the one for the key page)
+        if self.wheel_page.is_some_and(|w| w >= self.prof().wheel_pages.len()) {
+            self.show_wheel_page(self.prof().default_wheel(page));
+        }
     }
 
     pub fn set_profile(&mut self, i: usize) -> bool {
@@ -721,6 +769,13 @@ impl Live {
             return r.key_styled(&label, color, pressed, icon, tint, &look);
         }
         r.set_tiles(self.letter_tiles);
+        // An action without a name or picture: what it does, in grey, or the key would
+        // look as empty as one that does nothing.
+        if k.label.is_empty() && k.icon.is_empty() && !matches!(k.action, Action::None | Action::Unavailable { .. }) {
+            let mut c = r.key_styled("", color, pressed, "", false, &look);
+            r.text_in_box(&mut c, &k.action.describe(), 7.0, 16.0, 76.0, 58.0, 13.0, [150, 150, 160]);
+            return c;
+        }
         r.key_styled(&k.label, color, pressed, &k.icon, k.icon_tint, &look)
     }
 
@@ -841,7 +896,7 @@ impl Live {
             // a plug-in's value (the volume, say) comes before the hint
             let face = crate::plugins::face(&format!("n{}", base + i)).filter(|f| !f.text.is_empty() || f.problem.is_some());
             match face {
-                Some(f) if f.problem.is_some() => "⚠".to_string(),
+                Some(f) if f.problem.is_some() => render::PROBLEM.to_string(),
                 Some(f) => f.text,
                 None if self.show_hints => knob_hint(&k[base + i]),
                 None => String::new(),
@@ -886,7 +941,49 @@ impl Live {
         }
     }
 
+    /// The Lightroom slider the big wheel changes now: the chosen one of a list or an
+    /// area on a wheel page of a Lightroom Classic profile.
+    pub fn wheel_slider(&self) -> Option<String> {
+        if self.crop.is_some() || !crate::lightroom::is_classic(&self.prof().app) {
+            return None;
+        }
+        let wp = self.cur_wheel_page()?;
+        let item = wp.items.get(self.wheel_item?)?;
+        match &item.right {
+            Action::Lightroom { parameter, .. } if !crate::lightroom::is_command(parameter) => Some(parameter.clone()),
+            _ => None,
+        }
+    }
+
+    /// The dot on the wheel's ring: where the slider the wheel changes stands in Lightroom
+    /// (its left end at the lower left, its right end at the lower right), else how far
+    /// the wheel was turned.
+    pub(super) fn ring_turn(&self) -> f32 {
+        match self.shown_slider() {
+            Some(s) => slider_turn(s.at),
+            None => self.knob_rot[6] / 40.0,
+        }
+    }
+
+    /// Lightroom's answer about the slider the wheel changes now, if it is about that one.
+    fn shown_slider(&self) -> Option<&crate::lightroom::Slider> {
+        let name = self.wheel_slider()?;
+        self.lr_slider.as_ref().filter(|s| s.name == name)
+    }
+
+    /// The marks beside the ring for that slider: its two ends, and its 0 (or, without
+    /// one in its range, its middle). Empty when the dot shows no slider.
+    pub(super) fn ring_marks(&self) -> Vec<f32> {
+        self.shown_slider().map(|s| vec![slider_turn(0.0), slider_turn(s.zero.unwrap_or(0.5)), slider_turn(1.0)]).unwrap_or_default()
+    }
+
     pub fn wheel_canvas(&self, r: &Renderer) -> Canvas {
+        let mut c = self.wheel_canvas_plain(r);
+        r.ring_marks(&mut c, &self.ring_marks());
+        c
+    }
+
+    fn wheel_canvas_plain(&self, r: &Renderer) -> Canvas {
         let page_color = self.cur_page().keys.iter().map(|k| k.color).find(|c| *c != [0, 0, 0]).unwrap_or([150, 90, 255]);
         // a wheel page with its own ring colour uses that
         let ring = match self.cur_wheel_page().map(|w| w.ring).filter(|c| *c != [0, 0, 0]) {
@@ -901,9 +998,11 @@ impl Live {
         if let Some(wp) = self.cur_wheel_page() {
             // values of plug-in actions in its items
             let values: Vec<String> = (0..wp.items.len())
-                .map(|z| crate::plugins::face(&format!("w{z}")).map(|f| if f.problem.is_some() { "⚠".to_string() } else { f.text }).unwrap_or_default())
+                .map(|z| {
+                    crate::plugins::face(&format!("w{z}")).map(|f| if f.problem.is_some() { render::PROBLEM.to_string() } else { f.text }).unwrap_or_default()
+                })
                 .collect();
-            let mut c = wheel_page_canvas(r, wp, self.wheel_item, self.knob_rot[6] / 40.0, &values);
+            let mut c = wheel_page_canvas(r, wp, self.wheel_item, self.ring_turn(), &values);
             if wp.tap_next
                 && let Some(i) = self.wheel_page
             {
@@ -915,7 +1014,7 @@ impl Live {
         let (t, s, icon) = if self.wheel_note.0.is_empty() {
             // a plug-in's value (e.g. a volume) instead of the page's name
             let under = crate::plugins::face("wheel")
-                .map(|f| if f.problem.is_some() { "⚠".to_string() } else { f.text })
+                .map(|f| if f.problem.is_some() { render::PROBLEM.to_string() } else { f.text })
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| self.cur_page().name.clone());
             (w.label.clone(), under, (w.icon.clone(), w.icon_tint))

@@ -1360,5 +1360,22 @@
  "Gain: blue": "Gain: Blau",
  "Offset: red": "Offset: Rot",
  "Offset: green": "Offset: Grün",
- "Offset: blue": "Offset: Blau"
+ "Offset: blue": "Offset: Blau",
+ "New versions:": "Neue Versionen:",
+ "Look for a new version of CTnext once a day": "Einmal täglich nach einer neuen Version von CTnext suchen",
+ "Asks GitHub for the number of the newest version. Nothing about you or your settings is sent, and nothing is installed.": "Fragt GitHub nach der Nummer der neuesten Version. Es wird nichts über dich oder deine Einstellungen gesendet und nichts installiert.",
+ "Version {p0} of CTnext is available": "Version {p0} von CTnext ist verfügbar",
+ "Version {p0} is available…": "Version {p0} ist verfügbar…",
+ "Opens the page to download it from": "Öffnet die Seite zum Herunterladen",
+ "Try works only with that app in front: press the control on the console.": "Ausprobieren geht nur, wenn diese App vorne ist: drücke das Bedienelement an der Konsole.",
+ "the file is larger than {p0} MB": "die Datei ist größer als {p0} MB",
+ "AI agent: too many or too long actions that start something to show in one question; refused": "KI-Agent: zu viele oder zu lange Aktionen, die etwas starten, um sie in einer Frage zu zeigen; abgelehnt",
+ "Not all of them fit in this window, so they cannot be taken over here. Take the rest without them, and set the ones you want yourself.": "Nicht alle passen in dieses Fenster, deshalb können sie hier nicht übernommen werden. Übernimm den Rest ohne sie und richte die gewünschten selbst ein.",
+ "At most {p0} wheel pages.": "Höchstens {p0} Radseiten.",
+ "Not exported: {why}": "Nicht exportiert: {why}",
+ "At most {p0} pages": "Höchstens {p0} Seiten",
+ "too short or on the rim, taken for one the console made up": "zu kurz oder am Rand, als vom Gerät erfundene Berührung gewertet",
+ "the wheel turned meanwhile": "das Rad wurde dabei gedreht",
+ "held too long": "zu lange gehalten",
+ "Wheel screen touch not taken as a tap ({why}): {sx},{sy}, {p0} ms": "Berührung des Radbildschirms nicht als Tippen gezählt ({why}): {sx},{sy}, {p0} ms"
 }

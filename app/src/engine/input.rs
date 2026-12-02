@@ -2,13 +2,19 @@
 
 use super::*;
 
-/// Whether a touch of the wheel screen is one the console made up: very short, or
-/// short and on the outer rim (where the ring is, beyond the buttons) without
-/// moving. Seen: 10-30 ms, standing still, 105-116 points from the centre.
+/// Whether a touch of the wheel screen is one the console made up: short and on the
+/// outer rim (where the ring is, beyond the buttons) without moving. Seen: 10-30 ms,
+/// standing still, 105-116 points from the centre. Only there: a quick real tap lasts
+/// as briefly (seen: 9-43 ms in the middle, on 2 Dec), so shortness alone says nothing.
 pub(super) fn is_ghost(sx: u16, sy: u16, x: u16, y: u16, held: Duration) -> bool {
     let still = sx.abs_diff(x) <= 3 && sy.abs_diff(y) <= 3;
-    let rim = ((sx as f32 - 120.0).powi(2) + (sy as f32 - 120.0).powi(2)).sqrt() > 100.0;
-    held < WHEEL_TAP_MIN || (still && rim && held < WHEEL_RIM_TAP_MIN)
+    still && on_rim(sx, sy) && held < WHEEL_RIM_TAP_MIN
+}
+
+/// On the wheel screen's outer rim, where the console's made-up touches come (seen
+/// from 98 points from the centre on; the middles of a wheel page's areas are nearer).
+fn on_rim(x: u16, y: u16) -> bool {
+    ((x as f32 - 120.0).powi(2) + (y as f32 - 120.0).powi(2)).sqrt() > 97.0
 }
 
 /// A still touch this short on a spot where ghosts came in the last minute is a ghost
@@ -18,9 +24,7 @@ pub(super) const GHOST_SPOT_MEMORY: Duration = Duration::from_secs(60);
 
 /// A touch on the wheel screen shorter than this counts as a tap.
 pub(super) const WHEEL_TAP: std::time::Duration = std::time::Duration::from_millis(600);
-/// ...and one shorter than this is a ghost (see is_ghost)...
-pub(super) const WHEEL_TAP_MIN: std::time::Duration = std::time::Duration::from_millis(40);
-/// ...or, standing still on the outer rim, shorter than this.
+/// ...but one standing still on the outer rim shorter than this is a ghost (see is_ghost).
 pub(super) const WHEEL_RIM_TAP_MIN: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// A press of the Fn button shorter than this, on its own, counts as a tap.
@@ -66,8 +70,12 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
             Control::Round(i) => {
                 let a = keyboard_key(i);
                 if let Action::HoldKey { key } = &a {
-                    live.holding.insert(c, key.clone());
-                    fx.push_hold((key.clone(), true));
+                    // (a second "down" without an "up" between: held once, let go once;
+                    // the key first held is the one let go, see below)
+                    if let std::collections::hash_map::Entry::Vacant(e) = live.holding.entry(c) {
+                        e.insert(key.clone());
+                        fx.push_hold((key.clone(), true));
+                    }
                 } else {
                     apply(live, a, fx);
                 }
@@ -147,12 +155,22 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
         return;
     }
     if let Action::HoldKey { key } = &action {
-        // held for as long as the button is held
-        live.holding.insert(c, key.clone());
-        fx.push_hold((key.clone(), true));
+        // held for as long as the button is held. The console may report "down" twice
+        // without an "up" between: the Mac counts holders, so a second "down" would
+        // need a second "up" that never comes, and the key would stay down. The key first
+        // held stays the one remembered: after a change of profile the same button may hold
+        // another key, and replacing it would let go a key never held and keep the first down.
+        if let std::collections::hash_map::Entry::Vacant(e) = live.holding.entry(c) {
+            e.insert(key.clone());
+            fx.push_hold((key.clone(), true));
+        }
         return;
     }
     if action == Action::MacFn {
+        // (the same for Fn: one "down" per button)
+        if live.fn_held_by == Some(c) {
+            return;
+        }
         // held for as long as the button is held
         live.fn_held_by = Some(c);
         live.fn_down_at = Some(now);
@@ -300,6 +318,43 @@ fn colour_slide(live: &mut Live, x: u16, y: u16, ended: bool, fx: &mut Fx) -> bo
     right != 0 || up != 0
 }
 
+/// How far a finger slides up or down over a list on the wheel's screen for the next
+/// slider (the screen is 240 pixels high: a slide over it goes through about eight).
+const LIST_NOTCH: i32 = 28;
+
+/// A list page: a finger sliding up or down goes through the sliders, one per notch, as
+/// with a scroll wheel (up brings the next one, as if the list moves with the finger).
+/// It stops at the first and the last. A jump of the finger is no slide.
+fn list_slide(live: &mut Live, y: u16, ended: bool, fx: &mut Fx) -> bool {
+    let n = live.cur_wheel_page().filter(|w| w.layout == crate::config::WheelLayout::List && live.crop.is_none()).map(|w| w.items.len());
+    let (Some(n), false) = (n.filter(|n| *n > 1), ended) else {
+        live.list_slide = None;
+        return false;
+    };
+    let y = i32::from(y);
+    let (anchor, last) = live.list_slide.unwrap_or((y, y));
+    // (a jump: start again from here)
+    let anchor = if (y - last).abs() > SLIDE_JUMP { y } else { anchor };
+    let notches = (anchor - y) / LIST_NOTCH;
+    live.list_slide = Some((anchor - notches * LIST_NOTCH, y));
+    if notches == 0 {
+        return false;
+    }
+    let i = live.wheel_item.unwrap_or(0) as i32;
+    let to = (i + notches).clamp(0, n as i32 - 1);
+    if to != i + notches {
+        // past the end the finger moves nothing: back again moves at once
+        live.list_slide = Some((y, y));
+    }
+    let to = to as usize;
+    if Some(to) != live.wheel_item {
+        live.wheel_item = Some(to);
+        fx.wheel = true;
+        fx.buzz = true;
+    }
+    true
+}
+
 /// How far a finger goes sideways over the wheel's screen (240 pixels wide) for a swipe.
 const WHEEL_SWIPE: i32 = 70;
 
@@ -312,6 +367,14 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
         && let Some(touch) = live.wheel_touch.as_mut()
     {
         touch.3 = true;
+        live.slid = true;
+    }
+    // a slide through a list is no tap either
+    if list_slide(live, y, ended, fx)
+        && let Some(touch) = live.wheel_touch.as_mut()
+    {
+        touch.3 = true;
+        live.slid = true;
     }
     // A tap counts when the finger lifts after a short touch without turning:
     // a finger resting on the screen while turning the wheel is no tap.
@@ -331,7 +394,7 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
         // at the same spot near its edge while nobody touches it: a real tap is longer.
         let ghost = touch.is_some_and(|(sx, sy, at, _)| {
             let held = now.duration_since(at);
-            is_ghost(sx, sy, x, y, held) || live.ghost_spot_near(sx, sy, x, y, held, now)
+            is_ghost(sx, sy, x, y, held) || (on_rim(sx, sy) && live.ghost_spot_near(sx, sy, x, y, held, now))
         });
         if ghost && let Some((sx, sy, _, _)) = touch {
             live.remember_ghost(sx, sy, now);
@@ -353,6 +416,27 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
         if ghost {
             swiped = None;
         }
+        // A touch that lifted without being a tap, a swipe or a slide: say why, so a tap
+        // that "did nothing" can be told apart (also without "Advanced view").
+        if !live.trace
+            && swiped.is_none()
+            && let Some((sx, sy, at, turned)) = touch
+        {
+            let held = now.duration_since(at);
+            let why = if ghost {
+                Some(t!("too short or on the rim, taken for one the console made up"))
+            } else if turned && !live.slid {
+                Some(t!("the wheel turned meanwhile"))
+            } else if held >= WHEEL_TAP {
+                Some(t!("held too long"))
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                live.logs.push(t!("Wheel screen touch not taken as a tap ({why}): {sx},{sy}, {p0} ms", why = why, sx = sx, sy = sy, p0 = held.as_millis()));
+            }
+        }
+        live.slid = false;
         touch.filter(|(_, _, at, turned)| swiped.is_none() && !turned && !ghost && now.duration_since(*at) < WHEEL_TAP).map(|(x, y, _, _)| (x, y))
     } else {
         // a touch whose end never came (older than 2 s) makes way for this one
@@ -365,7 +449,16 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
     // A swipe sideways over the wheel's screen goes to the next or previous wheel page
     // of the workspace (see `WheelPage::group`). Not on a colour wheel, where a slide
     // pushes the colour, and not while cropping.
-    if let Some(to) = swiped.filter(|_| live.crop.is_none()).and_then(|delta| crate::config::wheel_step(&live.prof().wheel_pages, live.wheel_page?, delta)) {
+    // A page opened from another wheel page (by tapping its area) and in no group:
+    // a swipe either way goes back to that page.
+    let back = live.wheel_back.filter(|_| {
+        live.wheel_page.is_some_and(|p| {
+            crate::config::wheel_step(&live.prof().wheel_pages, p, 1).is_none() && crate::config::wheel_step(&live.prof().wheel_pages, p, -1).is_none()
+        })
+    });
+    if let Some(to) =
+        swiped.filter(|_| live.crop.is_none()).and_then(|delta| back.or_else(|| crate::config::wheel_step(&live.prof().wheel_pages, live.wheel_page?, delta)))
+    {
         live.show_wheel_page(Some(to));
         fx.wheel = true;
         fx.buzz = true;
@@ -397,7 +490,12 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
                 did = live.wheel_item != Some(zone);
                 live.wheel_item = Some(zone);
             } else if item.press != Action::None {
+                let from = live.wheel_page;
                 apply(live, item.press.clone(), fx);
+                // another wheel page opened from this one: a swipe leads back
+                if matches!(item.press, Action::GotoWheelPage { .. }) && live.wheel_page != from {
+                    live.wheel_back = from;
+                }
                 did = true;
             }
         }

@@ -2,6 +2,59 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.44 — December 2026
+
+- CTnext tells you when a newer version is out (once a day it asks GitHub for the newest
+  version number; it sends nothing about you and installs nothing; switch it off in
+  Settings → General).
+- Lightroom Classic: the round buttons of an imported profile switch Lightroom to the
+  Library or Develop as in the original; the brush and gradient keys work in Lightroom 11
+  and later; the dot on the wheel's ring shows where the chosen slider stands, with marks
+  for its ends and its zero.
+- The wheel's screen: slide a finger through a list of sliders like a scroll wheel, swipe
+  sideways back to the wheel page you came from, and quick taps count.
+- Scrolling is smooth, as with a trackpad.
+- Safety fixes from outside reviews (what an AI agent or an imported profile may
+  start, very large or looping files, a key that could stay held).
+- The steps are in the lines 0.43.1 to 0.43.18 below.
+- 0.43.1: CTnext tells you when a newer version is out (it asks GitHub once a day for the
+  newest version number, sends nothing about you and installs nothing; switch it off in
+  Settings → General).
+- 0.43.2: safety: a question about actions that start something only offers to take them
+  when it shows all of them (an AI agent's request that does not fit is refused); an
+  imported original Loupedeck profile is checked like any profile from outside (its
+  macros can type text); a settings file is read up to 100 MB; a slow program can no
+  longer hold the door for AI agents. *Try* is greyed out for a Final Cut Pro or DaVinci
+  Resolve action.
+- 0.43.3: an original Lightroom profile with a macro that calls itself no longer makes
+  CTnext hang; a held Cmd, Shift, Alt, Ctrl or Fn no longer stays down when the console
+  reports a press twice; a profile can no longer grow past 100 pages (it could not be
+  imported again); DaVinci Resolve's controls are looked up again at each new turn.
+- 0.43.4: a held key is also let go when the profile changed while its button was down;
+  a very large macro in an original Lightroom profile costs no more work than a small one.
+- 0.43.5: the brush, linear gradient and radial gradient keys work again in Lightroom
+  Classic 11 and later (they are masks there); scrolling is smooth, as with a trackpad.
+- 0.43.6: in an imported Lightroom Classic profile, a round button that goes to a
+  workspace also switches Lightroom to that workspace's module (Library or Develop), as
+  in the original.
+- 0.43.7: after removing profiles the wheel and knobs show pages of the profile you see;
+  a plug-in with a problem shows "(!)" on the wheel and knob screens (the warning sign
+  was an empty box).
+- 0.43.8: "Library (grid)" and "Library (loupe)" switch Lightroom Classic to the Library
+  first (from Develop they did nothing).
+- 0.43.9: on a list page of the wheel, slide a finger up or down to go through its
+  sliders, a notch at a time with a tick, like a scroll wheel.
+- 0.43.10: a wheel page opened from another one (a selector's area) goes back to it
+  with a swipe sideways over the wheel's screen.
+- 0.43.12: quick taps on the wheel's screen count again (only short still touches on
+  its outer rim, which the console makes up itself, are ignored).
+- 0.43.13: in Lightroom Classic the dot on the wheel's ring shows where the chosen slider
+  stands (also after a change with the mouse), not how far the wheel was turned.
+- 0.43.14: marks beside the ring for that slider's two ends and its zero.
+- 0.43.15: a double-click on a button that switches Lightroom's module and goes to a
+  page goes to that page again; a key with an action but no name or picture shows what
+  it does in grey.
+
 ## 0.43 — December 2026
 
 - The pictures you put on keys in the original Loupedeck software come over with an

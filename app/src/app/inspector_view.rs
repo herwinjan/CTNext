@@ -489,6 +489,10 @@ impl CtnextApp {
                 show = Some(*w);
                 changed = false;
             }
+            Edit::WheelNew if self.cfg.profiles[pi].wheel_pages.len() >= crate::config::MAX_PAGES => {
+                // (the menu item is grey then; this is for a click that was on its way)
+                changed = false;
+            }
             Edit::WheelNew => {
                 let p = &mut self.cfg.profiles[pi];
                 p.wheel_pages.push(WheelPage { name: t!("Wheel page {p0}", p0 = p.wheel_pages.len() + 1), ..Default::default() });
@@ -563,6 +567,7 @@ impl CtnextApp {
                         }
                         show = Some(p.default_wheel(pg).or(Some(i)));
                     }
+                    Edit::WheelCopy if p.wheel_pages.len() >= crate::config::MAX_PAGES => {}
                     Edit::WheelCopy => {
                         let mut copy = p.wheel_pages[i].clone();
                         copy.name = t!("{p0} (copy)", p0 = copy.name);

@@ -884,6 +884,9 @@ pub struct Profile {
     /// Held modifier keys of the original's fixed buttons were taken over once.
     #[serde(default)]
     pub hold_keys_imported: bool,
+    /// Fixed buttons going to a workspace also switch Lightroom's module (once).
+    #[serde(default)]
+    pub workspace_modules_imported: bool,
     /// The two Fn buttons were linked once to the Mac's Fn key.
     #[serde(default)]
     pub mac_fn_linked: bool,
@@ -983,6 +986,9 @@ pub struct Config {
     /// without a picture shows its name only).
     #[serde(default)]
     pub letter_tiles: bool,
+    /// Once a day: ask GitHub whether a newer CTnext is out (see `update.rs`).
+    #[serde(default = "yes")]
+    pub check_updates: bool,
     /// Per plug-in: allowed or not, and its defaults.
     #[serde(default)]
     pub plugins: BTreeMap<String, crate::plugins::Setup>,

@@ -165,7 +165,18 @@ impl Inspector {
             lines.extend(wi.pages.iter().cloned());
             lines.push(t!("New wheel page…").to_string());
             let chosen = wi.edit.map(|i| i + 1).unwrap_or(0);
-            rows.push(vec![label(mtm, t!("Wheel:")).v(), self.popup(&lines, chosen, Slot::WheelPick(wi.pages.len()), 260.0).v()]);
+            let pick = self.popup(&lines, chosen, Slot::WheelPick(wi.pages.len()), 260.0);
+            // at the most wheel pages there can be: no new one (a profile with more could
+            // be exported but not imported again)
+            let full = wi.pages.len() >= crate::config::MAX_PAGES;
+            if full
+                && let Some(m) = pick.menu()
+                && let Some(item) = m.itemAtIndex(lines.len() as isize - 1)
+            {
+                m.setAutoenablesItems(false);
+                item.setEnabled(false);
+            }
+            rows.push(vec![label(mtm, t!("Wheel:")).v(), pick.v()]);
             if let Some(name) = &wi.default_page {
                 tall.push(rows.len());
                 rows.push(vec![empty(mtm), note(mtm, &t!("By default \"{p0}\" is on the wheel.", p0 = name), 300.0).v()]);
@@ -219,7 +230,12 @@ impl Inspector {
                 }
                 tall.push(rows.len());
                 rows.push(vec![label(mtm, t!("On the wheel:")).v(), vstack(mtm, &radios, 6.0)]);
-                rows.push(vec![empty(mtm), hstack(mtm, &[self.button(t!("Copy"), Edit::WheelCopy).v(), self.button(t!("Delete…"), Edit::WheelDeleteAsk).v()])]);
+                let copy = self.button(t!("Copy"), Edit::WheelCopy);
+                copy.setEnabled(!full);
+                rows.push(vec![empty(mtm), hstack(mtm, &[copy.v(), self.button(t!("Delete…"), Edit::WheelDeleteAsk).v()])]);
+                if full {
+                    rows.push(vec![empty(mtm), note(mtm, &t!("At most {p0} wheel pages.", p0 = crate::config::MAX_PAGES), 300.0).v()]);
+                }
             }
         }
         // colour: the swatches, your own, or the page's
@@ -517,11 +533,23 @@ impl Inspector {
             }
             // try it, and (not a macro yet) make it one
             if *a != Action::None {
-                let mut buttons = vec![self.button(t!("▶ Try"), Edit::Test(which)).v()];
+                // Final Cut Pro and DaVinci Resolve take it only while they are in front,
+                // and from this window CTnext is: Try would do nothing (rule 13a)
+                let needs_front = |a: &Action| matches!(a, Action::FinalCut { .. } | Action::FinalCutApply { .. } | Action::Resolve { .. });
+                let elsewhere = match a {
+                    Action::Sequence { steps } => steps.iter().any(needs_front),
+                    a => needs_front(a),
+                };
+                let try_it = self.button(t!("▶ Try"), Edit::Test(which));
+                try_it.setEnabled(!elsewhere);
+                let mut buttons = vec![try_it.v()];
                 if !matches!(a, Action::Sequence { .. }) {
                     buttons.push(self.step_button(t!("+ Then do something else"), StepOp::Then).v());
                 }
                 rows.push(vec![empty(mtm), hstack(mtm, &buttons)]);
+                if elsewhere {
+                    rows.push(vec![empty(mtm), note(mtm, t!("Try works only with that app in front: press the control on the console."), w).v()]);
+                }
             }
         }
         if let Some(add) = &info.add_item {

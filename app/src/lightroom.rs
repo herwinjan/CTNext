@@ -301,7 +301,10 @@ const SHORTCUTS: &[(&str, &str)] = &[
 /// The first bridge version that knows a command (crop came in 3, the rest in 4).
 fn needs(id: &str) -> u32 {
     // the specific commands first: "MaskAdd~brush" also starts with "Mask"
-    if matches!(with_argument(id), Some(("MaskAdd" | "MaskSubtract" | "Filter", _))) || matches!(id, "UprightToggle" | "UprightCycle") {
+    // (an older bridge asks Lightroom for tools it no longer has: the key does it)
+    if matches!(id, "ToolBrush" | "ToolGradient" | "ToolRadial") {
+        8
+    } else if matches!(with_argument(id), Some(("MaskAdd" | "MaskSubtract" | "Filter", _))) || matches!(id, "UprightToggle" | "UprightCycle") {
         7
     } else if matches!(id, "ToolCrop" | "CropApply" | "CropReset") {
         3
@@ -382,8 +385,9 @@ pub fn install() -> Result<(), String> {
 
 /// The bridge version Lightroom is running now (from a heartbeat at most 3 s old).
 /// Version 2 handles every slider; crop commands arrived in 3; version 4 can be
-/// reloaded from Lightroom's Plug-in Extras menu without restarting Lightroom.
-pub const BRIDGE_VERSION: u32 = 7;
+/// reloaded from Lightroom's Plug-in Extras menu without restarting Lightroom; 8 makes
+/// the brush and gradient tools masks (Lightroom 11 and later refuse the old tools).
+pub const BRIDGE_VERSION: u32 = 8;
 
 fn heartbeat_version(text: &str) -> Option<u32> {
     text.split_once('|')?.0.trim().parse().ok().filter(|v| *v >= 2)
@@ -404,11 +408,24 @@ pub fn ready() -> bool {
 
 /// What Lightroom shows now, from a version 4 heartbeat: the module (library, ...) or,
 /// in Develop, the selected tool (loupe, crop, masking...), plus the straighten angle
-/// while cropping.
+/// while cropping; and where the slider CTnext asked about stands (see `watch`).
+/// A slider in Lightroom, as the bridge reports it (see `LrState::slider`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slider {
+    pub name: String,
+    /// Where it stands, 0..=1 over its range.
+    pub at: f32,
+    /// Where its 0 lies, 0..=1 over its range (None: not inside, as for Sharpness).
+    pub zero: Option<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct LrState {
     pub tool: String,
     pub angle: Option<f32>,
+    /// The slider named in `watch`, and where it stands: 0 at its left end, 1 at its
+    /// right; with where its 0 lies, when inside its range.
+    pub slider: Option<Slider>,
 }
 
 fn parse_state(text: &str) -> Option<LrState> {
@@ -420,7 +437,31 @@ fn parse_state(text: &str) -> Option<LrState> {
     parts.next()?;
     let tool = parts.next().unwrap_or("").to_string();
     let angle = parts.next().and_then(|a| a.parse().ok());
-    Some(LrState { tool, angle })
+    // (from the bridge: a name and a number, never trusted further than that)
+    let number = |n: &str| n.parse::<f32>().ok().filter(|a| a.is_finite()).map(|a| a.clamp(0.0, 1.0));
+    let slider = parts.next().and_then(|s| s.split_once('=')).and_then(|(name, rest)| {
+        let (at, zero) = rest.split_once(',').unwrap_or((rest, ""));
+        let at = number(at)?;
+        let name_ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        name_ok.then(|| Slider { name: name.to_string(), at, zero: number(zero) })
+    });
+    Some(LrState { tool, angle, slider })
+}
+
+/// Asks the bridge where this slider stands ("" for none): its answer comes in the
+/// heartbeat (see `LrState::slider`). The file is only written when the name changes.
+pub fn watch(slider: &str) {
+    use crate::util::LockExt;
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    let mut last = LAST.lk();
+    if last.as_deref() == Some(slider) {
+        return;
+    }
+    let Ok(dir) = root() else { return };
+    if dir.exists() && std::fs::write(dir.join("watch"), slider).is_ok() {
+        *last = Some(slider.to_string());
+    }
 }
 
 pub fn state() -> Option<LrState> {
@@ -787,7 +828,9 @@ mod tests {
         assert_eq!(route(&crop, Some(4)), crop);
         assert_eq!(route(&key("r"), Some(4)), crop);
         assert_eq!(route(&key("r"), Some(2)), key("r"));
-        assert_eq!(route(&key("shift+m"), Some(4)), Action::Lightroom { parameter: "ToolRadial".into(), direction: 0 });
+        assert_eq!(route(&key("shift+m"), Some(8)), Action::Lightroom { parameter: "ToolRadial".into(), direction: 0 });
+        // a bridge from before 8 would ask Lightroom for a tool it no longer has
+        assert_eq!(route(&key("shift+m"), Some(7)), key("shift+m"));
         assert_eq!(route(&key("x"), Some(4)), key("x"));
         assert_eq!(route(&key("left"), Some(4)), key("left"));
         for (id, _) in SHORTCUTS {
@@ -801,9 +844,27 @@ mod tests {
 
     #[test]
     fn reads_lightroom_state() {
-        assert_eq!(parse_state("4|1795178451|crop|1.25"), Some(LrState { tool: "crop".into(), angle: Some(1.25) }));
-        assert_eq!(parse_state("4|1795178451|library|"), Some(LrState { tool: "library".into(), angle: None }));
+        assert_eq!(parse_state("4|1795178451|crop|1.25"), Some(LrState { tool: "crop".into(), angle: Some(1.25), ..Default::default() }));
+        assert_eq!(parse_state("4|1795178451|library|"), Some(LrState { tool: "library".into(), angle: None, ..Default::default() }));
         assert_eq!(parse_state("2|1795178451"), None);
+    }
+
+    /// Where the watched slider stands comes from Lightroom's side: only a plain name
+    /// and a number from 0 to 1 are taken, anything else is no answer (rule 18).
+    #[test]
+    fn where_a_slider_stands_is_read_and_nothing_else() {
+        let slider = |text: &str| parse_state(text).and_then(|s| s.slider).map(|s| (s.name, s.at, s.zero));
+        assert_eq!(slider("8|1|loupe||Exposure2012=0.6250,0.5000"), Some(("Exposure2012".into(), 0.625, Some(0.5))));
+        assert_eq!(slider("8|1|loupe||Sharpness=0.2000,"), Some(("Sharpness".into(), 0.2, None)));
+        assert_eq!(slider("8|1|loupe||Exposure2012=7"), Some(("Exposure2012".into(), 1.0, None)));
+        for odd in ["8|1|loupe||", "8|1|loupe||=0.5", "8|1|loupe||Exp osure=0.5", "8|1|loupe||Exposure2012=NaN", "8|1|loupe||Exposure2012=", "8|1|loupe|"] {
+            assert_eq!(slider(odd), None, "{odd}");
+        }
+        crate::util::hostile::must_finish("lightroom state", || {
+            for bytes in crate::util::hostile::variants(b"8|1795178451|loupe||Tint=0.5000,0.5000") {
+                let _ = parse_state(&String::from_utf8_lossy(&bytes));
+            }
+        });
     }
 
     #[test]

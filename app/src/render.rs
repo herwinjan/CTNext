@@ -316,6 +316,10 @@ impl Ring {
     }
 }
 
+/// What a screen shows for a plug-in with a problem. (Not "⚠": the console's font has
+/// no such sign, and it came out as an empty box.)
+pub const PROBLEM: &str = "(!)";
+
 impl Renderer {
     pub fn new() -> Renderer {
         let candidates = [
@@ -501,6 +505,19 @@ impl Renderer {
                 dot(c, [200, 200, 210]);
             }
             Ring::None => {}
+        }
+    }
+
+    /// Short marks just outside the wheel's ring, at these turns (see `draw_ring`): the
+    /// ends and the 0 of the Lightroom slider the dot shows.
+    pub fn ring_marks(&self, c: &mut Canvas, turns: &[f32]) {
+        if matches!(self.ring.get(), Ring::None) {
+            return;
+        }
+        for t in turns {
+            let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let (dx, dy) = (a.cos(), a.sin());
+            c.line(120.0 + 106.0 * dx, 120.0 + 106.0 * dy, 120.0 + 116.0 * dx, 120.0 + 116.0 * dy, 2.5, [210, 210, 220]);
         }
     }
 
@@ -1130,6 +1147,19 @@ fn spread(c: &Canvas, cols: usize, rows: usize) -> Canvas {
 #[cfg(test)]
 mod blocks {
     use super::*;
+
+    /// The marks CTnext puts on the console's screens itself are in the font the screens
+    /// are drawn with: one it lacks comes out as an empty box (as "⚠" did).
+    #[test]
+    fn the_marks_ctnext_draws_are_in_the_screens_font() {
+        let r = Renderer::new();
+        let Some(f) = r.font.as_ref().and_then(|f| f.sized(16.0)) else { return };
+        for mark in [PROBLEM, "▲", "▼", "·", "°", "…"] {
+            for ch in mark.chars() {
+                assert_ne!(f.glyph_id(ch), skrifa::GlyphId::NOTDEF, "{ch:?} of {mark:?}");
+            }
+        }
+    }
 
     /// A wide picture in a square block: "fill" covers it all (cut off at the sides),
     /// "whole" leaves black edges above and below.

@@ -50,7 +50,7 @@ local modules = {
         setRating = function(n) calls[#calls+1] = 'rating:' .. n end },
     LrUndo = { undo = function() calls[#calls+1] = 'undo' end, redo = function() calls[#calls+1] = 'redo' end },
     LrApplication = { activeCatalog = function() return { getTargetPhoto = function() return {} end } end },
-    LrApplicationView = { getCurrentModuleName = function() return 'develop' end, switchToModule = function(m) assert(m == 'develop') end,
+    LrApplicationView = { getCurrentModuleName = function() return 'develop' end, switchToModule = function(m) calls[#calls+1] = 'module:' .. m end,
         gridView = function() calls[#calls+1] = 'grid' end },
 }
 function import(name) return assert(modules[name], name) end
@@ -63,9 +63,9 @@ io.open = function(path, mode)
     return { write = function() end, close = function() end }
 end
 dofile('app/lightroom/CTnext.lrplugin/Init.lua')
-assert(table.concat(calls, ',') == '+Exposure2012,-Tint,=Contrast2012,tool:crop,tool:loupe,reset:crop,tool:circularGradient,flag:none,rating:3,grid,undo,straightenAngle=1.100,CropLeft=0.096,CropRight=0.904,CropTop=0.096,CropBottom=0.904,local_Exposure=0.540,mask:aiSelection:subject', table.concat(calls, ','))
+assert(table.concat(calls, ',') == '+Exposure2012,-Tint,=Contrast2012,tool:crop,tool:loupe,reset:crop,mask:radialGradient:nil,flag:none,rating:3,module:library,grid,undo,straightenAngle=1.100,CropLeft=0.096,CropRight=0.904,CropTop=0.096,CropBottom=0.904,local_Exposure=0.540,mask:aiSelection:subject', table.concat(calls, ','))
 for p in pairs(bodies) do assert(removed[p], p) end
-assert(heartbeat and heartbeat:match('^7|%d+|'), tostring(heartbeat))
+assert(heartbeat and heartbeat:match('^8|%d+|'), tostring(heartbeat))
 print('Bridge: increase, decrease, reset, ordering and expired/unknown command checks passed')
 
 -- A fatal queue failure must clear the running flag, allowing manual reconnect.

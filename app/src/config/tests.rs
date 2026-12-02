@@ -169,6 +169,24 @@ fn broken_settings_fall_back_to_the_newest_backup() {
 }
 
 #[test]
+fn settings_too_large_to_read_fall_back_to_a_backup_and_are_kept() {
+    let t = TempDir::new("toolarge");
+    let (path, backups) = (t.0.join("instellingen.json"), t.0.join("reservekopieën"));
+    named("Klein").save_to(&path, &backups).unwrap();
+    backup::make_in(&path, &backups).unwrap();
+    let small = std::fs::metadata(&path).unwrap().len();
+    // the settings grow far past the limit (a backup within it is still read)
+    let mut big = named("Groot");
+    big.profiles[0].app = "x".repeat(small as usize * 3);
+    big.save_to(&path, &backups).unwrap();
+    let c = Config::load_limited(&path, &backups, small * 2);
+    assert_eq!(c.profiles[0].name, "Klein");
+    assert!(c.load_problem.is_some());
+    // the large file is kept aside, not thrown away or saved over
+    assert!(std::fs::read_dir(&t.0).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("niet te lezen")));
+}
+
+#[test]
 fn broken_settings_without_backup_start_fresh_but_are_kept() {
     let t = TempDir::new("nobackup");
     let (path, backups) = (t.0.join("instellingen.json"), t.0.join("reservekopieën"));
@@ -719,4 +737,38 @@ fn tests_never_use_your_own_pictures_folder() {
     let real = dirs::config_dir().unwrap_or_default().join("CTnext").join("icons");
     assert_ne!(crate::icons::icons_dir(), real);
     assert!(crate::icons::icons_dir().starts_with(std::env::temp_dir()));
+}
+
+/// A question lists so many actions in full; when it cannot show all of them (too many,
+/// or one too long), it must not offer to take them: a yes would cover what was unseen.
+#[test]
+fn a_question_that_cannot_show_every_action_says_so() {
+    let finding = |n: usize, len: usize| Finding { place: format!("Key {n}"), what: "x".repeat(len) };
+    let fits: Vec<Finding> = (0..REVIEW_LISTED).map(|n| finding(n, REVIEW_DETAIL)).collect();
+    let (text, whole) = review_listing(&fits);
+    assert!(whole);
+    assert!(fits.iter().all(|f| text.contains(&f.place) && text.contains(&f.what)));
+    let mut too_many = fits.clone();
+    too_many.push(finding(99, 1));
+    assert!(!review_listing(&too_many).1);
+    let mut too_long = fits.clone();
+    too_long[3] = finding(3, REVIEW_DETAIL + 1);
+    assert!(!review_listing(&too_long).1);
+    // (characters, not bytes: a long accented text is as long as it looks)
+    assert!(review_listing(&[Finding { place: "k".into(), what: "é".repeat(REVIEW_DETAIL) }]).1);
+}
+
+/// A profile the import would refuse (too many pages) is not exported either: a file
+/// that cannot come back in is no use on another Mac.
+#[test]
+fn a_profile_too_big_to_import_is_not_exported() {
+    let mut p = Profile::general();
+    p.pages = (0..MAX_PAGES).map(|i| Page::empty(&format!("P{i}"), [0, 0, 0])).collect();
+    let text = export_text(&p).unwrap();
+    assert!(profiles_from_file(&text).is_ok(), "the most pages there can be go out and come back in");
+    p.pages.push(Page::empty("one more", [0, 0, 0]));
+    assert!(export_text(&p).is_err());
+    let mut wheels = Profile::general();
+    wheels.wheel_pages = vec![WheelPage::default(); MAX_PAGES + 1];
+    assert!(export_text(&wheels).is_err());
 }

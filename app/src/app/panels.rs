@@ -53,6 +53,13 @@ impl CtnextApp {
                 ui.label(egui::RichText::new(text).color(Color32::from_gray(200)));
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.5, dot);
+                // a newer CTnext is out: said here, with the way to it
+                if let Some(v) = self.newer_version() {
+                    ui.add_space(12.0);
+                    if ui.small_button(t!("Version {p0} is available…", p0 = v)).on_hover_text(t!("Opens the page to download it from")).clicked() {
+                        crate::update::open_page();
+                    }
+                }
                 if self.cfg.advanced {
                     ui.add_space(12.0);
                     if self.device.is_some() {
@@ -374,7 +381,14 @@ impl CtnextApp {
             None => {}
         }
         ui.horizontal(|ui| {
-            if ui.button(egui::RichText::new("+").size(16.0)).on_hover_text(t!("New page")).clicked() {
+            // (at most MAX_PAGES: a profile with more could be exported but not imported again)
+            let room = n_pages < crate::config::MAX_PAGES;
+            if ui
+                .add_enabled(room, egui::Button::new(egui::RichText::new("+").size(16.0)))
+                .on_hover_text(t!("New page"))
+                .on_disabled_hover_text(t!("At most {p0} pages", p0 = crate::config::MAX_PAGES))
+                .clicked()
+            {
                 let color = PALETTE[n_pages % PALETTE.len()];
                 let mut p = Page::empty(&t!("Page {p0}", p0 = n_pages + 1), color);
                 // (in the group of the page you are on, so swiping reaches it)
@@ -383,7 +397,12 @@ impl CtnextApp {
                 self.set_page(n_pages);
                 self.changed(now);
             }
-            if ui.button(egui::RichText::new("⧉").size(15.0)).on_hover_text(t!("Duplicate this page")).clicked() {
+            if ui
+                .add_enabled(room, egui::Button::new(egui::RichText::new("⧉").size(15.0)))
+                .on_hover_text(t!("Duplicate this page"))
+                .on_disabled_hover_text(t!("At most {p0} pages", p0 = crate::config::MAX_PAGES))
+                .clicked()
+            {
                 duplicate = Some(self.page);
             }
             if ui
@@ -539,7 +558,7 @@ impl CtnextApp {
             Err(e) => return self.not_imported(t!("Importing failed: {e}", e = e), e),
         };
         if !original.plugin.eq_ignore_ascii_case("Lightroom") {
-            return self.import_other_original(&original, now);
+            return self.import_other_original(&original, path, now);
         }
         if let Err(e) = crate::lrc_layout::set_original(&original) {
             return self.not_imported(t!("Importing failed: {e}", e = e), e);
@@ -564,12 +583,23 @@ impl CtnextApp {
 
     /// An original profile of another app than Lightroom Classic: its pages, its own
     /// shortcuts and macros work; the commands of the app's plug-in come in by name.
-    fn import_other_original(&mut self, original: &crate::lp5::Original, now: f64) {
+    fn import_other_original(&mut self, original: &crate::lp5::Original, path: &std::path::Path, now: f64) {
         let final_cut = original.plugin == "FinalCutPro";
         let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
         let keys = crate::original_import::app_keys(&original.plugin, &paths);
         let mut made =
             crate::original_import::profile_from(original, &|raw, direction| crate::original_import::app_shortcut(&original.plugin, &keys, raw, direction));
+        // A profile file can come from anyone: its macros may type text and press keys
+        // (a command typed into Terminal). Judged as any profile from outside is.
+        let found = crate::config::review(&mut |f| made.profile.for_each_top(&format!("{}: ", made.profile.name), f));
+        if !found.is_empty() {
+            let dest = t!("{p0} profile(s) from {from}", p0 = 1, from = path.display().to_string());
+            match super::clipboard::ask_outside(t!("This profile"), &dest, &found) {
+                Some(true) => {}
+                Some(false) => crate::config::drop_reviewed(&mut |f| made.profile.for_each_top("", f)),
+                None => return self.log(t!("Nothing taken over")),
+            }
+        }
         // the pictures the person put on keys in the original: kept in CTnext's folder
         crate::original_import::store_pictures(&mut made.profile, &original.pictures, crate::icons::store_picture);
         let (pages, knobs, wheels) = (made.profile.pages.len(), made.profile.knob_pages.len(), made.profile.wheel_pages.len());

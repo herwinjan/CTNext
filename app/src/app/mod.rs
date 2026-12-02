@@ -115,6 +115,10 @@ pub struct CtnextApp {
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     shot_requested: bool,
     tray: Option<tray::Tray>,
+    /// Looks for a newer CTnext (not in a screenshot run).
+    update: Option<crate::update::Watch>,
+    /// The newer version already written in the log.
+    update_logged: Option<String>,
     flags: Arc<tray::TrayFlags>,
     settings_open: bool,
     /// The wheel page being edited (None: the plain wheel).
@@ -356,6 +360,7 @@ impl CtnextApp {
         if screenshot.is_none() {
             // Follow Lightroom's tool (crop mode of the wheel) off the window's thread.
             let etx = engine.tx.clone();
+            let live = engine.live.clone();
             std::thread::spawn(move || {
                 let mut last = None;
                 let mut quiet = 0;
@@ -375,16 +380,20 @@ impl CtnextApp {
                     {
                         break;
                     }
+                    // the slider the wheel changes: Lightroom says where it stands
+                    let slider = live.lk().wheel_slider();
+                    crate::lightroom::watch(slider.as_deref().unwrap_or(""));
                     let now = crate::lightroom::state();
                     quiet += 1;
-                    if now != last || quiet >= 8 {
+                    if now != last || quiet >= 20 {
                         quiet = 0;
                         if etx.send(EngineIn::Lightroom(now.clone().unwrap_or_default())).is_err() {
                             break;
                         }
                         last = now;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    // (often: the dot on the wheel follows a slider being turned)
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             });
         }
@@ -471,6 +480,8 @@ impl CtnextApp {
             shot: Arc::new(Mutex::new(None)),
             shot_requested: false,
             tray: None,
+            update: None,
+            update_logged: None,
             flags: Arc::new(tray::TrayFlags::default()),
             settings_open: false,
             backups: None,
@@ -508,6 +519,8 @@ impl CtnextApp {
         app.log(t!("CTnext started"));
         if app.screenshot.is_none() {
             app.tray = tray::Tray::create(ctx.clone(), app.flags.clone());
+            let wake = ctx.clone();
+            app.update = Some(crate::update::Watch::start(app.cfg.check_updates, move || wake.request_repaint()));
             actions::KEEP_VENDOR_CLOSED.store(app.cfg.keep_logi_closed, std::sync::atomic::Ordering::Relaxed);
             actions::watch_vendor_service();
             if app.tray.is_none() {
@@ -655,6 +668,16 @@ impl CtnextApp {
 
     /// The knob page the console shows, as an index into this window's profile. The
     /// console can switch profiles (following the app in front) while the window draws.
+    /// The newer CTnext that is out, when looking for one is on and one was found.
+    fn newer_version(&self) -> Option<String> {
+        // (CTNEXT_SHOT_NEWER=0.99.0: a screenshot of how the window says it; a screenshot
+        // run never asks the network)
+        if self.screenshot.is_some() {
+            return std::env::var("CTNEXT_SHOT_NEWER").ok().filter(|v| v.len() <= 20);
+        }
+        self.update.as_ref().and_then(|u| u.found())
+    }
+
     fn knob_bank(&self) -> usize {
         let n = self.prof().knob_pages().len();
         self.engine.live.lk().knob_page.min(n.saturating_sub(1))
@@ -795,11 +818,8 @@ impl CtnextApp {
         if layout(&l.profiles) != layout(&self.cfg.profiles) {
             l.back.clear();
         }
-        l.profiles = self.cfg.profiles.clone();
+        l.take_profiles(self.cfg.profiles.clone(), self.profile, self.page);
         keep_plugins(&self.cfg.profiles);
-        l.profile = self.profile.min(l.profiles.len() - 1);
-        l.page = self.page;
-        l.knob_page = l.knob_page.min(l.prof().knob_pages().len() - 1);
         l.model = self.cfg.model_choice.unwrap_or(self.cfg.last_model);
         // (a Live has one screen, whatever the setting for the CT's firmware says)
         l.combined = self.cfg.combined_screen || !l.model.has_lower_half();
@@ -1155,6 +1175,12 @@ impl CtnextApp {
                 self.engine.send(EngineIn::Redraw);
             }
             self.cfg.vibrate = r.vibrate;
+            if self.cfg.check_updates != r.check_updates {
+                self.cfg.check_updates = r.check_updates;
+                if let Some(u) = &self.update {
+                    u.set_on(r.check_updates);
+                }
+            }
             if (self.cfg.show_hints, self.cfg.letter_tiles) != (r.show_hints, r.letter_tiles) {
                 self.cfg.show_hints = r.show_hints;
                 self.cfg.letter_tiles = r.letter_tiles;
@@ -1238,6 +1264,7 @@ impl CtnextApp {
             m.language = self.cfg.language.clone();
             m.agent_access = self.cfg.agent_access;
             m.letter_tiles = self.cfg.letter_tiles;
+            m.check_updates = self.cfg.check_updates;
             m.wheel_ring = self.cfg.wheel_ring;
             m.lamp_brightness = self.cfg.lamp_brightness;
             m.ignore_helpers = self.cfg.ignore_helpers;
@@ -1538,11 +1565,16 @@ impl eframe::App for CtnextApp {
                 self.save_settings(now);
             }
         }
+        let newer = self.newer_version();
+        if newer.is_some() && newer != self.update_logged {
+            self.log(t!("Version {p0} of CTnext is available", p0 = newer.clone().unwrap_or_default()));
+            self.update_logged = newer.clone();
+        }
         if self.tray.is_some() {
             let (_, status) = self.status_short();
             let profile = self.cfg.profiles.get(self.profile).map(|p| p.name.clone()).unwrap_or_default();
             if let Some(t) = &mut self.tray {
-                t.update(&status, &profile, self.cfg.keep_logi_closed);
+                t.update(&status, &profile, self.cfg.keep_logi_closed, newer.as_deref());
             }
         }
         self.poll_device(now);

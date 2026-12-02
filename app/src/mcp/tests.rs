@@ -281,6 +281,23 @@ fn damaged_messages_are_answered_with_an_error_and_do_not_stop_the_talk() {
     assert!(read_line(&mut reader, 1024).unwrap().is_err());
 }
 
+/// The time a caller has is for its whole line: one that is past it is cut off, even
+/// while it still sends (a byte now and then would otherwise hold the door for ever).
+#[test]
+fn a_caller_past_its_time_is_cut_off_even_while_it_still_sends() {
+    use super::server::Deadline;
+    let (mut caller, door) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::io::Write::write_all(&mut caller, b"{\"tool\":\"get_overview\"}\n").unwrap();
+    // within its time: the line
+    let now = std::time::Instant::now();
+    let mut input = std::io::BufReader::new(Deadline { stream: &door, until: now + Duration::from_secs(60) });
+    assert!(read_line(&mut input, 1024).unwrap().is_ok());
+    // past it: the line that is there is not waited for, nor read
+    std::io::Write::write_all(&mut caller, b"{\"tool\"").unwrap();
+    let mut input = std::io::BufReader::new(Deadline { stream: &door, until: now });
+    assert!(read_line(&mut input, 1024).unwrap().is_err());
+}
+
 fn socket(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("ctnext-mcp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

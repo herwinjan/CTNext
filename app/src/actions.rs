@@ -842,9 +842,15 @@ mod mac {
         post(CGEventType::LeftMouseDragged, to)
     }
 
+    const POINTS_PER_LINE: i32 = 10;
+
     pub fn scroll(dx: i32, dy: i32) -> Result<(), String> {
         let src = source()?;
-        let e = CGEvent::new_scroll_event(src, ScrollEventUnit::LINE, 2, dy, dx, 0).map_err(|_| t!("Scrolling failed"))?;
+        // In points, as a trackpad does: apps (Safari) move such a scroll smoothly, while
+        // one in lines jumps a line at a time. The same distance: macOS takes a line as
+        // 10 points. (saturating: the amounts come from settings)
+        let (dx, dy) = (dx.saturating_mul(POINTS_PER_LINE), dy.saturating_mul(POINTS_PER_LINE));
+        let e = CGEvent::new_scroll_event(src, ScrollEventUnit::PIXEL, 2, dy, dx, 0).map_err(|_| t!("Scrolling failed"))?;
         e.post(CGEventTapLocation::HID);
         Ok(())
     }

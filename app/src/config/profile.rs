@@ -525,6 +525,7 @@ impl Profile {
             wheel_pages_added: false,
             icons_added: false,
             hold_keys_imported: false,
+            workspace_modules_imported: false,
             name: t!("General").into(),
             app: String::new(),
             pages: vec![page1, page2, page3],

@@ -37,7 +37,19 @@ impl CtnextApp {
             let (ok, text) = match crate::mcp::call(&self.cfg.profiles, (self.profile, self.page), self.model(), &plugins, &job.request) {
                 Ok(Outcome::Read(text)) => (true, text),
                 Ok(Outcome::Change { profiles, said, profile, review }) => {
-                    if !review.is_empty() && !agent_allowed(&review) {
+                    let whole = crate::config::review_listing(&review).1;
+                    if !review.is_empty() && !whole {
+                        // (the owner could not see all of it: no question, so no yes to what was not shown)
+                        self.log(t!("AI agent: too many or too long actions that start something to show in one question; refused"));
+                        (
+                            false,
+                            format!(
+                                "Refused without asking: the owner must be able to read every action that starts something in one question. Send at most {} such actions per call, each described in at most {} characters. Nothing of this call was changed.",
+                                crate::config::REVIEW_LISTED,
+                                crate::config::REVIEW_DETAIL
+                            ),
+                        )
+                    } else if !review.is_empty() && !agent_allowed(&review) {
                         self.log(t!("AI agent: actions that start something were refused"));
                         (false, "The owner refused these actions in CTnext. Nothing of this call was changed.".to_string())
                     } else {
@@ -67,11 +79,10 @@ impl CtnextApp {
     }
 }
 
-/// Asks the owner about actions an agent wants to set that start something. Asked in a
-/// window of macOS itself; the safe answer is the first button.
+/// Asks the owner about actions an agent wants to set that start something (only when
+/// all of them fit in the question). Asked in a window of macOS itself; the safe answer
+/// is the first button.
 fn agent_allowed(found: &[crate::config::Finding]) -> bool {
-    /// So many are listed in full; a question taller than the screen cannot be read.
-    const LISTED: usize = 10;
     let n = found.len();
     let mut text = format!(
         "{}\n",
@@ -80,13 +91,7 @@ fn agent_allowed(found: &[crate::config::Finding]) -> bool {
             n = n
         )
     );
-    for f in found.iter().take(LISTED) {
-        let detail: String = f.what.chars().take(400).collect();
-        text.push_str(&format!("\n{}\n{detail}{}\n", f.place, if detail.len() < f.what.len() { "…" } else { "" }));
-    }
-    if n > LISTED {
-        text.push_str(&format!("\n{}\n", t!("… and {n} more that do not fit here.", n = n - LISTED)));
-    }
+    text.push_str(&crate::config::review_listing(found).0);
     text.push_str(&format!("\n{}", t!("Refuse: nothing of this request of the agent is set.")));
     let (refuse, allow) = (t!("Refuse").to_string(), t!("Allow").to_string());
     // CTnext may be in the background: the question must not hide behind other windows

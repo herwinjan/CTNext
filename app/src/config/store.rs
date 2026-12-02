@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// The largest settings file (or backup) read: settings are about a megabyte; pictures
+/// are files of their own. A damaged or planted file of gigabytes is not taken in whole
+/// before it is looked at.
+const MAX_SETTINGS: u64 = 100_000_000;
+
+/// The settings file as text, at most `max` bytes (a larger one is an error).
+fn read_settings(path: &std::path::Path, max: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(path)?.take(max + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > max {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, t!("the file is larger than {p0} MB", p0 = max / 1_000_000)));
+    }
+    Ok(text)
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -32,6 +48,7 @@ impl Default for Config {
             vibrate: true,
             show_hints: true,
             letter_tiles: false,
+            check_updates: true,
             plugins: BTreeMap::new(),
             language: String::new(),
             agent_access: false,
@@ -109,18 +126,23 @@ impl Config {
     /// it is kept as "instellingen (onleesbaar …).json" and the newest backup in
     /// `backups` is used instead.
     pub fn load_from(path: &std::path::Path, backups: &std::path::Path) -> Config {
+        Self::load_limited(path, backups, MAX_SETTINGS)
+    }
+
+    /// `load_from`, with a file larger than `max` bytes taken as one that cannot be read.
+    pub(super) fn load_limited(path: &std::path::Path, backups: &std::path::Path, max: u64) -> Config {
         let note = |line: &str| {
             if !cfg!(test) {
                 crate::util::logfile::write(line)
             }
         };
         // the newest backup that can be read, if any
-        let from_backup = || backup::list_in(backups).iter().find_map(|b| backup::read(b).ok().map(|c| (b.when.clone(), c)));
+        let from_backup = || backup::list_in(backups).iter().find_map(|b| backup::read_limited(b, max).ok().map(|c| (b.when.clone(), c)));
         let keep_aside = |why: &str| -> bool {
             let keep = path.with_file_name(format!("instellingen ({why} {}).json", crate::util::logfile::now().replace(':', ".")));
             std::fs::copy(path, &keep).is_ok()
         };
-        let mut c: Config = match std::fs::read_to_string(path) {
+        let mut c: Config = match read_settings(path, max) {
             // the first start: nothing saved yet
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
             // there, but it can't be read (permissions, disk): never replace it unseen
@@ -171,7 +193,7 @@ impl Config {
 
     /// Only the language setting, read before anything else (see i18n::init).
     pub fn language_setting() -> String {
-        std::fs::read_to_string(Self::path())
+        read_settings(&Self::path(), MAX_SETTINGS)
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.get("language")?.as_str().map(String::from))
@@ -320,7 +342,12 @@ pub mod backup {
 
     /// Reads the profiles from a backup.
     pub fn read(b: &Backup) -> Result<Config, String> {
-        let text = std::fs::read_to_string(&b.path).map_err(|e| e.to_string())?;
+        read_limited(b, super::MAX_SETTINGS)
+    }
+
+    /// `read`, with a backup larger than `max` bytes taken as one that cannot be read.
+    pub(in crate::config) fn read_limited(b: &Backup, max: u64) -> Result<Config, String> {
+        let text = super::read_settings(&b.path, max).map_err(|e| e.to_string())?;
         let mut c: Config = serde_json::from_str(&text).map_err(|e| t!("Backup unreadable: {e}", e = e))?;
         for p in &mut c.profiles {
             p.normalise();

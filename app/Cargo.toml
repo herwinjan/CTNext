@@ -1,6 +1,6 @@
 [package]
 name = "ctnext"
-version = "0.43.0"
+version = "0.44.0"
 edition = "2024"
 license = "MIT"
 
@@ -27,6 +27,8 @@ undocumented_unsafe_blocks = "deny"
 
 [dependencies]
 base64 = "0.23.1"
+# the HTTPS of macOS itself, as the plug-ins use it (for the look for a new version)
+ctnext-plugin-kit = { path = "plugin-kit" }
 block2 = "0.6"
 dirs = "7.0.0"
 eframe = "0.37.0"

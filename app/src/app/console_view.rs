@@ -467,7 +467,7 @@ impl CtnextApp {
             Control::Square(i) => p.square.get(i as usize)?.action.clone(),
             _ => return None,
         };
-        is_navigation(&a).then_some(a)
+        navigation_in(&a)
     }
 
     /// Nothing set on it: no name, no picture, no action (also no Fn action).
@@ -608,6 +608,16 @@ impl CtnextApp {
 }
 
 /// Going to a page, a profile or back: safe to do from the drawing (nothing reaches the Mac).
+/// Where an action goes on the console, for a double-click: the action itself, or the
+/// last place a macro goes (a Lightroom workspace button switches Lightroom's module,
+/// then goes to its page: only the page). None when it goes nowhere.
+pub(super) fn navigation_in(a: &Action) -> Option<Action> {
+    match a {
+        Action::Sequence { steps } => steps.iter().rev().find(|s| is_navigation(s)).cloned(),
+        a => is_navigation(a).then(|| a.clone()),
+    }
+}
+
 pub(super) fn is_navigation(a: &Action) -> bool {
     matches!(
         a,
@@ -638,6 +648,11 @@ mod tests {
         assert!(is_navigation(&Action::GotoProfile { name: "Foto".into() }));
         assert!(!is_navigation(&Action::Shortcut { keys: "cmd+q".into() }));
         assert!(!is_navigation(&Action::Text { text: "x".into() }));
+        // a workspace button of an imported Lightroom profile: its page, not Lightroom
+        let workspace = Action::Sequence { steps: vec![Action::Lightroom { parameter: "LibraryGrid".into(), direction: 0 }, Action::GotoPage { page: 5 }] };
+        assert_eq!(navigation_in(&workspace), Some(Action::GotoPage { page: 5 }));
+        let keys = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+q".into() }] };
+        assert_eq!(navigation_in(&keys), None);
     }
 
     /// A button with only an Fn action is in use: dragging onto it asks first.

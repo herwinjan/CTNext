@@ -1360,5 +1360,22 @@
  "Gain: blue": "Gain: blauw",
  "Offset: red": "Offset: rood",
  "Offset: green": "Offset: groen",
- "Offset: blue": "Offset: blauw"
+ "Offset: blue": "Offset: blauw",
+ "New versions:": "Nieuwe versies:",
+ "Look for a new version of CTnext once a day": "Eén keer per dag kijken of er een nieuwe versie van CTnext is",
+ "Asks GitHub for the number of the newest version. Nothing about you or your settings is sent, and nothing is installed.": "Vraagt aan GitHub wat het nummer van de nieuwste versie is. Er gaat niets over jou of je instellingen mee, en er wordt niets geïnstalleerd.",
+ "Version {p0} of CTnext is available": "Versie {p0} van CTnext is beschikbaar",
+ "Version {p0} is available…": "Versie {p0} is beschikbaar…",
+ "Opens the page to download it from": "Opent de pagina waar je hem kunt downloaden",
+ "Try works only with that app in front: press the control on the console.": "Probeer werkt alleen als die app vooraan staat: druk op de knop op de console.",
+ "the file is larger than {p0} MB": "het bestand is groter dan {p0} MB",
+ "AI agent: too many or too long actions that start something to show in one question; refused": "AI-agent: te veel of te lange acties die iets starten om in één vraag te tonen; geweigerd",
+ "Not all of them fit in this window, so they cannot be taken over here. Take the rest without them, and set the ones you want yourself.": "Ze passen niet allemaal in dit venster, dus ze kunnen hier niet worden overgenomen. Neem de rest zonder ze over, en stel de acties die je wilt zelf in.",
+ "At most {p0} wheel pages.": "Hooguit {p0} wielpagina's.",
+ "Not exported: {why}": "Niet geëxporteerd: {why}",
+ "At most {p0} pages": "Hooguit {p0} pagina's",
+ "too short or on the rim, taken for one the console made up": "te kort of op de rand, gezien als een aanraking die de console zelf verzon",
+ "the wheel turned meanwhile": "het wiel draaide intussen",
+ "held too long": "te lang vastgehouden",
+ "Wheel screen touch not taken as a tap ({why}): {sx},{sy}, {p0} ms": "Aanraking van het wielscherm niet als tik geteld ({why}): {sx},{sy}, {p0} ms"
 }

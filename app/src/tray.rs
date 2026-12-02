@@ -29,7 +29,10 @@ pub struct Tray {
     status: MenuItem,
     profile: MenuItem,
     keep_logi: CheckMenuItem,
+    version: MenuItem,
     last: (String, String),
+    /// The newer version the menu names now.
+    newer: Option<String>,
 }
 
 impl Tray {
@@ -47,6 +50,8 @@ impl Tray {
         let quit = MenuItem::new(t!("Quit CTnext"), true, None);
         let stop_macros = MenuItem::new(t!("Stop all macros"), true, None);
         let keep_logi = CheckMenuItem::new(t!("Keep Logi Plugin Service closed"), true, false, None);
+        // this version, in grey; when a newer one is out: that one, to click on
+        let version = MenuItem::new(format!("CTnext {}", env!("CARGO_PKG_VERSION")), false, None);
         menu.append_items(&[
             &open,
             &settings,
@@ -57,12 +62,14 @@ impl Tray {
             &stop_macros,
             &keep_logi,
             &PredefinedMenuItem::separator(),
+            &version,
             &quit,
         ])
         .ok()?;
         let (open_id, settings_id, quit_id) = (open.id().clone(), settings.id().clone(), quit.id().clone());
         let stop_id = stop_macros.id().clone();
         let logi_id = keep_logi.id().clone();
+        let version_id = version.id().clone();
         MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
             if e.id == open_id {
                 flags.show.store(true, Ordering::SeqCst);
@@ -74,6 +81,8 @@ impl Tray {
             } else if e.id == logi_id {
                 flags.keep_logi.store(true, Ordering::SeqCst);
                 ctx.request_repaint();
+            } else if e.id == version_id {
+                crate::update::open_page();
             } else if e.id == stop_id {
                 flags.stop_macros.store(true, Ordering::SeqCst);
                 ctx.request_repaint();
@@ -94,10 +103,18 @@ impl Tray {
             .build()
             .ok()?;
         name_for_menu_bar_tools(&tray);
-        Some(Tray { _icon: tray, status, profile, keep_logi, last: (String::new(), String::new()) })
+        Some(Tray { _icon: tray, status, profile, keep_logi, version, last: (String::new(), String::new()), newer: None })
     }
 
-    pub fn update(&mut self, status: &str, profile: &str, keep_logi: bool) {
+    pub fn update(&mut self, status: &str, profile: &str, keep_logi: bool, newer: Option<&str>) {
+        if self.newer.as_deref() != newer {
+            match newer {
+                Some(v) => self.version.set_text(t!("Version {p0} is available…", p0 = v)),
+                None => self.version.set_text(format!("CTnext {}", env!("CARGO_PKG_VERSION"))),
+            }
+            self.version.set_enabled(newer.is_some());
+            self.newer = newer.map(str::to_string);
+        }
         if self.keep_logi.is_checked() != keep_logi {
             self.keep_logi.set_checked(keep_logi);
         }

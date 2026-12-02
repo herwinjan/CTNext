@@ -78,6 +78,13 @@ Settings → Privacy & Security → Accessibility**. After installing a new vers
 have to remove CTnext from that list and add it again; CTnext tells you when macOS does
 not let it send keys.
 
+### New versions
+
+Once a day CTnext asks GitHub for the number of the newest version, and tells you in its
+window and in its menu when there is a newer one, with the way to this page. Nothing
+about you or your settings is sent, and nothing is installed for you. Switch it off in
+**Settings → General** if you would rather look yourself.
+
 ## Setting up Lightroom Classic
 
 CTnext talks to Lightroom Classic through a small plug-in of its own. You do not have to

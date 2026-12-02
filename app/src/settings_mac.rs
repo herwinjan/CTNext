@@ -36,6 +36,7 @@ pub struct Model {
     pub vibrate: bool,
     pub show_hints: bool,
     pub letter_tiles: bool,
+    pub check_updates: bool,
     /// The chosen language ("" = the one of macOS).
     pub language: String,
     /// AI agents may set up the console.
@@ -94,6 +95,7 @@ mod tag {
     pub const RESTART: isize = 31;
     pub const AGENTS: isize = 32;
     pub const CONSOLE: isize = 33;
+    pub const UPDATES: isize = 34;
 }
 
 pub struct Ivars {
@@ -135,6 +137,7 @@ define_class!(
                     tag::VIBRATE => m.vibrate = on(),
                     tag::HINTS => m.show_hints = on(),
                     tag::TILES => m.letter_tiles = on(),
+                    tag::UPDATES => m.check_updates = on(),
                     tag::AGENTS => m.agent_access = on(),
                     tag::LANGUAGE => {
                         let i = crate::controls_mac::chosen(sender);
@@ -333,6 +336,12 @@ impl NativeSettings {
                 vec![empty(mtm), check(t!("Only while a CTnext window is open"), tag::DOCK_ONLY, m.dock_settings_only).as_view()],
                 vec![empty(mtm), check(t!("Advanced view"), tag::ADVANCED, m.advanced).as_view()],
                 vec![empty(mtm), note(t!("Shows the port choice and the event log in the main window.")).as_view()],
+                vec![label(t!("New versions:")).as_view(), check(t!("Look for a new version of CTnext once a day"), tag::UPDATES, m.check_updates).as_view()],
+                vec![
+                    empty(mtm),
+                    note(t!("Asks GitHub for the number of the newest version. Nothing about you or your settings is sent, and nothing is installed."))
+                        .as_view(),
+                ],
                 vec![label(t!("Profiles:")).as_view(), check(t!("Switch along with the active app"), tag::FOLLOW, m.follow).as_view()],
                 vec![empty(mtm), check(t!("Ignore helper apps that pop up briefly"), tag::IGNORE, m.ignore_helpers).as_view()],
                 vec![empty(mtm), helpers.as_view()],
@@ -565,6 +574,7 @@ impl NativeSettings {
                 tag::VIBRATE => m.vibrate,
                 tag::HINTS => m.show_hints,
                 tag::TILES => m.letter_tiles,
+                tag::UPDATES => m.check_updates,
                 tag::AGENTS => m.agent_access,
                 _ => continue,
             };

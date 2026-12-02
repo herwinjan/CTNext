@@ -20,7 +20,9 @@ struct Entry {
 struct Source {
     mode: String,
     name: String,
-    raw: Value,
+    /// (shared: a part is looked up again for every command and macro step that names it,
+    /// and copying a big one each time would let a made-up profile eat time and memory)
+    raw: std::sync::Arc<Value>,
 }
 
 type Parts = std::sync::Arc<Vec<(String, Source)>>;
@@ -33,7 +35,7 @@ pub fn original_path() -> std::path::PathBuf {
 }
 
 fn parts_of(original: &crate::lp5::Original) -> Vec<(String, Source)> {
-    original.parts.iter().map(|p| (p.kind.clone(), Source { mode: p.mode.clone(), name: p.name.clone(), raw: p.raw.clone() })).collect()
+    original.parts.iter().map(|p| (p.kind.clone(), Source { mode: p.mode.clone(), name: p.name.clone(), raw: std::sync::Arc::new(p.raw.clone()) })).collect()
 }
 
 /// The imported original as stored (also the format of earlier versions).
@@ -97,6 +99,12 @@ pub fn set_original(original: &crate::lp5::Original) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     *SOURCE.write().unwrap_or_else(|p| p.into_inner()) = Some(std::sync::Arc::new(parts_of(original)));
     Ok(())
+}
+
+/// The first part of `kind` that `pick` takes, without copying the others (looked up for
+/// every step of a macro: a profile with many parts must not make that slow).
+fn find_source(kind: &str, pick: impl Fn(&Source) -> bool) -> Option<Source> {
+    all_parts().iter().find(|(k, s)| k == kind && pick(s)).map(|(_, s)| s.clone())
 }
 
 fn sources(kind: &str) -> Vec<Source> {
@@ -211,7 +219,20 @@ fn with_argument(id: &str) -> Option<String> {
     None
 }
 
+/// How deep macros may call macros, and how many steps of macros one command may work
+/// out in all. A profile file can come from anyone: a macro that calls itself (or two
+/// that call each other) would otherwise be followed for ever, and the import with it
+/// (also at every start, as the original is kept and read again).
+const MACRO_DEPTH: usize = 8;
+const MACRO_WORK: usize = 2000;
+
+/// What CTnext makes of one command of the original.
 fn command(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Source], first: usize) -> Action {
+    command_in(raw, direction, touches, knobs, first, 0, &std::cell::Cell::new(MACRO_WORK))
+}
+
+/// `command` inside `depth` macros, with `work` macro steps left to work out.
+fn command_in(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Source], first: usize, depth: usize, work: &std::cell::Cell<usize>) -> Action {
     if raw.is_empty() || raw == "$@Generic___@None" {
         return Action::None;
     }
@@ -389,9 +410,7 @@ fn command(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Sourc
     if direction.is_none() {
         // own keyboard actions ("Eigen actie") and macros of the original profile
         if let Some(id) = raw.strip_prefix("$@Generic___@ProfileAction___")
-            && let Some(spec) = sources("Eigen actie")
-                .iter()
-                .find(|s| string(&s.raw, "name").ends_with(id))
+            && let Some(spec) = find_source("Eigen actie", |s| string(&s.raw, "name").ends_with(id))
                 .and_then(|s| s.raw["actionParameters"]["parameters"]["keyboardKey"].as_str().map(str::to_string))
         {
             if let Some(keys) = keyboard_key(&spec) {
@@ -402,9 +421,9 @@ fn command(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Sourc
             }
         }
         if let Some(id) = raw.strip_prefix("$@Generic___@Macro___")
-            && let Some(m) = sources("Macro").into_iter().find(|s| string(&s.raw, "name") == id)
+            && let Some(m) = find_source("Macro", |s| string(&s.raw, "name") == id)
         {
-            return macro_steps(&m.raw, touches, knobs, first);
+            return macro_steps(&m.raw, touches, knobs, first, depth, work);
         }
         if let Some(ms) = raw.strip_prefix("$@Generic___@Sleep___").and_then(|ms| ms.parse().ok()) {
             return Action::Wait { ms };
@@ -464,21 +483,30 @@ pub(crate) fn lone_modifier(spec: &str) -> Option<&'static str> {
     }
 }
 
-/// A macro of the original profile as "Meerdere acties".
-fn macro_steps(raw: &Value, touches: &[Source], knobs: &[Source], first: usize) -> Action {
-    let inline = raw["actionEditorCommands"].as_array().cloned().unwrap_or_default();
-    let steps = raw["actions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|a| a.as_str())
-        .map(|a| {
-            if let Some(keys) = inline.iter().find(|c| string(c, "name") == a).and_then(|c| keyboard_key(c["actionParameters"]["keyboardKey"].as_str()?)) {
-                return Action::Shortcut { keys };
-            }
-            command(a, None, touches, knobs, first)
-        })
-        .collect();
+/// A macro of the original profile as "Meerdere acties" (`depth` macros deep; see `MACRO_WORK`).
+fn macro_steps(raw: &Value, touches: &[Source], knobs: &[Source], first: usize, depth: usize, work: &std::cell::Cell<usize>) -> Action {
+    if depth >= MACRO_DEPTH {
+        return Action::Unavailable { command: string(raw, "name").chars().take(200).collect() };
+    }
+    // (only so many of its own keys are looked through: each step searches them)
+    let inline: &[Value] = raw["actionEditorCommands"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let inline = &inline[..inline.len().min(MACRO_WORK)];
+    let mut steps = Vec::new();
+    for a in raw["actions"].as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
+        // Past the work allowed the macro is not followed further: one step that does
+        // nothing stands for the rest, so a macro of a million steps costs no more than
+        // one of a few thousand. Every step counts, also one with a key of its own.
+        if work.get() == 0 {
+            steps.push(Action::Unavailable { command: a.chars().take(200).collect() });
+            break;
+        }
+        work.set(work.get() - 1);
+        if let Some(keys) = inline.iter().find(|c| string(c, "name") == a).and_then(|c| keyboard_key(c["actionParameters"]["keyboardKey"].as_str()?)) {
+            steps.push(Action::Shortcut { keys });
+            continue;
+        }
+        steps.push(command_in(a, None, touches, knobs, first, depth + 1, work));
+    }
     Action::Sequence { steps }
 }
 
@@ -631,10 +659,12 @@ fn imported_wheel_pages(first: usize) -> Vec<crate::config::WheelPage> {
 /// the original left empty, and the two Fn buttons, stay as they are.
 fn import_fixed_buttons(profile: &mut Profile) -> bool {
     if profile.fixed_imported {
-        return import_hold_keys(profile);
+        let held = import_hold_keys(profile);
+        return import_workspace_modules(profile) | held;
     }
     profile.fixed_imported = true;
     profile.hold_keys_imported = true;
+    profile.workspace_modules_imported = true;
     let fixed = sources("Vaste knoppen");
     let (Some(round), Some(square)) = (fixed.iter().find(|s| s.name.starts_with("Ronde")), fixed.iter().find(|s| s.name.starts_with("Vierkante"))) else {
         return true;
@@ -649,14 +679,8 @@ fn import_fixed_buttons(profile: &mut Profile) -> bool {
     let first = profile.lightroom_page;
     let pages: Vec<String> = profile.pages.iter().map(|p| p.name.clone()).collect();
     let resolve = |raw: &str| -> Option<(Action, String)> {
-        if let Some(rest) = raw.strip_prefix("$@Generic___@ChangeWorkspace___") {
-            // a workspace: its first key page
-            let id = rest.rsplit('|').next()?;
-            let ws = workspaces.iter().find(|w| string(&w.raw, "name") == id)?;
-            let touch_id = ws.raw["touchPageNames"][0].as_str()?;
-            let src = touches.iter().find(|t| string(&t.raw, "name") == touch_id)?;
-            let page = pages.iter().position(|p| *p == format!("{} · {}", src.mode, src.name))?;
-            return Some((Action::GotoPage { page }, ws.name.clone()));
+        if let Some(found) = workspace(raw, &workspaces, &touches, &pages) {
+            return Some(found);
         }
         let a = command(raw, None, &touches, &knobs, first);
         let label = title(raw).replace("\\n", " ");
@@ -665,8 +689,7 @@ fn import_fixed_buttons(profile: &mut Profile) -> bool {
         (!matches!(a, Action::None | Action::Unavailable { .. })).then_some((a, label))
     };
     let controls = |src: &Source| src.raw["controls"].as_array().cloned().unwrap_or_default();
-    // the original counts the square buttons per block, column by column
-    const SQUARE: [usize; 12] = [0, 2, 4, 1, 3, 5, 6, 8, 10, 7, 9, 11];
+    const SQUARE: [usize; 12] = SQUARE_ORDER;
     let mut targets: Vec<(&mut crate::config::KeyBinding, Value, bool)> = Vec::new();
     let (round_keys, square_keys) = (&mut profile.round, &mut profile.square);
     for (k, c) in round_keys.iter_mut().zip(controls(round)) {
@@ -696,6 +719,62 @@ fn import_fixed_buttons(profile: &mut Profile) -> bool {
     }
     true
 }
+
+/// A workspace of the original ("$@Generic___@ChangeWorkspace___library|id"): Lightroom's
+/// module it belongs to, then its first key page. Its name goes with it.
+fn workspace(raw: &str, workspaces: &[Source], touches: &[Source], pages: &[String]) -> Option<(Action, String)> {
+    let rest = raw.strip_prefix("$@Generic___@ChangeWorkspace___")?;
+    let (mode, id) = rest.split_once('|')?;
+    let ws = workspaces.iter().find(|w| string(&w.raw, "name") == id)?;
+    let touch_id = ws.raw["touchPageNames"][0].as_str()?;
+    let src = touches.iter().find(|t| string(&t.raw, "name") == touch_id)?;
+    let page = Action::GotoPage { page: pages.iter().position(|p| *p == format!("{} · {}", src.mode, src.name))? };
+    // the original also switched Lightroom to the workspace's module (as its ChangeMode)
+    let module = match mode {
+        "library" => "LibraryGrid",
+        "loupe" => "ModuleDevelop",
+        _ => return Some((page, ws.name.clone())),
+    };
+    let steps = vec![Action::Lightroom { parameter: module.into(), direction: 0 }, page];
+    Some((Action::Sequence { steps }, ws.name.clone()))
+}
+
+/// Fixed buttons taken over before they switched Lightroom's module as well: a button
+/// that still only goes to the workspace's page now also switches the module.
+fn import_workspace_modules(profile: &mut Profile) -> bool {
+    if profile.workspace_modules_imported {
+        return false;
+    }
+    profile.workspace_modules_imported = true;
+    let fixed = sources("Vaste knoppen");
+    let (touches, workspaces) = (sources("Schermtoetsen"), sources("Werkruimten"));
+    let pages: Vec<String> = profile.pages.iter().map(|p| p.name.clone()).collect();
+    let controls = |prefix: &str| -> Vec<Value> {
+        fixed.iter().find(|s| s.name.starts_with(prefix)).and_then(|s| s.raw["controls"].as_array().cloned()).unwrap_or_default()
+    };
+    let mut keys: Vec<(&mut crate::config::KeyBinding, Value)> = profile.round.iter_mut().zip(controls("Ronde")).collect();
+    let mut by_index: Vec<Option<&mut crate::config::KeyBinding>> = profile.square.iter_mut().map(Some).collect();
+    for (n, c) in controls("Vierkante").into_iter().enumerate().take(12) {
+        if let Some(k) = by_index[SQUARE_ORDER[n]].take() {
+            keys.push((k, c));
+        }
+    }
+    for (k, c) in keys {
+        for (field, mine) in [("pressAction", &mut k.action), ("fnPressAction", &mut k.fn_action)] {
+            let Some((new, _)) = workspace(string(&c, field), &workspaces, &touches, &pages) else { continue };
+            // (only where the button still does what was taken over: your own choice stays)
+            if let Action::Sequence { steps } = &new
+                && steps.last() == Some(mine)
+            {
+                *mine = new;
+            }
+        }
+    }
+    true
+}
+
+/// The original counts the square buttons per block, column by column.
+const SQUARE_ORDER: [usize; 12] = [0, 2, 4, 1, 3, 5, 6, 8, 10, 7, 9, 11];
 
 /// Fixed buttons taken over before "Toets vasthouden" existed: the original's
 /// held modifier (round button 4: Alt), where the button still does what it did
@@ -1243,9 +1322,38 @@ mod fixed_import {
         }
         assert_eq!(p.square[5].action, Action::MacFn);
         assert_eq!(p.square[10].action, Action::MacFn);
-        assert!(matches!(p.round[0].action, Action::GotoPage { .. }));
+        // a workspace of the original's Library: Lightroom goes to the Library, and the
+        // console to the workspace's page
+        assert!(
+            matches!(&p.round[0].action, Action::Sequence { steps } if matches!(steps.as_slice(), [Action::Lightroom { parameter, .. }, Action::GotoPage { .. }] if parameter == "LibraryGrid")),
+            "{:?}",
+            p.round[0].action
+        );
         assert_ne!(p.square[2].fn_action, Action::None);
         assert_eq!(p.round[3].action, Action::HoldKey { key: "alt".into() });
+    }
+
+    /// A profile whose fixed buttons were taken over when a workspace was only its page:
+    /// such a button now also switches Lightroom's module, one you changed stays.
+    #[test]
+    fn workspace_buttons_taken_over_earlier_also_switch_the_module() {
+        let mut p = Profile::general();
+        p.app = "Lightroom Classic".into();
+        crate::lightroom::prepare(&mut p);
+        let Action::Sequence { steps } = p.round[0].action.clone() else { panic!("{:?}", p.round[0].action) };
+        let Action::Sequence { steps: fn_steps } = p.round[0].fn_action.clone() else { panic!("{:?}", p.round[0].fn_action) };
+        // as an earlier version left it; the Fn action changed by hand
+        p.round[0].action = steps[1].clone();
+        p.round[0].fn_action = Action::Shortcut { keys: "cmd+k".into() };
+        p.workspace_modules_imported = false;
+        crate::lightroom::prepare(&mut p);
+        assert_eq!(p.round[0].action, Action::Sequence { steps });
+        assert_eq!(p.round[0].fn_action, Action::Shortcut { keys: "cmd+k".into() });
+        assert_ne!(p.round[0].fn_action, Action::Sequence { steps: fn_steps });
+        // once: going back to only the page later is kept
+        p.round[0].action = Action::GotoPage { page: 1 };
+        crate::lightroom::prepare(&mut p);
+        assert_eq!(p.round[0].action, Action::GotoPage { page: 1 });
     }
 }
 
@@ -1261,5 +1369,67 @@ mod keyboard {
         assert_eq!(k("ControlOrCommand+AltOrOption+Shift+Comma___1043___x___").as_deref(), Some("cmd+alt+shift+,"));
         // a lone modifier can't be a shortcut
         assert_eq!(k("AltOrOption+None___1043___Opt___"), None);
+    }
+}
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    /// (the tests below each add parts to the one imported profile: one at a time, or
+    /// one could put back the parts without the other's)
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A macro that calls itself, and two that call each other, are followed only so
+    /// far: the import ends (rule 18), and the steps it did not follow do nothing.
+    #[test]
+    fn a_macro_that_calls_itself_ends() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+        // the made-up profile, with three macros added that loop (names of their own:
+        // the other tests do not look them up)
+        let mut parts: Vec<(String, Source)> = all_parts().iter().cloned().collect();
+        let looping = |name: &str, calls: &[&str]| {
+            let actions: Vec<String> = calls.iter().map(|c| format!("$@Generic___@Macro___{c}")).collect();
+            (
+                "Macro".to_string(),
+                Source { mode: String::new(), name: name.into(), raw: std::sync::Arc::new(serde_json::json!({ "name": name, "actions": actions })) },
+            )
+        };
+        parts.push(looping("loop-self", &["loop-self"]));
+        parts.push(looping("loop-a", &["loop-b", "loop-b"]));
+        parts.push(looping("loop-b", &["loop-a", "loop-a"]));
+        *SOURCE.write().unwrap_or_else(|p| p.into_inner()) = Some(std::sync::Arc::new(parts));
+        crate::util::hostile::must_finish("lrc macro", || {
+            for name in ["loop-self", "loop-a"] {
+                let a = command(&format!("$@Generic___@Macro___{name}"), None, &[], &[], 0);
+                assert!(matches!(a, Action::Sequence { .. }), "{a:?}");
+                // somewhere down, a step is left doing nothing
+                assert!(format!("{a:?}").contains("Unavailable"));
+            }
+        });
+    }
+
+    /// A made-up profile with one huge macro that calls itself at every step: the
+    /// import does only so much work for it, and what it makes stays small.
+    #[test]
+    fn a_huge_macro_makes_no_more_than_a_small_one() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+        fn count(a: &Action) -> usize {
+            match a {
+                Action::Sequence { steps } => 1 + steps.iter().map(count).sum::<usize>(),
+                _ => 1,
+            }
+        }
+        let mut parts: Vec<(String, Source)> = all_parts().iter().cloned().collect();
+        let steps: Vec<String> = (0..200_000).map(|_| "$@Generic___@Macro___huge".to_string()).collect();
+        let raw = serde_json::json!({ "name": "huge", "actions": steps });
+        parts.push(("Macro".into(), Source { mode: String::new(), name: "huge".into(), raw: std::sync::Arc::new(raw) }));
+        *SOURCE.write().unwrap_or_else(|p| p.into_inner()) = Some(std::sync::Arc::new(parts));
+        crate::util::hostile::must_finish("lrc huge macro", || {
+            let a = command("$@Generic___@Macro___huge", None, &[], &[], 0);
+            assert!(matches!(a, Action::Sequence { .. }), "{a:?}");
+            // (a few steps more than the work allowed: one stand-in per macro cut short)
+            assert!(count(&a) < 3 * MACRO_WORK, "{}", count(&a));
+        });
     }
 }

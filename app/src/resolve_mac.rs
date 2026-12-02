@@ -45,10 +45,11 @@ fn front_resolve() -> Option<i32> {
 }
 
 /// Where the numbers of the primaries are now (see `PLACES`). None when the Color page
-/// does not show them.
-fn places(pid: i32) -> Option<Shown> {
+/// does not show them. `again`: looked up afresh, not taken from what was kept.
+fn places(pid: i32, again: bool) -> Option<Shown> {
     let mut kept = PLACES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, of, shown)) = kept.as_ref()
+        && !again
         && *of == pid
         && at.elapsed() < TRUSTED
     {
@@ -88,7 +89,11 @@ pub fn adjust(control: &str, step: i32) -> Result<(), String> {
     if !crate::actions::has_input_permission() {
         return said_now(t!("CTnext needs the Accessibility permission to turn DaVinci Resolve's colour controls").into());
     }
-    let Some((frames, names)) = places(pid) else {
+    // What was looked up is used only while the same control goes on turning. A new
+    // grip or a reset looks again: Resolve's layout may have changed since, and the
+    // click would land where the control was.
+    let turning = DRAG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|d| d.control == index);
+    let Some((frames, names)) = places(pid, step == 0 || !turning) else {
         return said_now(t!("Show the Color page of DaVinci Resolve with its colour wheels (Primaries) first").into());
     };
     let Some([x, y, w, h]) = frames.get(index).copied().filter(|[_, _, w, h]| *w > 0.0 && *h > 0.0) else { return Ok(()) };
