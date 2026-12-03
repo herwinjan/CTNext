@@ -456,6 +456,53 @@ impl Profile {
         self.knob_defaults = std::mem::take(&mut self.knob_defaults).into_iter().map(|(k, v)| (k, if v >= index { v.saturating_sub(1) } else { v })).collect();
     }
 
+    /// Gives the knobs pages of their own: one per key page, a copy of that page with
+    /// its knobs, so every key page starts with the knobs it had and every button that
+    /// went to a knob page goes to the same knobs. False when they have them already.
+    pub fn separate_knob_pages(&mut self) -> bool {
+        if !self.knob_pages.is_empty() {
+            return false;
+        }
+        // (knob page i is key page i, as it was: knob_defaults and links stay valid)
+        self.knob_pages = self.pages.clone();
+        // (a knob page's keys are never shown or pressed: no second copy of every action)
+        for page in &mut self.knob_pages {
+            page.keys = Page::empty("", [0, 0, 0]).keys;
+        }
+        true
+    }
+
+    /// Puts the knobs back with the key pages: every key page takes the knobs of the
+    /// knob page it starts with now; a button that went to a knob page goes to the
+    /// first key page that started with it, or does nothing when none did (that knob
+    /// page is gone). False when the knobs were with the key pages already.
+    pub fn join_knob_pages(&mut self) -> bool {
+        if self.knob_pages.is_empty() {
+            return false;
+        }
+        let starts: Vec<usize> = (0..self.pages.len()).map(|p| self.default_knobs(p)).collect();
+        for (page, &k) in self.pages.iter_mut().zip(&starts) {
+            if let Some(from) = self.knob_pages.get(k) {
+                page.knobs = from.knobs.clone();
+                // (a knob's plug-in action reads its page's settings: keep those it had)
+                for (plugin, settings) in &from.plugins {
+                    page.plugins.entry(plugin.clone()).or_insert_with(|| settings.clone());
+                }
+            }
+        }
+        self.for_each_action_mut(&mut |a| {
+            if let Action::GotoKnobPage { page } = a {
+                match starts.iter().position(|k| k == page) {
+                    Some(p) => *page = p,
+                    None => *a = Action::None,
+                }
+            }
+        });
+        self.knob_pages.clear();
+        self.knob_defaults.clear();
+        true
+    }
+
     pub fn knob_pages(&self) -> &[Page] {
         if self.knob_pages.is_empty() { &self.pages } else { &self.knob_pages }
     }

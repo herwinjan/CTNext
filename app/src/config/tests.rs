@@ -140,6 +140,49 @@ fn the_last_knob_page_and_shared_knobs_are_left_alone() {
 }
 
 #[test]
+fn giving_the_knobs_own_pages_keeps_every_key_pages_knobs_and_buttons() {
+    let mut p = Profile::general();
+    p.knob_pages.clear();
+    p.knob_defaults.clear();
+    for (i, page) in p.pages.iter_mut().enumerate() {
+        page.knobs[0].label = format!("knob of page {i}");
+    }
+    p.pages[0].keys[0].action = Action::GotoKnobPage { page: 1 };
+    let knobs_of = |p: &Profile, i: usize| p.knob_pages()[p.default_knobs(i)].knobs[0].label.clone();
+    let before: Vec<String> = (0..p.pages.len()).map(|i| knobs_of(&p, i)).collect();
+    let target = p.knob_pages()[1].knobs[0].label.clone();
+    assert!(p.separate_knob_pages());
+    assert!(!p.knob_pages.is_empty());
+    assert_eq!((0..p.pages.len()).map(|i| knobs_of(&p, i)).collect::<Vec<_>>(), before);
+    let Action::GotoKnobPage { page } = p.pages[0].keys[0].action else { panic!("the button lost its knob page") };
+    assert_eq!(p.knob_pages()[page].knobs[0].label, target);
+    // from now on a new key page brings no knob page of its own
+    let n = p.knob_pages.len();
+    p.insert_page(0, Page::empty("new", [0, 0, 0]));
+    assert_eq!(p.knob_pages.len(), n);
+    assert!(!p.separate_knob_pages());
+}
+
+#[test]
+fn putting_the_knobs_back_gives_every_key_page_the_knobs_it_started_with() {
+    let mut p = with_own_knob_pages();
+    for (i, page) in p.knob_pages.iter_mut().enumerate() {
+        page.knobs[0].label = format!("k{i}");
+    }
+    let before: Vec<String> = (0..p.pages.len()).map(|i| p.knob_pages()[p.default_knobs(i)].knobs[0].label.clone()).collect();
+    assert!(p.join_knob_pages());
+    assert!(p.knob_pages.is_empty());
+    assert_eq!(p.pages.iter().map(|pg| pg.knobs[0].label.clone()).collect::<Vec<_>>(), before);
+    assert_eq!((0..p.pages.len()).map(|i| p.knob_pages()[p.default_knobs(i)].knobs[0].label.clone()).collect::<Vec<_>>(), before);
+    // the button to k2 goes to the key page that started with it; k0 was no key page's
+    // start, so the button to it does nothing now
+    assert_eq!(p.knob_pages()[0].knobs[0].label, "k2");
+    assert_eq!(p.pages[0].keys[0].action, Action::GotoKnobPage { page: 0 });
+    assert_eq!(p.pages[0].keys[1].action, Action::Sequence { steps: vec![Action::None] });
+    assert!(!p.join_knob_pages());
+}
+
+#[test]
 fn renaming_a_workspace_renames_it_on_key_knob_and_wheel_pages() {
     let mut p = with_own_knob_pages();
     p.pages[0].group = "Edit".into();

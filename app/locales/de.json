@@ -1442,5 +1442,13 @@
  "This key shows it live: the plug-in keeps its value up to date on the key.": "Diese Taste zeigt es live: das Plug-in hält den Wert auf der Taste aktuell.",
  "A macro of {p0} steps. Unfold it to change them here: its steps take its place in this macro, which then does the same.": "Ein Makro mit {p0} Schritten. Klappe es auf, um sie hier zu ändern: seine Schritte kommen an seine Stelle in diesem Makro, das danach dasselbe tut.",
  "Unfold into this macro": "In dieses Makro aufklappen",
- "Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do.": "Ad-hoc-Entwicklung in der Bibliothek: das ändert jedes ausgewählte Foto, wie Lightrooms eigene Tasten."
+ "Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do.": "Ad-hoc-Entwicklung in der Bibliothek: das ändert jedes ausgewählte Foto, wie Lightrooms eigene Tasten.",
+ "With the key page": "Mit der Tastenseite",
+ "Own pages": "Eigene Seiten",
+ "Every key page brings its own six knobs; knob pages that no key page starts with are removed (⌘Z undoes it)": "Jede Tastenseite bringt ihre eigenen sechs Drehregler mit; Drehreglerseiten, mit denen keine Tastenseite beginnt, werden entfernt (⌘Z macht es rückgängig)",
+ "A Lightroom layout keeps its own knob pages": "Ein Lightroom-Layout behält seine eigenen Drehreglerseiten",
+ "The knobs have pages of their own, switched apart from the keys": "Die Drehregler haben eigene Seiten, getrennt von den Tasten umschaltbar",
+ "Automatic: {p0}": "Automatisch: {p0}",
+ "Use": "Übernehmen",
+ "Puts the automatic text in the field, to change it": "Setzt den automatischen Text ins Feld, um ihn zu ändern"
 }

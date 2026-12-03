@@ -1137,6 +1137,8 @@ impl Inspector {
                     && a.wheel == b.wheel
                     && a.standard == b.standard
                     && a.problem == b.problem
+                    // (sent when the typing is done, or by "Use": the field shows it)
+                    && a.hint == b.hint
             }
             (None, None) => true,
             _ => false,

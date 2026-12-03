@@ -20,6 +20,10 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - The steps are in the lines 0.44.1 to 0.44.34 below.
 - 0.45.2: in the drawing of the console, knobs and the round and square buttons can be
   dragged onto another one again, as the touch keys can (only those could).
+- 0.45.3: a profile made in CTnext can give its knobs pages of their own, switched apart
+  from the keys (as in an imported profile), and put them back with the key pages.
+- 0.45.4: the grey text in a knob's "Small text" field says it is automatic, and "Use"
+  puts it in the field for real, to change it from there.
 - 0.44.1: in a profile with its own knob pages (an imported one) you can add, copy,
   rename and delete knob pages, under KNOBS in the window's sidebar.
 - 0.44.2: a knob can have a small text of your own under its name, in place of what

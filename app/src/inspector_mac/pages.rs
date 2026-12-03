@@ -337,11 +337,19 @@ impl Inspector {
             if let Some(cell) = field.cell() {
                 cell.setSendsActionOnEndEditing(true);
             }
+            // the automatic text is shown grey while the field is empty; said to be
+            // automatic, since grey text looks typed but can't be edited (GitHub #5)
+            let automatic = automatic.replace('\n', "  ");
             if !automatic.is_empty() {
-                field.setPlaceholderString(Some(&ns(&automatic.replace('\n', "  "))));
+                field.setPlaceholderString(Some(&ns(&t!("Automatic: {p0}", p0 = automatic))));
             }
             field.widthAnchor().constraintEqualToConstant(220.0).setActive(true);
-            rows.push(vec![label(mtm, t!("Small text:")).v(), field.v()]);
+            // puts the automatic text in for real, to change from there (it then no
+            // longer follows the knob's actions); nothing to take with own text or none
+            let take = self.button(t!("Use"), Edit::Hint(automatic.clone()));
+            take.setEnabled(own.trim().is_empty() && !automatic.is_empty());
+            take.setToolTip(Some(&ns(t!("Puts the automatic text in the field, to change it"))));
+            rows.push(vec![label(mtm, t!("Small text:")).v(), hstack(mtm, &[field.v(), take.v()])]);
             tall.push(rows.len());
             rows.push(vec![
                 empty(mtm),

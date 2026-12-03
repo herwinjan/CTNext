@@ -1442,5 +1442,13 @@
  "This key shows it live: the plug-in keeps its value up to date on the key.": "Deze toets toont het live: de plug-in houdt de waarde op de toets bij.",
  "A macro of {p0} steps. Unfold it to change them here: its steps take its place in this macro, which then does the same.": "Een macro van {p0} stappen. Vouw hem uit om ze hier te veranderen: zijn stappen komen op zijn plek in deze macro, die daarna hetzelfde doet.",
  "Unfold into this macro": "Uitvouwen in deze macro",
- "Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do.": "Snel ontwikkelen in de Bibliotheek: dit verandert elke geselecteerde foto, net als de knoppen van Lightroom zelf."
+ "Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do.": "Snel ontwikkelen in de Bibliotheek: dit verandert elke geselecteerde foto, net als de knoppen van Lightroom zelf.",
+ "With the key page": "Bij de toetspagina",
+ "Own pages": "Eigen pagina's",
+ "Every key page brings its own six knobs; knob pages that no key page starts with are removed (⌘Z undoes it)": "Elke toetspagina brengt zijn eigen zes draaiknoppen mee; draaiknoppagina's waar geen toetspagina mee begint, verdwijnen (⌘Z maakt het ongedaan)",
+ "A Lightroom layout keeps its own knob pages": "Een Lightroom-indeling houdt zijn eigen draaiknoppagina's",
+ "The knobs have pages of their own, switched apart from the keys": "De draaiknoppen hebben eigen pagina's, los van de toetsen te wisselen",
+ "Automatic: {p0}": "Automatisch: {p0}",
+ "Use": "Overnemen",
+ "Puts the automatic text in the field, to change it": "Zet de automatische tekst in het vak, om hem aan te passen"
 }

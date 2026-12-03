@@ -551,16 +551,36 @@ impl CtnextApp {
 
     /// Which knob settings the knobs have now.
     fn knob_page_choice(&mut self, ui: &mut egui::Ui, now: f64) {
+        ui.add_space(10.0);
+        section(ui, t!("KNOBS"));
+        let separate = !self.prof().knob_pages.is_empty();
+        // (CTnext's Lightroom layouts are built around their knob pages: buttons and
+        // workspaces go to them, so putting them back with the key pages would break those)
+        let layout = self.prof().original_layout || self.prof().own_layout;
+        let mut choice = separate;
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!layout || !separate, |ui| {
+                ui.radio_value(&mut choice, false, t!("With the key page"))
+                    .on_hover_text(t!("Every key page brings its own six knobs; knob pages that no key page starts with are removed (⌘Z undoes it)"))
+                    .on_disabled_hover_text(t!("A Lightroom layout keeps its own knob pages"));
+            });
+            ui.radio_value(&mut choice, true, t!("Own pages")).on_hover_text(t!("The knobs have pages of their own, switched apart from the keys"));
+        });
+        if choice != separate {
+            let done = if choice { self.prof_mut().separate_knob_pages() } else { self.prof_mut().join_knob_pages() };
+            if done {
+                self.knob_renaming = None;
+                self.changed(now);
+                let page = if choice { self.prof().default_knobs(self.page) } else { self.page };
+                self.run_action(Action::GotoKnobPage { page }, now);
+            }
+        }
         if self.prof().knob_pages.is_empty() {
             // (no own knob pages: nothing to choose or add; said, not hidden)
-            ui.add_space(10.0);
-            section(ui, t!("KNOBS"));
             ui.label(
                 egui::RichText::new(t!("In this profile the knobs go with the key page: a new page brings its own.")).small().color(Color32::from_gray(120)),
             );
         } else {
-            ui.add_space(10.0);
-            section(ui, t!("KNOBS"));
             let mut bank = self.knob_bank();
             let before = bank;
             egui::ComboBox::from_id_salt("encoder-page-select").width(ui.available_width()).selected_text(&self.prof().knob_pages()[bank].name).show_ui(
