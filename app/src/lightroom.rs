@@ -787,7 +787,7 @@ pub fn show_plugin() -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
-    fn mask_add_and_subtract_need_bridge_7() {
+    fn a_command_is_sent_only_to_a_bridge_version_that_knows_it() {
         assert_eq!(needs("MaskAdd~brush"), 7);
         assert_eq!(needs("MaskSubtract~aiSelection/subject"), 7);
         assert_eq!(needs("Filter~rating=3"), 7);
@@ -887,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_older_running_bridges() {
+    fn an_older_running_bridge_is_recognised_and_nonsense_is_not() {
         assert_eq!(heartbeat_version("2|1795178451"), Some(2));
         assert_eq!(heartbeat_version("4|1795178451"), Some(4));
         assert_eq!(heartbeat_version("1|1795178451"), None);
@@ -935,7 +935,7 @@ mod tests {
 #[cfg(test)]
 mod export_presets {
     #[test]
-    fn titles_from_preset_files() {
+    fn a_presets_title_and_lightrooms_error_are_read_as_people_read_them() {
         let text = "s = {\n\tid = \"X\",\n\tinternalName = \"1-1\",\n\ttitle = \"1:1 (c) HJS\",\n\ttype = \"Export\",\n\tvalue = {\n\t\ttitle = \"Graphical Watermark\",\n";
         assert_eq!(super::template_title(text).as_deref(), Some("1:1 (c) HJS"));
         assert_eq!(super::argument_label("Export~presets/2800nowatermark").as_deref(), Some("Export: 2800nowatermark"));

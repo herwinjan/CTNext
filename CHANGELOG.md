@@ -18,6 +18,8 @@ A summary per version. Small fixes are grouped under the version they belong to.
   is locked or asleep; a knob can have a small text of its own.
 - A macro that types key by key or clicks is asked about first, as one that types text.
 - The steps are in the lines 0.44.1 to 0.44.34 below.
+- 0.45.2: in the drawing of the console, knobs and the round and square buttons can be
+  dragged onto another one again, as the touch keys can (only those could).
 - 0.44.1: in a profile with its own knob pages (an imported one) you can add, copy,
   rename and delete knob pages, under KNOBS in the window's sidebar.
 - 0.44.2: a knob can have a small text of your own under its name, in place of what

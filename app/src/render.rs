@@ -1220,7 +1220,7 @@ mod blocks {
     /// A bar at the very start (a song just begun, a volume of 1%) or at nothing: drawn
     /// (or not), never a crash.
     #[test]
-    fn tiny_bars_are_fine() {
+    fn a_bar_of_any_level_and_a_tiny_rounded_box_are_drawn_without_a_crash() {
         let r = Renderer::new();
         for level in [0.0, 0.001, 0.011, 0.05, 1.0, f32::NAN] {
             let mut c = Canvas::new(90, 90, [0, 0, 0]);

@@ -1,20 +1,30 @@
 use super::*;
 
-/// Folders whose fingerprint takes 2 seconds (slow storage).
-pub(super) static SLOW: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// A folder on slow storage: checking its files waits until the test lets it go
+/// (`gate`), then says whether it was let go (true) or gave up waiting (`done`).
+pub(super) struct Slow {
+    pub dir: PathBuf,
+    pub gate: mpsc::Receiver<()>,
+    pub done: mpsc::Sender<bool>,
+}
+pub(super) static SLOW: Mutex<Vec<Slow>> = Mutex::new(Vec::new());
 /// Plug-ins registered only a while after they started.
 pub(super) static LATE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Stand-in plug-ins, by folder: their program and arguments.
 pub(super) static STANDIN: Mutex<BTreeMap<PathBuf, (PathBuf, Vec<String>)>> = Mutex::new(BTreeMap::new());
 
+/// A plug-in started in a test: its host, what CTnext's log heard, its folder, and a
+/// signal for each thing the host told.
+type Talker = (&'static Host, Arc<Mutex<Vec<String>>>, PathBuf, mpsc::Receiver<()>);
+
 /// A stand-in plug-in (`echo`) that says `first` as soon as it starts, and
-/// is registered only a while later. Gives what CTnext's log heard.
-fn talker(name: &str, first: String) -> (&'static Host, Arc<Mutex<Vec<String>>>, PathBuf) {
+/// is registered only a while later.
+fn talker(name: &str, first: String) -> Talker {
     talker_with(name, |_| ("/bin/echo".into(), vec![first]))
 }
 
 /// The same with another stand-in program and its arguments (made with its folder).
-fn talker_with(name: &str, standin: impl FnOnce(&Path) -> (PathBuf, Vec<String>)) -> (&'static Host, Arc<Mutex<Vec<String>>>, PathBuf) {
+fn talker_with(name: &str, standin: impl FnOnce(&Path) -> (PathBuf, Vec<String>)) -> Talker {
     let d = temp(name).canonicalize().unwrap();
     LATE.lock().unwrap().push(d.clone());
     let program = standin(&d);
@@ -25,6 +35,7 @@ fn talker_with(name: &str, standin: impl FnOnce(&Path) -> (PathBuf, Vec<String>)
     p.starting = Some(1);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let h2 = heard.clone();
+    let (told, tell) = mpsc::channel();
     let h: &'static Host = Box::leak(Box::new(Host {
         state: Mutex::new(State {
             plugins: vec![p],
@@ -40,29 +51,32 @@ fn talker_with(name: &str, standin: impl FnOnce(&Path) -> (PathBuf, Vec<String>)
             if let Event::Log(t) = e {
                 h2.lock().unwrap().push(t)
             }
+            let _ = told.send(());
         }),
     }));
     launch(h, name.into(), 1, d.clone(), m, true, String::new());
-    (h, heard, d)
+    (h, heard, d, tell)
 }
 
-fn within(f: impl Fn() -> bool) -> bool {
-    let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until {
+/// Whether `f` comes true, looked at again each time the host tells something.
+fn once_told(tell: &mpsc::Receiver<()>, f: impl Fn() -> bool) -> bool {
+    loop {
         if f() {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        // (the limit only keeps a broken test from hanging; nothing is measured)
+        if tell.recv_timeout(Duration::from_secs(10)).is_err() {
+            return f();
+        }
     }
-    false
 }
 
 /// What a plug-in says right at its start is heard, also when CTnext registers it
 /// only after that.
 #[test]
 fn first_words_are_heard() {
-    let (h, heard, d) = talker("early", r#"{"type":"error","text":"said at once"}"#.into());
-    assert!(within(|| heard.lock().unwrap().iter().any(|t| t.contains("said at once"))), "lost: {:?}", h.lk().plugins[0].log);
+    let (h, heard, d, tell) = talker("early", r#"{"type":"error","text":"said at once"}"#.into());
+    assert!(once_told(&tell, || heard.lock().unwrap().iter().any(|t| t.contains("said at once"))), "lost: {:?}", h.lk().plugins[0].log);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -70,11 +84,11 @@ fn first_words_are_heard() {
 #[test]
 fn a_too_large_first_message_stops_it() {
     // (`cat` of a file in its folder: too long for an argument of `echo`)
-    let (h, _, d) = talker_with("toolarge", |d| {
+    let (h, _, d, tell) = talker_with("toolarge", |d| {
         std::fs::write(d.join("long"), "x".repeat(MAX_LINE + 10) + "\n").unwrap();
         ("/bin/cat".into(), vec![d.join("long").display().to_string()])
     });
-    assert!(within(|| h.lk().plugins[0].broken.as_deref().is_some_and(|b| b.contains("too large"))), "not stopped: {:?}", h.lk().plugins[0].log);
+    assert!(once_told(&tell, || h.lk().plugins[0].broken.as_deref().is_some_and(|b| b.contains("too large"))), "not stopped: {:?}", h.lk().plugins[0].log);
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -113,12 +127,16 @@ fn temp(name: &str) -> PathBuf {
 /// files is slow; what comes meanwhile waits, a few, and more are refused (said so).
 #[test]
 fn starting_does_not_wait() {
-    let d = temp("slow");
-    SLOW.lock().unwrap().push(d.clone());
+    let d = temp("slow").canonicalize().unwrap();
+    let (let_go, gate) = mpsc::channel();
+    let (done, checked) = mpsc::channel();
+    SLOW.lock().unwrap().push(Slow { dir: d.clone(), gate, done });
     let mut p = plugin("slow", &d, false);
-    let t = Instant::now();
     ensure_running(&mut p).unwrap();
-    assert!(t.elapsed() < Duration::from_millis(200), "waited {:?}", t.elapsed());
+    // the check of its files is let go only now: had starting waited for it, the check
+    // would have given up waiting before this
+    let _ = let_go.send(());
+    assert_eq!(checked.recv_timeout(Duration::from_secs(20)), Ok(true), "starting waited for the check of the files");
     assert!(p.starting.is_some());
     for i in 0..PENDING {
         send(&mut p, json!({ "type": "run", "n": i })).unwrap();
@@ -127,7 +145,6 @@ fn starting_does_not_wait() {
     // stopped meanwhile: the start is off, nothing waits
     stop(&mut p);
     assert!(p.starting.is_none() && p.pending.is_empty());
-    SLOW.lock().unwrap().clear();
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -224,7 +241,7 @@ fn manifest(json: &str) -> Result<Manifest, String> {
 }
 
 #[test]
-fn checks_what_a_plugin_says() {
+fn a_plugin_description_that_escapes_its_folder_or_asks_too_much_is_refused() {
     let ok = r#"{"id":"demo","name":"Demo","version":"1","program":"demo","protocol":1,"permissions":["network"],
         "actions":[{"id":"go","name":"Go","params":[{"id":"n","name":"N","type":"number"}]}]}"#;
     assert!(manifest(ok).is_ok());
@@ -242,7 +259,7 @@ fn checks_what_a_plugin_says() {
 
 /// Connections: fields of the allowed kinds, a secret only there.
 #[test]
-fn connections_in_a_description() {
+fn a_connection_keeps_its_secret_out_of_an_actions_settings() {
     let base = r#"{"id":"ha","name":"HA","version":"1","program":"ha","protocol":1,
         "connections":{"name":"Server","fields":[{"id":"address","name":"Address","type":"text"},{"id":"token","name":"Token","type":"secret"}]},
         "actions":[{"id":"go","name":"Go","params":[{"id":"connection","name":"Server","type":"choice","choices":"@connections"}]}]}"#;
@@ -367,7 +384,7 @@ fn base64_reads_what_it_should() {
 /// Pictures: a readable PNG within the limits is taken; anything else is left out
 /// (and said so), and at most so many a second.
 #[test]
-fn pictures_from_a_plugin() {
+fn a_picture_a_plugin_sends_is_read_for_its_key() {
     let mut rate = (Instant::now(), 0);
     let msg = |png: &str| json!({ "type": "image", "id": "k0.1", "png": png }).to_string();
     match prepare_message(&msg(&png_base64(30, 20, [200, 10, 10])), &mut rate) {

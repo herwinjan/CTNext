@@ -11,8 +11,13 @@ use super::*;
 /// count: opening the folder in Finder makes one.)
 pub fn fingerprint(dir: &Path) -> Result<String, String> {
     #[cfg(test)]
-    if tests::SLOW.lock().unwrap().iter().any(|d| d == dir) {
-        std::thread::sleep(Duration::from_secs(2));
+    {
+        let mut slow = tests::SLOW.lock().unwrap();
+        if let Some(i) = slow.iter().position(|s| s.dir == dir) {
+            let s = slow.remove(i);
+            drop(slow);
+            let _ = s.done.send(s.gate.recv_timeout(Duration::from_secs(10)).is_ok());
+        }
     }
     let mut files = Vec::new();
     list_files(dir, dir, 0, &mut files)?;

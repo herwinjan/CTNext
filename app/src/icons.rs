@@ -236,16 +236,10 @@ mod mac {
 #[cfg(all(test, target_os = "macos"))]
 mod strip_tests {
     #[test]
-    fn makes_crop_wheel_picture() {
+    fn the_crop_wheel_picture_shows_its_light_text() {
         let r = crate::render::Renderer::new();
         let c = r.wheel_split(["Draaien", "Grootte"], ["+1.25°", ""], 0, 0.0);
         assert!(c.rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200));
-        let out = std::env::temp_dir().join("ctnext-crop-wheel.png");
-        let f = std::fs::File::create(out).unwrap();
-        let mut e = png::Encoder::new(std::io::BufWriter::new(f), 240, 240);
-        e.set_color(png::ColorType::Rgba);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header().unwrap().write_image_data(&c.rgba).unwrap();
     }
 }
 

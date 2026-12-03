@@ -241,7 +241,9 @@ impl CtnextApp {
             let (x, y) = knob_pos(i);
             let c = Control::Knob(i as u8);
             let r = rr(x - 52.0, y - 52.0, x + 52.0, y + 52.0);
-            let resp = ui.interact(r, ui.scope_id().with(("knob", i)), Sense::click());
+            // (drag too, not only click: a click-only area stops counting as held once the
+            // pointer moves, so `hold_and_move` never saw a knob or button being dragged)
+            let resp = ui.interact(r, ui.scope_id().with(("knob", i)), Sense::click_and_drag());
             d.spots.push((c, r, resp.is_pointer_button_down_on()));
             self.draw_knob(&d.painter, p(x, y), 49.0 * s, self.knob_rot[i], c, resp.hovered(), hot(c, self));
             if resp.clicked() {
@@ -264,7 +266,7 @@ impl CtnextApp {
             let y = 546.0;
             let c = Control::Round(i as u8);
             let r = rr(x - 40.0, y - 40.0, x + 40.0, y + 40.0);
-            let resp = ui.interact(r, ui.scope_id().with(("round", i)), Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("round", i)), Sense::click_and_drag());
             d.spots.push((c, r, resp.is_pointer_button_down_on()));
             let led = c32(self.led_color(i));
             let fill = if hot(c, self) { led.linear_multiply(0.55) } else { Color32::from_rgb(16, 16, 18) };
@@ -359,7 +361,7 @@ impl CtnextApp {
             let (y0, y1) = rows[j / 2];
             let c = Control::Square(i as u8);
             let r = rr(x0, y0, x1, y1);
-            let resp = ui.interact(r, ui.scope_id().with(("sq", i)), Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("sq", i)), Sense::click_and_drag());
             d.spots.push((c, r, resp.is_pointer_button_down_on()));
             let fill = if hot(c, self) { accent().linear_multiply(0.5) } else { Color32::from_rgb(17, 17, 19) };
             d.painter.rect(r, CornerRadius::same((10.0 * s) as u8), fill, Stroke::new(2.0 * s, Color32::from_rgb(44, 44, 50)), StrokeKind::Inside);
@@ -664,9 +666,5 @@ mod tests {
         assert!(binding_is_empty(&KeyBinding::default()));
         let fn_only = KeyBinding { fn_action: Action::Mute, ..Default::default() };
         assert!(!binding_is_empty(&fn_only));
-        let mut p = Profile::general();
-        p.round[2] = fn_only.clone();
-        p.square[1] = fn_only;
-        assert!(!binding_is_empty(&p.round[2]) && !binding_is_empty(&p.square[1]));
     }
 }

@@ -16,6 +16,10 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::OpenApp { name } => spawn(open_app_cmd(name)),
         Action::OpenUrl { url } => spawn(open_cmd(url)),
         Action::Shell { command } => {
+            #[cfg(test)]
+            if shell_seen::took(command) {
+                return Ok(());
+            }
             let mut c = Command::new("sh");
             c.args(["-c", command]);
             spawn(c)
@@ -298,17 +302,23 @@ const MAX_STARTED: usize = 32;
 
 /// Starts a program without waiting for it. A small thread waits for its end (so no
 /// finished process is left behind) and writes a failure to the log file.
-fn spawn(mut c: Command) -> Result<(), String> {
+fn spawn(c: Command) -> Result<(), String> {
+    spawn_counted(c, &STARTED).map(|_| ())
+}
+
+/// `spawn` with the count of running programs it keeps; the waiter that counts it down
+/// again when the program ends (none when no thread could be made).
+fn spawn_counted(mut c: Command, started: &'static std::sync::atomic::AtomicUsize) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     use std::sync::atomic::Ordering;
-    if STARTED.fetch_add(1, Ordering::SeqCst) >= MAX_STARTED {
-        STARTED.fetch_sub(1, Ordering::SeqCst);
+    if started.fetch_add(1, Ordering::SeqCst) >= MAX_STARTED {
+        started.fetch_sub(1, Ordering::SeqCst);
         return Err(t!("{MAX_STARTED} commands of CTnext are already running; try again in a moment", MAX_STARTED = MAX_STARTED));
     }
     let name = c.get_program().to_string_lossy().to_string();
     let mut child = match c.spawn() {
         Ok(child) => child,
         Err(e) => {
-            STARTED.fetch_sub(1, Ordering::SeqCst);
+            started.fetch_sub(1, Ordering::SeqCst);
             return Err(e.to_string());
         }
     };
@@ -318,13 +328,13 @@ fn spawn(mut c: Command) -> Result<(), String> {
             Err(e) => crate::util::logfile::write(&t!("Command {name}: {e}", name = name, e = e)),
             _ => {}
         }
-        STARTED.fetch_sub(1, Ordering::SeqCst);
+        started.fetch_sub(1, Ordering::SeqCst);
     });
     if waiter.is_err() {
         // no thread: the program runs anyway, it is only not counted
-        STARTED.fetch_sub(1, Ordering::SeqCst);
+        started.fetch_sub(1, Ordering::SeqCst);
     }
-    Ok(())
+    Ok(waiter.ok())
 }
 
 fn open_cmd(target: &str) -> Command {
@@ -1529,6 +1539,52 @@ fn stop_instances_named(names: &[&str]) -> usize {
     stopped.len()
 }
 
+/// Lets a test hear that a shell action ran, the moment it runs, instead of watching
+/// for a file it makes (which needs waiting with a clock). Only commands a test asked
+/// for are taken; they are then not started.
+#[cfg(test)]
+pub(crate) mod shell_seen {
+    use std::sync::Mutex;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    static WATCHED: Mutex<Vec<(String, Sender<String>)>> = Mutex::new(Vec::new());
+
+    /// A command no other test uses: each of `names`, made unique to this test run.
+    pub fn commands(names: &[&str]) -> Vec<String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        names.iter().map(|name| format!(": ctnext-test-{}-{n}-{name}", std::process::id())).collect()
+    }
+
+    /// Each of `commands`, when run, is sent to the receiver.
+    pub fn watch(commands: &[String]) -> Receiver<String> {
+        let (tx, rx) = channel();
+        let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        // (a finished test's receiver is gone: its entries go)
+        w.retain(|(_, t)| t.send(String::new()).is_ok());
+        w.extend(commands.iter().map(|c| (c.clone(), tx.clone())));
+        rx
+    }
+
+    pub(super) fn took(command: &str) -> bool {
+        let w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        w.iter().find(|(c, _)| c == command).is_some_and(|(c, tx)| tx.send(c.clone()).is_ok())
+    }
+
+    /// The next command run (empty messages are only checks that someone listens).
+    pub fn next(rx: &Receiver<String>) -> Option<String> {
+        // (the limit only keeps a broken test from hanging; nothing is measured)
+        let until = std::time::Duration::from_secs(10);
+        loop {
+            match rx.recv_timeout(until) {
+                Ok(c) if c.is_empty() => continue,
+                Ok(c) => return Some(c),
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1561,16 +1617,17 @@ mod tests {
     }
 
     #[test]
-    fn started_programs_are_waited_for_and_counted_down() {
-        let before = STARTED.load(std::sync::atomic::Ordering::SeqCst);
-        let mut c = Command::new("true");
-        c.arg("x");
-        spawn(c).unwrap();
-        let t = std::time::Instant::now();
-        while STARTED.load(std::sync::atomic::Ordering::SeqCst) > before && t.elapsed().as_secs() < 5 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(STARTED.load(std::sync::atomic::Ordering::SeqCst) <= before);
+    fn started_programs_are_counted_down_when_they_end_and_past_the_limit_none_starts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // (a count of its own: other tests start programs at the same time)
+        static MINE: AtomicUsize = AtomicUsize::new(0);
+        let waiter = spawn_counted(Command::new("true"), &MINE).unwrap();
+        assert_eq!(MINE.load(Ordering::SeqCst), 1, "counted while it runs");
+        waiter.unwrap().join().unwrap();
+        assert_eq!(MINE.load(Ordering::SeqCst), 0, "counted down when it ended");
+        MINE.store(MAX_STARTED, Ordering::SeqCst);
+        assert!(spawn_counted(Command::new("true"), &MINE).is_err(), "one past the limit starts");
+        assert_eq!(MINE.load(Ordering::SeqCst), MAX_STARTED, "a refused one is not counted");
     }
 
     /// A key two holders hold goes up for the Mac only when the last lets go; a let-go
@@ -1629,13 +1686,8 @@ mod tests {
             eprintln!("no C compiler; skipped");
             return;
         }
+        // (spawning returns once the program runs under its own name: nothing to wait for)
         let mut child = Command::new(&fake).arg("30").spawn().unwrap();
-        // wait until the system lists it (not a fixed pause: a busy Mac starts it later)
-        let seen = || Command::new("pgrep").args(["-x", "ctnext-fake"]).output().is_ok_and(|o| o.status.success());
-        let t = std::time::Instant::now();
-        while !seen() && t.elapsed().as_secs() < 10 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
         assert!(stop_instances_named(&["ctnext-fake"]) >= 1);
         let status = child.wait().unwrap();
         assert!(!status.success(), "old copy should have been stopped");

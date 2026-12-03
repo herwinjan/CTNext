@@ -9,7 +9,7 @@ fn age_touch(l: &mut Live) {
 }
 
 #[test]
-fn ghosts_seen_on_the_console() {
+fn a_short_still_touch_on_the_rim_is_a_ghost_and_a_quick_real_tap_is_not() {
     let ms = Duration::from_millis;
     for (x, y, t) in [(46, 194, 11), (44, 195, 11), (164, 227, 10), (45, 195, 30), (51, 190, 11), (45, 195, 90)] {
         assert!(is_ghost(x, y, x, y, ms(t)), "{x},{y} {t} ms");
@@ -65,7 +65,7 @@ fn ghost_touches_of_the_wheel_screen_are_ignored() {
 }
 
 #[test]
-fn fn_actions_of_fixed_buttons() {
+fn a_fixed_button_pressed_with_fn_does_its_fn_action_and_the_macs_fn_comes_back() {
     let mut p = crate::config::Profile::general();
     p.square[2].action = Action::Shortcut { keys: "cmd+z".into() };
     p.square[2].fn_action = Action::Shortcut { keys: "cmd+shift+z".into() };
@@ -85,7 +85,7 @@ fn fn_actions_of_fixed_buttons() {
 }
 
 #[test]
-fn hold_key_while_pressed() {
+fn a_hold_key_action_holds_the_key_while_the_button_is_down() {
     let mut p = crate::config::Profile::general();
     p.round[3].action = Action::HoldKey { key: "alt".into() };
     let mut l = Live::new(vec![p], 8, false, false);
@@ -264,7 +264,7 @@ fn keyboard_mode_held_and_locked() {
 }
 
 #[test]
-fn wheel_pages_list_and_areas() {
+fn a_tapped_area_of_the_wheel_is_what_turning_changes_and_a_list_steps_by_taps() {
     use crate::config::{KnobBinding, WheelLayout, WheelPage};
     let lr = |p: &str, d| Action::Lightroom { parameter: p.into(), direction: d };
     let slider = |p: &str| KnobBinding { label: p.into(), left: lr(p, -1), right: lr(p, 1), press: lr(p, 0), ..Default::default() };
@@ -597,19 +597,14 @@ fn a_macro_whose_profile_switched_before_it_began_does_nothing() {
     let not_run = [Action::Wait { ms: 10 }, Action::GotoPage { page: 1 }];
     assert_eq!(crate::macros::run(&not_run, &mut w), crate::macros::End::Cancelled);
     assert!(sent.try_recv().is_err(), "no step may run");
-    let marker = std::env::temp_dir().join(format!("ctnext-tied-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
-    let steps = [Action::Wait { ms: 10 }, Action::Shell { command: format!("touch '{}'", marker.display()) }];
+    let command = actions::shell_seen::commands(&["tied"]).remove(0);
+    let ran = actions::shell_seen::watch(std::slice::from_ref(&command));
+    let steps = [Action::Wait { ms: 10 }, Action::Shell { command: command.clone() }];
     // in its own profile it goes
     let (me, _rx) = mpsc::channel();
     let mut w = MacroWorld::new(live, me, false, crate::macros::stop_version(), None, 0);
     assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::Done);
-    let start = Instant::now();
-    while !marker.exists() && start.elapsed() < Duration::from_secs(3) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(marker.exists());
-    let _ = std::fs::remove_file(&marker);
+    assert_eq!(actions::shell_seen::next(&ran), Some(command));
 }
 
 /// "Open app" with an app that isn't there (a real failing `open`): the macro stops
@@ -740,7 +735,7 @@ fn a_key_with_an_action_but_no_name_shows_what_it_does() {
 /// A plug-in action in an item of a wheel page (or on the wheel itself) is watched, so
 /// its value shows on the wheel's screen.
 #[test]
-fn plugin_values_on_the_wheel() {
+fn a_plug_in_value_on_the_wheel_is_watched_and_shown_under_its_name() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
     let ha = Action::Plugin { plugin: "home-assistant".into(), action: "state".into(), params: BTreeMap::new(), page: None };
     let item = KnobBinding { label: "Solar".into(), press: ha.clone(), ..Default::default() };
@@ -767,7 +762,7 @@ fn plugin_values_on_the_wheel() {
 }
 
 #[test]
-fn profile_buttons_and_back() {
+fn a_profile_button_goes_to_that_profile_and_back_returns() {
     let mut profiles = Config::default().profiles;
     let mut other = Profile::general();
     other.name = "Foto".into();
@@ -1097,15 +1092,14 @@ fn original_lightroom_banks_navigate_and_execute_independently() {
 #[test]
 fn a_press_before_a_profile_switch_belongs_to_the_old_profile() {
     let _turn = crate::macros::test_lock();
-    let dir = std::env::temp_dir().join(format!("ctnext-order-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let (a, b) = (dir.join("a"), dir.join("b"));
+    let ab = actions::shell_seen::commands(&["a", "b"]);
+    let ran = actions::shell_seen::watch(&ab);
     let mut cfg = Config::default();
-    cfg.profiles[0].round[0].action = Action::Shell { command: format!("touch '{}'", a.display()) };
+    cfg.profiles[0].round[0].action = Action::Shell { command: ab[0].clone() };
     let mut other = Profile::general();
     other.name = "B".into();
     other.app = "Some App".into();
-    other.round[0].action = Action::Shell { command: format!("touch '{}'", b.display()) };
+    other.round[0].action = Action::Shell { command: ab[1].clone() };
     cfg.profiles.push(other);
     let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, true)));
     let (ui_tx, _ui_rx) = mpsc::channel();
@@ -1116,24 +1110,19 @@ fn a_press_before_a_profile_switch_belongs_to_the_old_profile() {
     // order), then the switch; the worker takes the switch message first
     link.push_input(InputEvent::Pressed(Control::Round(0)));
     engine.send(EngineIn::FrontApp(Some(actions::FrontApp { name: "Some App".into(), path: String::new(), ..Default::default() }), Instant::now()));
-    let start = Instant::now();
-    while !(a.exists() || b.exists()) && start.elapsed() < Duration::from_secs(3) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // (one press makes one file: whichever came, it is the answer)
-    assert!(a.exists() && !b.exists(), "the press must do what the old profile says");
+    // (one press runs one command: whichever came, it is the answer)
+    assert_eq!(actions::shell_seen::next(&ran).as_ref(), Some(&ab[0]), "the press must do what the old profile says");
     assert_eq!(live.lk().profile, 1, "and the switch still happens");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Knob turns are carried out by the worker alone, with no window at all.
 #[test]
 fn worker_runs_knob_actions_without_window() {
     let _turn = crate::macros::test_lock();
-    let marker = std::env::temp_dir().join(format!("paneel-knob-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let command = actions::shell_seen::commands(&["knob"]).remove(0);
+    let ran = actions::shell_seen::watch(std::slice::from_ref(&command));
     let mut cfg = Config::default();
-    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: format!("touch '{}'", marker.display()) };
+    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: command.clone() };
     let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, false)));
     let (ui_tx, _ui_rx) = mpsc::channel();
     let engine = Engine::start(live.clone(), ui_tx, || {});
@@ -1143,14 +1132,9 @@ fn worker_runs_knob_actions_without_window() {
     link.push_input(InputEvent::Turned(Control::Knob(1), 1));
     link.push_input(InputEvent::Pressed(Control::Round(1)));
     engine.send(EngineIn::Dev(DeviceMsg::InputReady));
-    let start = Instant::now();
-    while !marker.exists() && start.elapsed() < Duration::from_secs(3) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(marker.exists(), "knob action did not run");
-    // round button 2 goes to page 2
+    assert_eq!(actions::shell_seen::next(&ran), Some(command), "knob action did not run");
+    // round button 2 goes to page 2 (taken in the same round as the turn, before it ran)
     assert_eq!(live.lk().page, 1);
-    let _ = std::fs::remove_file(&marker);
 }
 
 #[test]
@@ -1233,10 +1217,10 @@ fn damaged_console_bytes_are_survived() {
 #[test]
 fn late_news_of_an_old_connection_keeps_the_new_one() {
     let _turn = crate::macros::test_lock();
-    let marker = std::env::temp_dir().join(format!("ctnext-late-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let command = actions::shell_seen::commands(&["late"]).remove(0);
+    let ran = actions::shell_seen::watch(std::slice::from_ref(&command));
     let mut cfg = Config::default();
-    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: format!("touch '{}'", marker.display()) };
+    cfg.profiles[0].pages[0].knobs[1].right = Action::Shell { command: command.clone() };
     let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), 8, false, false)));
     let (ui_tx, _ui_rx) = mpsc::channel();
     let engine = Engine::start(live.clone(), ui_tx, || {});
@@ -1247,20 +1231,15 @@ fn late_news_of_an_old_connection_keeps_the_new_one() {
     engine.send(EngineIn::Dev(DeviceMsg::Disconnected { why: "closed".into(), busy: false, link: old.id() }));
     new.push_input(InputEvent::Turned(Control::Knob(1), 1));
     engine.send(EngineIn::Dev(DeviceMsg::InputReady));
-    let start = Instant::now();
-    while !marker.exists() && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(marker.exists(), "the new connection was dropped");
-    let _ = std::fs::remove_file(&marker);
+    assert_eq!(actions::shell_seen::next(&ran), Some(command), "the new connection was dropped");
 }
 
 /// A macro that switches the profile itself goes on in the new profile.
 #[test]
 fn a_macro_goes_on_after_its_own_profile_switch() {
     let _turn = crate::macros::test_lock();
-    let marker = std::env::temp_dir().join(format!("ctnext-own-switch-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let command = actions::shell_seen::commands(&["own-switch"]).remove(0);
+    let ran = actions::shell_seen::watch(std::slice::from_ref(&command));
     let mut cfg = Config::default();
     let mut other = Profile::general();
     other.name = "B".into();
@@ -1269,15 +1248,10 @@ fn a_macro_goes_on_after_its_own_profile_switch() {
     let (ui_tx, _ui_rx) = mpsc::channel();
     let engine = Engine::start(live.clone(), ui_tx, || {});
     let mut w = MacroWorld::new(live.clone(), engine.tx.clone(), false, crate::macros::stop_version(), None, 0);
-    let steps = [Action::GotoProfile { name: "B".into() }, Action::Shell { command: format!("touch '{}'", marker.display()) }];
+    let steps = [Action::GotoProfile { name: "B".into() }, Action::Shell { command: command.clone() }];
     assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::Done);
     assert_eq!(live.lk().profile, 1);
-    let start = Instant::now();
-    while !marker.exists() && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(marker.exists(), "the step after the switch did not run");
-    let _ = std::fs::remove_file(&marker);
+    assert_eq!(actions::shell_seen::next(&ran), Some(command), "the step after the switch did not run");
 }
 
 /// Keyboard mode locked on, then a profile without a keyboard button: it goes off

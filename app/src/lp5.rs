@@ -204,7 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_parts_in_order() {
+    fn the_parts_of_an_original_profile_are_read_in_the_order_it_shows_them() {
         let info = r#"{"$type":"x","displayName":"Test","nativePluginName":"Lightroom",
             "layout":{"layoutModes":[{"modeName":"loupe","touchPages":[{"$type":"p","name":"A","displayName":"Keys","controls":[{"$type":"c","x":1}]}],
                 "encoderPages":[],"wheelPages":[{"name":"W","displayName":"Wheel"}],"workspaces":null}],

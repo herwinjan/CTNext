@@ -8,7 +8,7 @@ fn every_kind_of_action_can_be_picked_and_comes_back() {
 }
 
 #[test]
-fn wheel_areas_under_a_finger() {
+fn a_finger_on_the_wheels_screen_is_in_the_area_of_its_layout_under_it() {
     assert_eq!(WheelLayout::Halves.zone_at(120, 10), 0);
     assert_eq!(WheelLayout::Halves.zone_at(120, 230), 1);
     assert_eq!(WheelLayout::Thirds.zone_at(10, 120), 0);
@@ -23,7 +23,7 @@ fn wheel_areas_under_a_finger() {
 }
 
 #[test]
-fn standard_of_fixed_buttons() {
+fn an_empty_fn_button_gets_the_macs_fn_and_a_page_button_keeps_its_own_page() {
     let mut p = Profile::general();
     assert_eq!(p.standard_fixed(true, 5), None);
     p.square[5].action = Action::Shell { command: String::new() };
@@ -185,7 +185,7 @@ fn old_profiles_get_keyboard_mode_but_keep_own_settings() {
 }
 
 #[test]
-fn profile_default_wheel_page() {
+fn a_wheel_page_can_be_the_default_per_key_page_and_removing_it_forgets_that() {
     let mut p = Profile::general();
     p.wheel_pages = vec![WheelPage::default(), WheelPage::default()];
     assert_eq!(p.default_wheel(0), None);
@@ -381,7 +381,7 @@ fn a_block_covers_the_keys_right_and_below_it_within_the_screen() {
 /// A key from before styles: Dark, no accent (no line under it any more), its own
 /// colour; a new style and accent are kept and read back.
 #[test]
-fn styles_load_and_save() {
+fn a_keys_style_is_kept_and_an_old_key_without_one_reads_as_the_default() {
     // (written the way a key without a style was: these fields left out)
     let json = serde_json::to_string(&KeyBinding { label: "Plak".into(), color: [150, 90, 255], ..Default::default() }).unwrap();
     assert!(!json.contains("accent") && !json.contains("page_color"));
