@@ -1,6 +1,6 @@
 [package]
 name = "ctnext"
-version = "0.44.0"
+version = "0.45.0"
 edition = "2024"
 license = "MIT"
 
@@ -50,6 +50,6 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 core-graphics = { version = "0.25.0", features = ["highsierra"] }
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSAppearance", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton", "NSButtonCell", "NSCell", "NSActionCell", "NSTextField", "NSTextFieldCell", "NSSlider", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSGridView", "NSStackView", "NSTabView", "NSTabViewItem", "NSTabViewController", "NSViewController", "NSImage", "NSDockTile", "NSFont", "NSColor", "NSLayoutAnchor", "NSLayoutConstraint", "NSUserInterfaceLayout", "NSText", "NSToolbar", "NSGraphics", "NSBitmapImageRep", "NSImageRep", "NSGraphicsContext", "NSAlert", "NSPanel", "NSEvent", "NSSegmentedControl", "NSColorWell", "NSImageView", "NSColorSpace", "NSSecureTextField", "NSComboBox", "NSSearchField", "NSScrollView", "NSClipView", "NSTextView", "NSBox", "block2", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", features = ["NSURL", "NSProcessInfo", "NSString", "NSObject", "NSArray", "NSGeometry", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSBundle", "NSRange", "block2", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSAppearance", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton", "NSButtonCell", "NSCell", "NSActionCell", "NSTextField", "NSTextFieldCell", "NSSlider", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSGridView", "NSStackView", "NSTabView", "NSTabViewItem", "NSTabViewController", "NSViewController", "NSImage", "NSDockTile", "NSFont", "NSColor", "NSLayoutAnchor", "NSLayoutConstraint", "NSUserInterfaceLayout", "NSText", "NSToolbar", "NSGraphics", "NSBitmapImageRep", "NSImageRep", "NSGraphicsContext", "NSAlert", "NSPanel", "NSEvent", "NSSegmentedControl", "NSColorWell", "NSImageView", "NSColorSpace", "NSSecureTextField", "NSComboBox", "NSSearchField", "NSScrollView", "NSClipView", "NSTextView", "NSBox", "NSPasteboard", "block2", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", features = ["NSURL", "NSProcessInfo", "NSString", "NSObject", "NSArray", "NSGeometry", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSDistributedNotificationCenter", "NSBundle", "NSRange", "block2", "objc2-core-foundation"] }
 winit = "0.30"

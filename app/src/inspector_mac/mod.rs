@@ -37,6 +37,12 @@ mod tests;
 #[derive(Clone, Debug)]
 pub enum Edit {
     Name(String),
+    /// A knob's own text under its name (empty: CTnext's).
+    Hint(String),
+    /// A touch key gets a second state (true) or loses it.
+    TwoStates(bool),
+    /// Which state of a key with two is edited (true: the second).
+    ShowState(bool),
     Style(KeyStyle),
     Accent(Accent),
     Color([u8; 3]),
@@ -165,6 +171,9 @@ pub struct ActionInfo {
     pub item_tools: BTreeMap<usize, (usize, usize)>,
     /// At the end: a button to add a slider (its text).
     pub add_item: Option<String>,
+    /// The apps that are running of those whose actions need them in front (see
+    /// `actions::front_needed`): Try brings them there first.
+    pub running: Vec<&'static str>,
     /// A profile for Lightroom: its sliders (id, name), to fill an area or slider in with.
     pub lightroom: Vec<(String, String)>,
 }
@@ -210,6 +219,10 @@ pub struct Shown {
     /// The control as it looks now, and per style (touch keys).
     pub preview: Option<Canvas>,
     pub styles: Vec<Canvas>,
+    /// A knob: its own text under the name, and what CTnext shows there without one.
+    pub hint: Option<(String, String)>,
+    /// A touch key with two states: whether its second is the one edited.
+    pub two_states: Option<bool>,
 }
 
 impl PartialEq for Canvas {
@@ -223,6 +236,10 @@ enum Slot {
     Accent(Vec<Accent>),
     Size(bool),
     Name,
+    /// A knob's own text under its name.
+    Hint,
+    /// Which state of a key with two is edited.
+    State,
     Well,
     Check(fn(bool) -> Edit),
     /// The bar with Appearance / Action / More.
@@ -286,6 +303,9 @@ pub enum StepOp {
     Up(usize),
     Down(usize),
     Remove(usize),
+    /// A step that is a macro itself: its steps take its place (it does the same, and
+    /// each step can be changed here).
+    Unfold(usize),
 }
 
 /// The action (or step `path` of a macro) as it is.
@@ -322,6 +342,15 @@ fn step_op(a: &Action, op: StepOp) -> Option<Action> {
                 StepOp::Add => steps.push(Action::None),
                 StepOp::Up(i) if i > 0 && i < steps.len() => steps.swap(i - 1, i),
                 StepOp::Down(i) if i + 1 < steps.len() => steps.swap(i, i + 1),
+                StepOp::Unfold(i) if matches!(steps.get(i), Some(Action::Sequence { .. })) => {
+                    if let Action::Sequence { steps: inner } = steps.remove(i) {
+                        for (n, s) in inner.into_iter().enumerate() {
+                            steps.insert(i + n, s);
+                        }
+                    }
+                    // (as long as any macro may be)
+                    steps.truncate(crate::config::MAX_STEPS);
+                }
                 StepOp::Remove(i) if i < steps.len() => {
                     steps.remove(i);
                     // one left: no macro any more
@@ -386,6 +415,10 @@ pub enum ChooseField {
     FinalCut,
     Resolve,
     FinalCutApply,
+    /// A click: which button.
+    Click,
+    /// A click: the key held with it.
+    ClickWith,
 }
 
 /// The state of a plug-in action's lists, asked as the Action tab asks them (to build it
@@ -462,6 +495,8 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
                 (ChooseField::System, Action::System { function }) => *function = v,
                 (ChooseField::Hold, Action::HoldKey { key }) => *key = v,
                 (ChooseField::Info, Action::Info { what }) => *what = v,
+                (ChooseField::Click, Action::Click { button, .. }) => *button = v,
+                (ChooseField::ClickWith, Action::Click { with, .. }) => *with = v,
                 (ChooseField::FinalCut, Action::FinalCut { control, .. }) => *control = v,
                 (ChooseField::Resolve, Action::Resolve { control, .. }) => *control = v,
                 (ChooseField::FinalCutApply, Action::FinalCutApply { what, .. }) => *what = v,
@@ -569,6 +604,8 @@ define_class!(
                         Some(if *wide { Edit::BlockW(n) } else { Edit::BlockH(n) })
                     }
                     Some(Slot::Name) => Some(Edit::Name(sender.stringValue().to_string())),
+                    Some(Slot::Hint) => Some(Edit::Hint(sender.stringValue().to_string())),
+                    Some(Slot::State) => Some(Edit::ShowState(index() == 1)),
                     Some(Slot::Well) => {
                         crate::controls_mac::color(sender).and_then(|c| rgb(&c)).map(Edit::Color)
                     }

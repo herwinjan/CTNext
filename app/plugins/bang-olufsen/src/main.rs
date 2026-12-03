@@ -1110,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_from_text() {
+    fn a_number_setting_is_read_from_text_or_falls_back() {
         let m = json!({ "step": "-3", "level": 40, "bad": "x" }).as_object().cloned().unwrap();
         assert_eq!((number(&m, "step", 1), number(&m, "level", 0), number(&m, "bad", 7), number(&m, "none", 5)), (-3, 40, 7, 5));
     }

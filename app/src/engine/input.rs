@@ -277,7 +277,7 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
                 live.flash.insert(Control::Key(k as u8), now);
                 live.used(Control::Key(k as u8));
                 fx.keys.insert(k);
-                let a = live.cur_page().keys[k].action.clone();
+                let a = live.press_key(k);
                 live.log_tap(k, &a, live.touch_began.get(&id).map(|b| now.saturating_duration_since(*b)), id, now);
                 fx.buzz |= a != Action::None;
                 apply(live, a, fx);

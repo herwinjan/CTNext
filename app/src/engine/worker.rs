@@ -319,6 +319,11 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                         fx.wheel = true;
                     }
                     EngineIn::PluginBuzz => fx.signal = true,
+                    EngineIn::Asleep(dark) => {
+                        // the lamps and the brightness follow (see send_lamps)
+                        l.asleep = dark;
+                        fx.all = true;
+                    }
                     EngineIn::Run(a) => {
                         fx.at(&l);
                         match a {
@@ -378,7 +383,8 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         if (fx.buzz && l.vibrate) || fx.signal {
             d.send(DeviceCmd::Vibrate(PRESS_BUZZ));
         }
-        if let Some(b) = fx.brightness {
+        // (while the Mac sleeps the console stays dark: the new brightness comes after)
+        if let Some(b) = fx.brightness.filter(|_| !l.asleep) {
             d.send(DeviceCmd::Brightness(b));
         }
         if fx.all {
@@ -491,9 +497,11 @@ pub(super) fn run_ops(live: &Arc<Mutex<Live>>, me: &Sender<EngineIn>, fx: &mut F
 
 /// The screen brightness and the lamps of the buttons, where they differ from what the console shows.
 pub(super) fn send_lamps(d: &crate::device::Link, l: &Live, shown: &mut Shown) {
-    if shown.brightness != Some(l.brightness) {
-        shown.brightness = Some(l.brightness);
-        d.send(DeviceCmd::Brightness(l.brightness));
+    // the Mac locked or asleep: screens dark and lamps off
+    let brightness = if l.asleep { 0 } else { l.brightness };
+    if shown.brightness != Some(brightness) {
+        shown.brightness = Some(brightness);
+        d.send(DeviceCmd::Brightness(brightness));
     }
     for (i, led) in shown.leds.iter_mut().enumerate() {
         if i >= 8 && !l.model.has_lower_half() {
@@ -502,7 +510,7 @@ pub(super) fn send_lamps(d: &crate::device::Link, l: &Live, shown: &mut Shown) {
         }
         let (control, color) = if i < 8 { (Control::Round(i as u8), l.led_color(i)) } else { (Control::Square((i - 8) as u8), l.square_color(i - 8)) };
         // the lamps at the chosen strength
-        let pct = l.lamp_brightness.min(100) as u32;
+        let pct = if l.asleep { 0 } else { l.lamp_brightness.min(100) as u32 };
         let color = color.map(|v| (v as u32 * pct / 100) as u8);
         if *led != Some(color) {
             *led = Some(color);

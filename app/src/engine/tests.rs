@@ -481,7 +481,7 @@ fn a_held_modifier_and_a_key_in_one_batch_keep_their_order() {
 }
 
 #[test]
-fn hints_are_short() {
+fn a_knobs_hint_says_its_keys_short_and_what_pressing_does() {
     let sc = |k: &str| Action::Shortcut { keys: k.into() };
     let k = KnobBinding { left: sc("cmd+-"), right: sc("cmd+="), press: sc("cmd+0"), ..Default::default() };
     assert_eq!(knob_hint(&k), "Cmd -/=\n● Cmd+0");
@@ -494,6 +494,20 @@ fn hints_are_short() {
         knob_hint(&KnobBinding { press: Action::RaycastScript { path: "/x".into(), title: "Theatre afspelen/pauze".into() }, ..Default::default() }),
         ""
     );
+}
+
+#[test]
+fn a_knobs_own_text_replaces_the_hint_also_with_hints_off() {
+    let mut k = KnobBinding { press: Action::Shortcut { keys: "shift+z".into() }, ..Default::default() };
+    let automatic = knob_text(&k, true);
+    assert!(!automatic.is_empty());
+    assert_eq!(knob_text(&k, false), "");
+    k.hint = " Fit ".into();
+    assert_eq!(knob_text(&k, true), "Fit");
+    assert_eq!(knob_text(&k, false), "Fit");
+    // only spaces: as if empty
+    k.hint = "  ".into();
+    assert_eq!(knob_text(&k, true), automatic);
 }
 
 #[test]
@@ -1098,16 +1112,15 @@ fn a_press_before_a_profile_switch_belongs_to_the_old_profile() {
     let engine = Engine::start(live.clone(), ui_tx, || {});
     let (link, _woken) = crate::device::Link::new();
     engine.send(EngineIn::Attach(link.clone()));
-    std::thread::sleep(Duration::from_millis(50));
-    // the press comes in (the engine is not woken for it yet), then the switch
+    // the press comes in (the engine is not woken for it: no wait needed to keep the
+    // order), then the switch; the worker takes the switch message first
     link.push_input(InputEvent::Pressed(Control::Round(0)));
-    std::thread::sleep(Duration::from_millis(5));
     engine.send(EngineIn::FrontApp(Some(actions::FrontApp { name: "Some App".into(), path: String::new(), ..Default::default() }), Instant::now()));
     let start = Instant::now();
     while !(a.exists() || b.exists()) && start.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(100));
+    // (one press makes one file: whichever came, it is the answer)
     assert!(a.exists() && !b.exists(), "the press must do what the old profile says");
     assert_eq!(live.lk().profile, 1, "and the switch still happens");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1361,4 +1374,55 @@ fn a_console_is_told_apart_by_its_usb_numbers() {
     assert_eq!(Model::from_usb(0x05ac, 0x0004), None);
     assert!(Model::Ct.has(Control::Wheel) && !Model::Live.has(Control::Wheel) && !Model::Live.has(Control::Square(0)));
     assert!(Model::Live.has(Control::Knob(5)) && Model::Live.has(Control::Round(7)) && Model::Live.has(Control::Key(11)));
+}
+
+#[test]
+fn a_key_with_two_states_switches_with_each_press() {
+    let mut p = crate::config::Profile::general();
+    let mute = Action::Shortcut { keys: "cmd+m".into() };
+    let unmute = Action::Shortcut { keys: "cmd+u".into() };
+    p.pages[0].keys[3].label = "Mute".into();
+    p.pages[0].keys[3].action = mute.clone();
+    p.pages[0].keys[3].second = Some(crate::config::KeyState { label: "Unmute".into(), action: unmute.clone(), ..Default::default() });
+    let mut l = Live::new(vec![p], 8, false, false);
+    assert_eq!(l.key_shown(3).label, "Mute");
+    assert_eq!(l.press_key(3), mute);
+    assert_eq!(l.key_shown(3).label, "Unmute");
+    assert_eq!(l.press_key(3), unmute);
+    assert_eq!(l.key_shown(3).label, "Mute");
+    // each state has its own colour: the second's shows while it is the one shown
+    l.profiles[0].pages[0].keys[3].color = [200, 0, 0];
+    if let Some(s) = l.profiles[0].pages[0].keys[3].second.as_mut() {
+        s.look = Some(crate::config::StateLook { color: [0, 0, 200], ..Default::default() });
+    }
+    l.press_key(3);
+    assert_eq!(l.key_shown(3).color, [0, 0, 200]);
+    l.press_key(3);
+    assert_eq!(l.key_shown(3).color, [200, 0, 0]);
+    // a key with one state stays as it is
+    let before = l.key_shown(0).label;
+    l.press_key(0);
+    assert_eq!(l.key_shown(0).label, before);
+}
+
+#[test]
+fn coming_back_to_a_profile_shows_the_page_it_was_left_on() {
+    let mut a = crate::config::Profile::general();
+    a.pages.push(Page::empty("third", [0, 0, 0]));
+    let mut b = crate::config::Profile::general();
+    b.name = "B".into();
+    let mut l = Live::new(vec![a, b], 8, false, false);
+    l.set_page(2);
+    assert_eq!(l.page, 2);
+    l.set_profile(1);
+    assert_eq!(l.page, 0, "another profile starts on its own first page");
+    l.set_page(1);
+    l.set_profile(0);
+    assert_eq!(l.page, 2, "back where it was");
+    l.set_profile(1);
+    assert_eq!(l.page, 1);
+    // a page that is no longer there: the profile's start again
+    l.profiles[0].pages.truncate(2);
+    l.set_profile(0);
+    assert_eq!(l.page, 0);
 }

@@ -65,6 +65,42 @@ fn generic(raw: &str) -> Option<&str> {
     raw.get(..PREFIX.len()).filter(|p| p.eq_ignore_ascii_case(PREFIX)).and_then(|_| raw.get(PREFIX.len()..))
 }
 
+/// What a pressed original command becomes when nothing else of the profile is needed
+/// to know it. Also used for profiles imported before CTnext knew these: their amber
+/// keys with such a command are taken over when the settings are read.
+pub fn context_free(raw: &str) -> Option<Action> {
+    // the Mac's volume knob pressed: sound on/off (the owner's choice)
+    if raw == "$DefaultMac___ResetVolume" {
+        return Some(Action::Mute);
+    }
+    let rest = generic(raw)?;
+    let (kind, argument) = rest.split_once("___").unwrap_or((rest, ""));
+    match kind {
+        // a click where the pointer is; the argument says what is held ("AltLeft")
+        "@MouseClick" | "@MouseClickLeft" | "@MouseClickRight" | "@MouseDoubleClick" => {
+            let button = match kind {
+                "@MouseClickRight" => "right",
+                "@MouseDoubleClick" => "double",
+                _ => "left",
+            };
+            let with = match argument {
+                a if a.starts_with("Alt") => "alt",
+                a if a.starts_with("Shift") => "shift",
+                a if a.starts_with("Control") => "ctrl",
+                a if a.starts_with("Meta") || a.starts_with("Command") => "cmd",
+                _ => "",
+            };
+            Some(Action::Click { button: button.into(), with: with.into() })
+        }
+        // the original's own settings window: CTnext's window is where they are now
+        "@ActivateLoupedeckConfiguration" => Some(Action::System { function: "ctnext_window".into() }),
+        // the default profile's clipboard folder: CTnext's clipboard key (shows what was
+        // copied, pastes it); other folders stay by name
+        "#DynamicFolder" if argument.ends_with("ClipboardDynamicFolder") => Some(Action::Clipboard),
+        _ => None,
+    }
+}
+
 /// Does this action, or a step inside it, still wait for the person to fill it in?
 fn open(a: &Action) -> bool {
     match a {
@@ -392,8 +428,9 @@ pub fn store_pictures(profile: &mut Profile, pictures: &BTreeMap<String, Vec<u8>
 /// over), and whether it is drawn in white. Empty for none.
 fn symbol(raw: &str, name: &str) -> (String, bool) {
     let command = raw.strip_prefix("$FinalCutPro___").map(|c| c.strip_prefix("Shortcuts___").unwrap_or(c));
+    let capture_one = raw.strip_prefix("$CaptureOne___").and_then(crate::symbols::capture_one);
     // (a command we know, else what the control is called: "Play/Pause")
-    match command.and_then(crate::symbols::final_cut).or_else(|| crate::symbols::by_name(name)) {
+    match command.and_then(crate::symbols::final_cut).or(capture_one).or_else(|| crate::symbols::by_name(name)) {
         Some(name) => (format!("tabler:{name}"), true),
         None => (String::new(), false),
     }
@@ -484,6 +521,11 @@ impl Source<'_> {
         // (a profile made to take for ever: what is left of it comes in by name)
         let Some(left) = self.work.get().checked_sub(1) else { return unavailable() };
         self.work.set(left);
+        if direction.is_none()
+            && let Some(a) = context_free(raw)
+        {
+            return a;
+        }
         let Some(rest) = generic(raw) else {
             return if raw.is_empty() { Action::None } else { self.app_command(raw, direction).unwrap_or_else(unavailable) };
         };
@@ -569,7 +611,9 @@ impl Source<'_> {
     fn app_command(&self, raw: &str, direction: Option<i32>) -> Option<Action> {
         match (raw, direction) {
             ("$DefaultMac___Volume", Some(d)) => Some(Action::Volume { step: 2 * d.signum() }),
-            ("$DefaultMac___Brightness", Some(d)) => Some(Action::Brightness { step: d.signum() }),
+            // the Mac's own screen (the owner: "is de helderheid van het Mac-scherm geweest"),
+            // not the console's
+            ("$DefaultMac___Brightness", Some(d)) => Some(Action::System { function: if d > 0 { "brightness_up" } else { "brightness_down" }.into() }),
             ("$DefaultMac___VolumeMute", None) => Some(Action::Mute),
             ("$DefaultMac___MediaPlayPause", None) => Some(Action::Media { command: "playpause".into() }),
             ("$DefaultMac___Finder", None) => Some(Action::OpenApp { name: "Finder".into() }),
@@ -699,7 +743,14 @@ impl Source<'_> {
             label,
             left: self.command(turn, Some(-1), 0),
             right: self.command(turn, Some(1), 0),
-            press: self.command(press, None, 0),
+            // the volume dial without a press of its own (on the HOME page of the Final Cut
+            // profile for the CT): pressing puts the volume back to 0 dB, as on the
+            // Audio page, where the original says so
+            press: if press.is_empty() && turn == "$FinalCutPro___AdjustVolume" {
+                Action::FinalCut { control: "volume_reset".into(), step: 0 }
+            } else {
+                self.command(press, None, 0)
+            },
             icon,
             icon_tint,
             ..Default::default()
@@ -830,7 +881,8 @@ fn show_corrections(profile: &mut Profile, colour: &str) {
         let mut count = BTreeMap::new();
         for action in knobs.iter().map(|k| &k.right) {
             if let Action::FinalCut { control, .. } = action
-                && let Some(place) = crate::finalcut::place(control).filter(|p| !matches!(p, crate::finalcut::Place::Video { .. }))
+                && let Some(place) =
+                    crate::finalcut::place(control).filter(|p| !matches!(p, crate::finalcut::Place::Video { .. } | crate::finalcut::Place::Volume { .. }))
                 && !crate::finalcut::is_command(control)
             {
                 *count.entry(place.kind()).or_insert(0usize) += 1;
@@ -1489,6 +1541,18 @@ pub fn final_cut_keys(apps: &[String], own: &std::path::Path) -> BTreeMap<String
     crate::finalcut_set::read_plist(&file).map(|v| command_set_keys(&v)).unwrap_or_default()
 }
 
+/// The commands of Final Cut Pro that the original profiles' own names and the plug-in's
+/// commands stand for (see the tables here): they get a key first in CTnext's shortcut
+/// set, which has fewer free combinations than Final Cut has commands without a key.
+pub fn final_cut_commands_meant() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    out.extend(FINAL_CUT_PRESS.iter().map(|(_, own)| *own));
+    out.extend(FINAL_CUT_TURN.iter().flat_map(|(_, left, right)| [*left, *right]));
+    out.extend(OWN_NAMES.iter().map(|(_, own)| *own));
+    out.extend(OWN_DIALS.iter().flat_map(|(_, left, right)| [*left, *right]));
+    out
+}
+
 /// Commands of the original Final Cut Pro plug-in that are a command of Final Cut Pro
 /// under another name: (the plug-in's name, Final Cut's own name).
 const FINAL_CUT_PRESS: [(&str, &str); 10] = [
@@ -1562,6 +1626,103 @@ pub fn app_shortcut(plugin: &str, keys: &BTreeMap<String, String>, raw: &str, di
         "CaptureOne" => crate::captureone::shortcut(keys, raw, direction),
         _ => final_cut_shortcut(keys, raw, direction),
     }
+}
+
+/// After a new shortcut set for Final Cut Pro (`old`: the keys of the set before, `new`:
+/// of this one): the Final Cut profiles follow keys that moved (`rekey`), and amber keys
+/// of any profile that are a Final Cut command get theirs (`relink`). Gives back both
+/// counts. The menu item and `ctnext --final-cut-set-use` both do it this way.
+pub fn follow_new_final_cut_set(profiles: &mut [Profile], old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> (usize, usize) {
+    // (only the Final Cut profiles: another app may use the same combination)
+    let final_cut = |p: &Profile| p.app.contains("com.apple.FinalCut") || p.app.contains("Final Cut");
+    let moved = profiles.iter_mut().filter(|p| final_cut(p)).map(|p| rekey(p, old, new)).sum();
+    let linked = profiles.iter_mut().map(|p| relink(p, "FinalCutPro", new)).sum();
+    (moved, linked)
+}
+
+/// After a new shortcut set for Final Cut Pro: every shortcut of a Final Cut profile that
+/// was a command's key in the old set (`old`: command → keys) and is another key in the
+/// new one (`new`) becomes the new key, so it does the same command as before. A command
+/// that has no key any more comes in by name (amber). Gives back how many changed.
+pub fn rekey(p: &mut Profile, old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> usize {
+    // only keys that moved: what stayed the same (the standard keys) is left alone
+    let moved: BTreeMap<&str, &str> = old.iter().filter(|(c, k)| new.get(*c) != Some(*k)).map(|(c, k)| (k.as_str(), c.as_str())).collect();
+    let mut n = 0;
+    p.for_each_action_mut(&mut |a| {
+        if let Action::Shortcut { keys } = a
+            && let Some(command) = moved.get(keys.as_str())
+        {
+            *a = match new.get(*command) {
+                Some(k) => Action::Shortcut { keys: k.clone() },
+                None => Action::Unavailable { command: format!("$FinalCutPro___Shortcuts___{command}") },
+            };
+            n += 1;
+        }
+    });
+    n
+}
+
+/// The amber keys and dials of a profile that are a command of `plugin`'s app (its
+/// commands start "$<plugin>___") get the key that command has in `keys` now: after a
+/// new shortcut set, without importing the original again (which would undo your own
+/// changes). Only amber ones: what you set yourself stays. Gives back how many.
+pub fn relink(p: &mut Profile, plugin: &str, keys: &BTreeMap<String, String>) -> usize {
+    relink_with(p, &mut |command, direction| {
+        command
+            .strip_prefix('$')
+            .and_then(|c| c.strip_prefix(plugin))
+            .is_some_and(|c| c.starts_with("___"))
+            .then(|| app_shortcut(plugin, keys, command, direction).map(|k| Action::Shortcut { keys: k }))
+            .flatten()
+    })
+}
+
+/// Every amber key and dial of a profile (also inside a macro) whose original command
+/// `known` gives an action for now (with the way a dial turns: -1, 1; None for a
+/// press) gets that action. Gives back how many.
+pub fn relink_with(p: &mut Profile, known: &mut dyn FnMut(&str, Option<i32>) -> Option<Action>) -> usize {
+    fn fix(a: &mut Action, known: &mut dyn FnMut(&str, Option<i32>) -> Option<Action>, direction: Option<i32>, n: &mut usize) {
+        match a {
+            Action::Unavailable { command } => {
+                if let Some(new) = known(command, direction) {
+                    *a = new;
+                    *n += 1;
+                }
+            }
+            Action::Sequence { steps } => steps.iter_mut().for_each(|s| fix(s, known, direction, n)),
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    let knob = |k: &mut KnobBinding, known: &mut dyn FnMut(&str, Option<i32>) -> Option<Action>, n: &mut usize| {
+        fix(&mut k.left, known, Some(-1), n);
+        fix(&mut k.right, known, Some(1), n);
+        fix(&mut k.press, known, None, n);
+    };
+    for page in p.pages.iter_mut().chain(p.knob_pages.iter_mut()) {
+        for k in &mut page.keys {
+            fix(&mut k.action, known, None, &mut n);
+            fix(&mut k.fn_action, known, None, &mut n);
+            if let Some(s) = &mut k.second {
+                fix(&mut s.action, known, None, &mut n);
+            }
+        }
+        for k in &mut page.knobs {
+            knob(k, known, &mut n);
+        }
+    }
+    for k in p.round.iter_mut().chain(p.square.iter_mut()) {
+        fix(&mut k.action, known, None, &mut n);
+        fix(&mut k.fn_action, known, None, &mut n);
+    }
+    knob(&mut p.wheel, known, &mut n);
+    for w in &mut p.wheel_pages {
+        for k in &mut w.items {
+            knob(k, known, &mut n);
+        }
+        knob(&mut w.turn, known, &mut n);
+    }
+    n
 }
 
 /// Commands of Final Cut Pro without a key of their own that do the same as another
@@ -1918,6 +2079,89 @@ mod tests {
         // a dial that is not in the file keeps its name
         assert!(matches!(knobs[2].right, Action::Unavailable { .. }));
         assert_eq!(p.pages[0].keys[0].action, Action::Mute);
+    }
+
+    #[test]
+    fn a_new_shortcut_set_gives_amber_final_cut_keys_their_key_and_leaves_the_rest() {
+        let mut p = Profile::general();
+        let amber = |c: &str| Action::Unavailable { command: c.into() };
+        p.pages[0].keys[0].action = amber("$FinalCutPro___ResetAdjustVolume");
+        p.pages[0].keys[1].action = amber("$FinalCutPro___NoSuchCommand");
+        p.pages[0].keys[2].action = amber("$CaptureOne___ResetExposure");
+        p.pages[0].keys[3].action = Action::Shortcut { keys: "cmd+z".into() };
+        p.knob_pages = vec![Page::empty("k", [0, 0, 0])];
+        p.knob_pages[0].knobs[0].left = amber("$FinalCutPro___AdjustVolume");
+        p.knob_pages[0].knobs[0].right = amber("$FinalCutPro___AdjustVolume");
+        let keys: BTreeMap<String, String> = [("VolumeZero", "ctrl+alt+shift+v"), ("VolumeDown", "ctrl+-"), ("VolumeUp", "ctrl+=")]
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        assert_eq!(relink(&mut p, "FinalCutPro", &keys), 3);
+        assert_eq!(p.pages[0].keys[0].action, Action::Shortcut { keys: "ctrl+alt+shift+v".into() });
+        assert_eq!(p.knob_pages[0].knobs[0].left, Action::Shortcut { keys: "ctrl+-".into() });
+        assert_eq!(p.knob_pages[0].knobs[0].right, Action::Shortcut { keys: "ctrl+=".into() });
+        // no key for it, another app's, or set by hand: as it was
+        assert_eq!(p.pages[0].keys[1].action, amber("$FinalCutPro___NoSuchCommand"));
+        assert_eq!(p.pages[0].keys[2].action, amber("$CaptureOne___ResetExposure"));
+        assert_eq!(p.pages[0].keys[3].action, Action::Shortcut { keys: "cmd+z".into() });
+    }
+
+    #[test]
+    fn after_a_new_final_cut_set_every_key_does_the_command_it_did() {
+        let map = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<BTreeMap<_, _>>();
+        let old = map(&[("Copy", "cmd+c"), ("Blade", "ctrl+alt+shift+a"), ("Fade", "ctrl+alt+shift+b"), ("Gone", "ctrl+alt+shift+c")]);
+        let new = map(&[("Copy", "cmd+c"), ("Blade", "ctrl+alt+shift+b"), ("Fade", "ctrl+alt+shift+a")]);
+        let mut p = Profile::general();
+        let sc = |k: &str| Action::Shortcut { keys: k.into() };
+        p.pages[0].keys[0].action = sc("ctrl+alt+shift+a");
+        p.pages[0].keys[1].action = sc("ctrl+alt+shift+b");
+        p.pages[0].keys[2].action = sc("cmd+c");
+        p.pages[0].keys[3].action = sc("ctrl+alt+shift+c");
+        assert_eq!(rekey(&mut p, &old, &new), 3);
+        // the two that swapped keys still do their own command
+        assert_eq!(p.pages[0].keys[0].action, sc("ctrl+alt+shift+b"));
+        assert_eq!(p.pages[0].keys[1].action, sc("ctrl+alt+shift+a"));
+        assert_eq!(p.pages[0].keys[2].action, sc("cmd+c"));
+        assert_eq!(p.pages[0].keys[3].action, Action::Unavailable { command: "$FinalCutPro___Shortcuts___Gone".into() });
+    }
+
+    #[test]
+    fn a_final_cut_volume_dial_without_a_press_puts_the_volume_back_when_pressed() {
+        let info = r#"{"displayName":"P","nativePluginName":"FinalCutPro","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[]}],
+            "encoderPages":[{"name":"E","displayName":"E","controls":[
+                {"rotateAction":"$FinalCutPro___AdjustVolume","pressAction":""},
+                {"rotateAction":"$FinalCutPro___AdjustTimelineZoom","pressAction":""}]}],
+            "wheelPages":[],"workspaces":[]}]}}"#;
+        let p = profile_from(&crate::lp5::from_profile_info(info).unwrap(), &no_keys).profile;
+        let knobs = &p.knob_pages[0].knobs;
+        assert_eq!(knobs[0].press, Action::FinalCut { control: "volume_reset".into(), step: 0 });
+        // another dial keeps its empty press
+        assert_eq!(knobs[1].press, Action::None);
+    }
+
+    #[test]
+    fn mouse_clicks_the_settings_window_and_the_clipboard_folder_come_over() {
+        let info = r#"{"displayName":"P","nativePluginName":"Editor","layout":{"layoutModes":[{"modeName":"Main",
+            "touchPages":[{"name":"T","displayName":"T","controls":[
+                {"pressAction":"$@Generic___@MouseClick___AltLeft","fnPressAction":""},
+                {"pressAction":"$@Generic___@MouseClickRight","fnPressAction":""},
+                {"pressAction":"$@generic___@ActivateLoupedeckConfiguration","fnPressAction":""},
+                {"pressAction":"$@Generic___#DynamicFolder___DynamicFolder#Loupedeck.GenericPlugin.ClipboardDynamicFolder","fnPressAction":""},
+                {"pressAction":"$@Generic___#DynamicFolder___DynamicFolder#Some.Other.Folder","fnPressAction":""}]}],
+            "encoderPages":[{"name":"E","displayName":"E","controls":[{"rotateAction":"$DefaultMac___Brightness","pressAction":""}]}],"wheelPages":[],"workspaces":[]}]}}"#;
+        let p = profile_from(&crate::lp5::from_profile_info(info).unwrap(), &no_keys).profile;
+        let keys = &p.pages[0].keys;
+        assert_eq!(keys[0].action, Action::Click { button: "left".into(), with: "alt".into() });
+        assert_eq!(keys[1].action, Action::Click { button: "right".into(), with: String::new() });
+        assert_eq!(keys[2].action, Action::System { function: "ctnext_window".into() });
+        assert_eq!(keys[3].action, Action::Clipboard);
+        // a folder CTnext has nothing for keeps its name
+        assert!(matches!(keys[4].action, Action::Unavailable { .. }));
+        // the default profile's brightness dial: the Mac's own screen
+        let dial = &p.knob_pages[0].knobs[0];
+        assert_eq!(dial.left, Action::System { function: "brightness_down".into() });
+        assert_eq!(dial.right, Action::System { function: "brightness_up".into() });
     }
 
     #[test]

@@ -137,7 +137,7 @@ impl Profile {
             }
         }
         fn key(k: &KeyBinding, is: &mut dyn FnMut(&str) -> bool) -> bool {
-            has(&k.action, is) || has(&k.fn_action, is)
+            has(&k.action, is) || has(&k.fn_action, is) || k.second.as_ref().is_some_and(|s| has(&s.action, is))
         }
         fn knob(k: &KnobBinding, is: &mut dyn FnMut(&str) -> bool) -> bool {
             has(&k.left, is) || has(&k.right, is) || has(&k.press, is)
@@ -190,6 +190,24 @@ impl Profile {
             return Some(t!("profile \"{p0}\" has a wheel page with more than {MAX_WHEEL_ITEMS} parts", p0 = self.name, MAX_WHEEL_ITEMS = MAX_WHEEL_ITEMS));
         }
         None
+    }
+
+    /// Keys and dials of a Final Cut profile that still have the stand-in symbol of their
+    /// command get the one drawn for it since (see `symbols::renew`).
+    pub fn renew_symbols(&mut self) {
+        let fix = |label: &str, icon: &mut String| {
+            if let Some(new) = crate::symbols::renew(label, icon) {
+                *icon = new;
+            }
+        };
+        for page in self.pages.iter_mut().chain(self.knob_pages.iter_mut()) {
+            page.keys.iter_mut().for_each(|k| fix(&k.label, &mut k.icon));
+            page.knobs.iter_mut().for_each(|k| fix(&k.label, &mut k.icon));
+        }
+        self.round.iter_mut().chain(self.square.iter_mut()).for_each(|k| fix(&k.label, &mut k.icon));
+        for wp in &mut self.wheel_pages {
+            wp.items.iter_mut().for_each(|k| fix(&k.label, &mut k.icon));
+        }
     }
 
     /// Pictures of earlier versions (Logitech's, Apple's) become Tabler icons.
@@ -349,6 +367,93 @@ impl Profile {
         self.knob_defaults = std::mem::take(&mut self.knob_defaults).into_iter().map(|(k, v)| (map(k), if shared_knobs { map(v) } else { v })).collect();
         self.wheel_defaults = std::mem::take(&mut self.wheel_defaults).into_iter().map(|(k, w)| (map(k), w)).collect();
         true
+    }
+
+    /// The workspaces (groups) of the key pages, each once, in the order of the pages;
+    /// without the pages that have none.
+    pub fn workspaces(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.pages {
+            if !p.group.is_empty() && !out.contains(&p.group) {
+                out.push(p.group.clone());
+            }
+        }
+        out
+    }
+
+    /// Gives workspace `old` another name, on its key, knob and wheel pages alike (an
+    /// original's workspace holds all three). A name already in use joins the two.
+    pub fn rename_workspace(&mut self, old: &str, new: &str) {
+        let new = new.trim();
+        if old.is_empty() || new.is_empty() {
+            return;
+        }
+        for g in self.pages.iter_mut().chain(self.knob_pages.iter_mut()).map(|p| &mut p.group).chain(self.wheel_pages.iter_mut().map(|w| &mut w.group)) {
+            if g == old {
+                *g = new.to_string();
+            }
+        }
+    }
+
+    /// Before the own knob pages change in number: every key page keeps the knob page
+    /// it starts with now. (Without an entry a key page starts with the knob page of its
+    /// own number, cut off at the last; more or fewer knob pages would move that.)
+    fn pin_knob_defaults(&mut self) {
+        for p in 0..self.pages.len() {
+            let k = self.default_knobs(p);
+            self.knob_defaults.entry(p).or_insert(k);
+        }
+    }
+
+    /// Puts a knob page in at `index` among the profile's own knob pages; links to the
+    /// knob pages after it move along. Gives back where it is; None when the knobs
+    /// belong to the key pages (no own knob pages: a new key page brings its knobs) or
+    /// there are MAX_PAGES already.
+    pub fn insert_knob_page(&mut self, index: usize, page: Page) -> Option<usize> {
+        if self.knob_pages.is_empty() || self.knob_pages.len() >= MAX_PAGES {
+            return None;
+        }
+        self.pin_knob_defaults();
+        let index = index.min(self.knob_pages.len());
+        let shift = |p: usize| if p >= index { p + 1 } else { p };
+        self.for_each_action_mut(&mut |a| {
+            if let Action::GotoKnobPage { page } = a {
+                *page = shift(*page);
+            }
+        });
+        self.knob_defaults = std::mem::take(&mut self.knob_defaults).into_iter().map(|(k, v)| (k, shift(v))).collect();
+        let mut page = page;
+        page.normalise();
+        self.knob_pages.insert(index, page);
+        Some(index)
+    }
+
+    /// Puts a copy of own knob page `index` right after it ("… (copy)"); returns where.
+    pub fn duplicate_knob_page(&mut self, index: usize) -> Option<usize> {
+        let mut copy = self.knob_pages.get(index)?.clone();
+        copy.name = t!("{p0} (copy)", p0 = copy.name);
+        self.insert_knob_page(index + 1, copy)
+    }
+
+    /// Removes own knob page `index` (never the last one); buttons that went to it do
+    /// nothing now, key pages that started with it start with the one before it, links
+    /// to later knob pages move along.
+    pub fn remove_knob_page(&mut self, index: usize) {
+        if self.knob_pages.len() <= 1 || index >= self.knob_pages.len() {
+            return;
+        }
+        self.pin_knob_defaults();
+        self.knob_pages.remove(index);
+        self.for_each_action_mut(&mut |a| {
+            if let Action::GotoKnobPage { page } = a {
+                if *page == index {
+                    *a = Action::None;
+                } else if *page > index {
+                    *page -= 1;
+                }
+            }
+        });
+        self.knob_defaults = std::mem::take(&mut self.knob_defaults).into_iter().map(|(k, v)| (k, if v >= index { v.saturating_sub(1) } else { v })).collect();
     }
 
     pub fn knob_pages(&self) -> &[Page] {
@@ -517,6 +622,7 @@ impl Profile {
             lightroom_navigation_fixed: false,
             lightroom_page: 0,
             mac_fn_linked: true,
+            quick_develop_set: true,
             wheel_pages: Vec::new(),
             wheel_defaults: BTreeMap::new(),
             wheel_default: None,
@@ -596,6 +702,19 @@ impl Profile {
         self.square.resize_with(12, KeyBinding::default);
         self.fix_links();
         self.modernise_icons();
+        // stand-in symbols of Final Cut commands: our own drawings now
+        if self.app.contains("com.apple.FinalCut") || self.app.contains("Final Cut") {
+            self.renew_symbols();
+        }
+        // (and a Lightroom profile's, with the way each dial turns)
+        crate::lrc_layout::relink(self);
+        // amber keys of an earlier import whose command CTnext knows now: taken over
+        // (amber means nobody gave it anything else)
+        // (only for a press, as at import: a click or a mute on every tick of a dial would be
+        // something else entirely)
+        crate::original_import::relink_with(self, &mut |command, direction| {
+            direction.is_none().then(|| crate::original_import::context_free(command)).flatten()
+        });
         if !self.mac_fn_linked {
             // once: empty Fn buttons become the Mac's own Fn key
             self.mac_fn_linked = true;

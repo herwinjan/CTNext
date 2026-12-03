@@ -139,6 +139,17 @@ pub enum Action {
         #[serde(default)]
         step: i32,
     },
+    /// A mouse click where the pointer is: `button` "left", "right" or "double" (a
+    /// double click with the left button), with `with` held ("", "alt", "cmd", "shift",
+    /// "ctrl").
+    Click {
+        button: String,
+        #[serde(default)]
+        with: String,
+    },
+    /// A key that shows the start of what is on the Mac's clipboard, and pastes it (⌘V)
+    /// when pressed. What an app marks as secret (a password) is not shown.
+    Clipboard,
     /// Applies an effect ("effect") or a transition ("transition") of Final Cut Pro to
     /// what is selected there, by its name in Final Cut's browser.
     FinalCutApply {
@@ -159,7 +170,7 @@ pub enum Action {
 }
 
 /// The macOS functions, with their names in the editor.
-pub const SYSTEM: [(&str, &str); 7] = [
+pub const SYSTEM: [(&str, &str); 10] = [
     ("mission_control", "Mission Control"),
     ("app_windows", "Windows of this app (App Exposé)"),
     ("desktop", "Show desktop"),
@@ -167,7 +178,14 @@ pub const SYSTEM: [(&str, &str); 7] = [
     ("screenshot", "Screenshot"),
     ("spotlight", "Spotlight"),
     ("display_sleep", "Display off"),
+    // the Mac's brightness keys: the built-in screen (as the original did, not an external one)
+    ("brightness_up", "Mac screen brighter"),
+    ("brightness_down", "Mac screen darker"),
+    ("ctnext_window", "Show the CTnext window"),
 ];
+
+/// The mouse clicks, with their names in the editor.
+pub const CLICKS: [(&str, &str); 3] = [("left", "Click"), ("right", "Right-click"), ("double", "Double-click")];
 
 /// The media commands, with their names in the editor.
 pub const MEDIA: [(&str, &str); 5] =
@@ -287,6 +305,14 @@ impl Action {
         matches!(self, Action::Shell { .. } | Action::RaycastScript { .. } | Action::OpenUrl { .. } | Action::Raycast { .. } | Action::OpenApp { .. })
     }
 
+    /// A key press that types a character: one key (a letter, a digit, a sign), with
+    /// nothing held but Shift.
+    fn types_a_character(&self) -> bool {
+        let Action::Shortcut { keys } = self else { return false };
+        let (mods, key) = crate::actions::parse_shortcut(keys);
+        key.chars().count() == 1 && mods.iter().all(|m| m == "shift")
+    }
+
     /// To be judged before it comes in: it starts something, or acts through a plug-in
     /// (a script or any service on a Home Assistant server, say), or it is a macro with
     /// such a step (judged as a whole: an app opened, then text typed into it). Typing
@@ -294,7 +320,12 @@ impl Action {
     /// command), or text with a Return in it (typed into a terminal, it runs).
     pub fn needs_review(&self) -> bool {
         match self {
-            Action::Sequence { steps } => steps.iter().any(|s| s.needs_review() || matches!(s, Action::Text { .. })),
+            // (typing one key at a time is typing too, and a click lands where the pointer
+            // is: a macro of ⌘Space, t, e, r, m… and Return opens a program and gives it a
+            // command just as "type text" does)
+            Action::Sequence { steps } => {
+                steps.iter().any(|s| s.needs_review() || matches!(s, Action::Text { .. } | Action::Click { .. }) || s.types_a_character())
+            }
             Action::Plugin { plugin, .. } => !plugin.is_empty(),
             Action::Text { text } => text.contains(['\n', '\r']),
             a => a.starts_programs(),
@@ -358,6 +389,15 @@ impl Action {
                 *dy = (*dy).clamp(-500, 500);
             }
             Action::Sequence { steps } => steps.truncate(MAX_STEPS),
+            // (from a file: only what the lists offer; anything else a plain click)
+            Action::Click { button, with } => {
+                if !CLICKS.iter().any(|(v, _)| v == button) {
+                    *button = "left".into();
+                }
+                if !crate::actions::HOLD_KEYS.iter().any(|(v, _)| v == with) {
+                    with.clear();
+                }
+            }
             Action::Text { text } if text.chars().count() > MAX_TEXT => *text = text.chars().take(MAX_TEXT).collect(),
             Action::Plugin { plugin, action, params, .. } => {
                 // ids are plain ASCII (see the plugins module): anything else can't be one
@@ -379,7 +419,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 36] = [
+    pub const KINDS: [&'static str; 38] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -416,6 +456,8 @@ impl Action {
         "Final Cut Pro control",
         "Final Cut Pro effect or transition",
         "DaVinci Resolve control",
+        "Clipboard: show and paste",
+        "Mouse click",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -456,6 +498,8 @@ impl Action {
             Action::FinalCut { .. } => 33,
             Action::FinalCutApply { .. } => 34,
             Action::Resolve { .. } => 35,
+            Action::Clipboard => 36,
+            Action::Click { .. } => 37,
         }
     }
 
@@ -496,8 +540,16 @@ impl Action {
             33 => Action::FinalCut { control: "temperature".into(), step: 1 },
             34 => Action::FinalCutApply { what: "effect".into(), name: String::new() },
             35 => Action::Resolve { control: "contrast".into(), step: 1 },
+            36 => Action::Clipboard,
+            37 => Action::Click { button: "left".into(), with: String::new() },
             _ => Action::None,
         }
+    }
+
+    /// A key that keeps its picture up to date by itself (time, date, clipboard): never
+    /// part of a block, drawn anew on the clock's tick.
+    pub fn shows_live(&self) -> bool {
+        matches!(self, Action::Info { .. } | Action::Clipboard)
     }
 
     pub fn describe(&self) -> String {
@@ -584,6 +636,15 @@ impl Action {
             Action::SetVolume { level } => t!("Volume to {level}%", level = level),
             Action::GotoProfile { name } => t!("Profile {name}", name = name),
             Action::Back => t!("Back").into(),
+            Action::Clipboard => t!("Clipboard").into(),
+            Action::Click { button, with } => {
+                let b = CLICKS.iter().find(|(v, _)| v == button).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| button.clone());
+                let w = crate::actions::HOLD_KEYS.iter().find(|(v, _)| v == with).map(|(_, n)| n.to_string());
+                match w {
+                    Some(w) => format!("{w} + {b}"),
+                    None => b,
+                }
+            }
             Action::Plugin { plugin, action, .. } if plugin.is_empty() || action.is_empty() => t!("Plug-in (not chosen yet)").into(),
             Action::Plugin { plugin, action, params, .. } => crate::plugins::describe(plugin, action, params),
             Action::Info { what } => INFO.iter().find(|(w, _)| w == what).map(|(_, n)| t!("Shows {n}", n = crate::i18n::tr(n))).unwrap_or_default(),
@@ -624,6 +685,60 @@ pub struct KeyBinding {
     /// Its colour is the page's (the colour of the page's first key) instead of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_color: bool,
+    /// A touch key with two states (on/off): a press does what the state shown does and
+    /// switches to the other. This is the second state; the first is the key's own name,
+    /// picture and action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second: Option<KeyState>,
+}
+
+/// The second state of a key with two (see `KeyBinding::second`).
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct KeyState {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub icon_tint: bool,
+    #[serde(default)]
+    pub action: Action,
+    /// Its own colour and style; None: as the first state (a second state made before
+    /// it had its own, or never changed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<StateLook>,
+}
+
+/// The colour and style of a state of a key with two.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct StateLook {
+    pub color: [u8; 3],
+    #[serde(default)]
+    pub page_color: bool,
+    #[serde(default)]
+    pub style: KeyStyle,
+    #[serde(default)]
+    pub accent: Accent,
+}
+
+impl KeyBinding {
+    /// Its two states change places (name, picture, colour, style, action): to show or
+    /// edit the second as if it were the key. Nothing for a key with one state.
+    pub fn swap_state(&mut self) {
+        if let Some(s) = &mut self.second {
+            std::mem::swap(&mut self.label, &mut s.label);
+            std::mem::swap(&mut self.icon, &mut s.icon);
+            std::mem::swap(&mut self.icon_tint, &mut s.icon_tint);
+            std::mem::swap(&mut self.action, &mut s.action);
+            let mine = StateLook { color: self.color, page_color: self.page_color, style: self.style, accent: self.accent };
+            // (none of its own yet: it looks as the first)
+            let theirs = s.look.replace(mine).unwrap_or(mine);
+            self.color = theirs.color;
+            self.page_color = theirs.page_color;
+            self.style = theirs.style;
+            self.accent = theirs.accent;
+        }
+    }
 }
 
 /// How a touch key looks.
@@ -740,6 +855,10 @@ pub struct KnobBinding {
     /// Colour of its part of the side screen, as the keys have (black: none).
     #[serde(default)]
     pub color: [u8; 3],
+    /// Own text under the name on the side screen, in place of what CTnext says it does
+    /// ("● Shift+Z"). Empty: CTnext's.
+    #[serde(default)]
+    pub hint: String,
 }
 
 /// How a wheel page uses the round screen.
@@ -890,6 +1009,10 @@ pub struct Profile {
     /// The two Fn buttons were linked once to the Mac's Fn key.
     #[serde(default)]
     pub mac_fn_linked: bool,
+    /// Once: Library dials that an earlier import gave a Develop slider were turned into
+    /// Quick Develop (see `lrc_layout::relink`); what the owner chooses after that stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick_develop_set: bool,
     /// The imported wheel pages were made once: removing them all later keeps them gone.
     #[serde(default)]
     pub wheel_pages_added: bool,

@@ -637,13 +637,20 @@ impl NativePlugins {
 
         // managing it
         let mut manage = Vec::new();
-        if info.allowed {
-            manage.push(self.button(t!("Restart"), Req::Restart(m.id.clone())).v());
+        // (grey, not hidden, when it can't: a plug-in that may not run, one that comes with CTnext)
+        let restart = self.button(t!("Restart"), Req::Restart(m.id.clone()));
+        restart.setEnabled(info.allowed);
+        if !info.allowed {
+            restart.setToolTip(Some(&ns(t!("It is switched off: switch it on to start it"))));
         }
+        manage.push(restart.v());
         manage.push(self.button(t!("Show in Finder"), Req::ShowInFinder(info.dir.clone())).v());
-        if !info.builtin {
-            manage.push(self.button(t!("Remove…"), Req::AskRemove(m.id.clone(), m.tr(&m.name).to_string())).v());
+        let remove = self.button(t!("Remove…"), Req::AskRemove(m.id.clone(), m.tr(&m.name).to_string()));
+        remove.setEnabled(!info.builtin);
+        if info.builtin {
+            remove.setToolTip(Some(&ns(t!("It comes with CTnext: switch it off instead"))));
         }
+        manage.push(remove.v());
         rows.push(vec![label(mtm, t!("Manage:")).v(), hstack(mtm, &manage)]);
 
         // its messages

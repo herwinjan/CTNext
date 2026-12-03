@@ -202,6 +202,40 @@ local function maskChange(change)
         Develop[change](kind, subtype)
     end
 end
+-- The Library's Quick Develop: a setting of the selected photos a step up or down (the
+-- small < > buttons), or back to 0 (dir 0), without leaving the Library.
+-- quickDevelopAdjustImage's size is in the units of its buttons: for Exposure 16.5 is
+-- the small step, for the others 5 (measured by others; Adobe does not say).
+local quickSettings = { Exposure = 16.5, Contrast = 5, Highlights = 5, Shadows = 5, Whites = 5, Blacks = 5, Clarity = 5, Vibrance = 5, Saturation = 5 }
+withArgument.QuickDevelop = { 'photo', function(setting, dir)
+    local step = quickSettings[setting]
+    if not step then error('Unknown Quick Develop setting: ' .. tostring(setting)) end
+    local catalog = Application.activeCatalog()
+    catalog:withWriteAccessDo('CTnext: ' .. setting, function()
+        for _, photo in ipairs(catalog:getTargetPhotos()) do
+            if dir == 0 then
+                local name = setting .. ((setting == 'Vibrance' or setting == 'Saturation') and '' or '2012')
+                photo:applyDevelopSettings({ [name] = 0 })
+            else
+                photo:quickDevelopAdjustImage(setting, dir * step)
+            end
+        end
+    end)
+end, adjust = true }
+-- Sliders whose own step is too big: Lightroom moves Defringe 5 at a time (of 0..20),
+-- so four clicks crossed the whole range. These are set one unit further instead
+-- (measured in Lightroom Classic, 3 December 2026), within their range.
+local fineStep = { DefringePurpleAmount = 1, DefringePurpleHueLo = 1, DefringePurpleHueHi = 1,
+    DefringeGreenAmount = 1, DefringeGreenHueLo = 1, DefringeGreenHueHi = 1 }
+local function stepBy(param, delta)
+    local now = Develop.getValue(param)
+    if type(now) ~= 'number' then error('Lightroom gives no value for ' .. param) end
+    local lo, hi = Develop.getRange(param)
+    local to = now + delta
+    if type(lo) == 'number' and to < lo then to = lo end
+    if type(hi) == 'number' and to > hi then to = hi end
+    Develop.setValue(param, to)
+end
 withArgument.MaskAdd = { 'develop', maskChange('addToCurrentMask') }
 withArgument.MaskSubtract = { 'develop', maskChange('subtractFromCurrentMask') }
 -- Reads a preset file ("s = { ... }") as data only: strings, numbers, true/false/nil,
@@ -442,7 +476,7 @@ Tasks.startAsyncTask(function()
         if os.time() ~= beat or now ~= written then
             beat, written = os.time(), now
             local f = io.open(Paths.child(root, 'heartbeat'), 'w')
-            if f then f:write('8|' .. tostring(beat) .. '|' .. now); f:close() end
+            if f then f:write('10|' .. tostring(beat) .. '|' .. now); f:close() end
         end
         local pending = {}
         if Files.exists(queue) then
@@ -474,9 +508,10 @@ Tasks.startAsyncTask(function()
                             View.switchToModule('develop')
                             Tasks.sleep(0.2)
                         end
-                        if argument then command[2](argument)
+                        if argument then command[2](argument, dir)
                         elseif command then command[2](dir)
                         elseif isLocal then adjustLocal(param, dir)
+                        elseif fineStep[param] and dir ~= 0 then stepBy(param, dir * fineStep[param])
                         elseif direction == '-1' then Develop.decrement(param)
                         elseif direction == '1' then Develop.increment(param)
                         elseif direction == '0' then Develop.resetToDefault(param) end

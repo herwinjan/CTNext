@@ -305,7 +305,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_button_frames() {
+    fn the_consoles_button_and_knob_frames_are_decoded() {
         let mut p = FrameParser::default();
         let frames = p.push(&[0x82, 0x05, 0x05, 0x00, 0x00, 0x07, 0x00, 0x82, 0x05]);
         assert_eq!(frames.len(), 1);
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn frames_large_messages() {
+    fn a_long_message_says_its_length_in_its_frame() {
         let f = frame(&vec![0u8; 300]);
         assert_eq!(f.len(), 314);
         assert_eq!(&f[6..10], &300u32.to_be_bytes());

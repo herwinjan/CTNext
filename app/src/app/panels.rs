@@ -78,7 +78,13 @@ impl CtnextApp {
 
     /// Something needs you: shown under the title strip only while it lasts.
     pub(super) fn has_warning(&self) -> bool {
-        self.port_busy || !self.perm_ok || self.save_failed.is_some() || self.cfg.load_problem.is_some()
+        self.port_busy || !self.perm_ok || self.save_failed.is_some() || self.cfg.load_problem.is_some() || self.no_profile_for_all_apps()
+    }
+
+    /// Switching along with the app in front, but no profile is for "all apps": in an app
+    /// without a profile of its own the console keeps the last one (GitHub #3).
+    fn no_profile_for_all_apps(&self) -> bool {
+        self.cfg.follow_front_app && !self.cfg.profiles.iter().any(|p| p.app.trim().is_empty())
     }
 
     pub(super) fn warning_bar(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -101,6 +107,22 @@ impl CtnextApp {
         }
         if let Some(e) = &self.save_failed {
             ui.label(egui::RichText::new(t!("⚠  Changes not saved yet ({e}). CTnext tries again every 10 seconds.", e = e)).color(text).strong());
+        }
+        if self.no_profile_for_all_apps() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(t!("⚠  No profile is for all apps: in an app without its own profile the console keeps the last profile."))
+                        .color(text)
+                        .strong(),
+                );
+                let main = self.cfg.profiles.first().map(|p| p.name.clone()).unwrap_or_default();
+                if ui.button(t!("Make \"{p0}\" the profile for all apps", p0 = main)).clicked()
+                    && let Some(p) = self.cfg.profiles.first_mut()
+                {
+                    p.app = String::new();
+                    self.changed(now);
+                }
+            });
         }
         if let Some(problem) = self.cfg.load_problem.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -243,11 +265,18 @@ impl CtnextApp {
                 changed |= app_picker(ui, "profile-app", &mut self.cfg.profiles[pi].app, &self.catalog, Some(t!("All apps")));
                 // (not the app in front now: that is CTnext itself as soon as you click)
                 let front = self.other_app.clone();
-                if let Some(f) = &front
-                    && ui.button(t!("Use the active app ({p0})", p0 = f.name)).clicked()
-                {
-                    self.cfg.profiles[pi].app = if f.path.is_empty() { f.name.clone() } else { f.path.clone() };
-                    changed = true;
+                match &front {
+                    Some(f) => {
+                        if ui.button(t!("Use the active app ({p0})", p0 = f.name)).clicked() {
+                            self.cfg.profiles[pi].app = if f.path.is_empty() { f.name.clone() } else { f.path.clone() };
+                            changed = true;
+                        }
+                    }
+                    // (none seen yet: grey, and why)
+                    None => {
+                        ui.add_enabled(false, egui::Button::new(t!("Use the active app")))
+                            .on_disabled_hover_text(t!("Click in another app first: CTnext then knows which one was active"));
+                    }
                 }
                 // (its app is chosen: the profile just made needs no coming back to)
                 if previous_app != self.cfg.profiles[pi].app {
@@ -274,17 +303,18 @@ impl CtnextApp {
                     if ui.button(t!("Your original Loupedeck profile")).clicked() {
                         self.profile_reader.open = true;
                     }
-                    if !crate::lightroom::ready() {
-                        if ui.button(t!("Show plug-in in Lightroom")).clicked()
-                            && let Err(e) = crate::lightroom::show_plugin()
-                        {
-                            self.log(e);
-                        }
-                        if ui.button(t!("Prepare the link again")).clicked()
-                            && let Err(e) = crate::lightroom::install()
-                        {
-                            self.log(e);
-                        }
+                    // (only needed while the link does not work: grey when it does)
+                    let broken = !crate::lightroom::ready();
+                    let works = t!("The link with Lightroom works");
+                    if ui.add_enabled(broken, egui::Button::new(t!("Show plug-in in Lightroom"))).on_disabled_hover_text(works).clicked()
+                        && let Err(e) = crate::lightroom::show_plugin()
+                    {
+                        self.log(e);
+                    }
+                    if ui.add_enabled(broken, egui::Button::new(t!("Prepare the link again"))).on_disabled_hover_text(works).clicked()
+                        && let Err(e) = crate::lightroom::install()
+                    {
+                        self.log(e);
                     }
                 }
             });
@@ -316,10 +346,19 @@ impl CtnextApp {
         let mut duplicate: Option<usize> = None;
         let n_pages = self.prof().pages.len();
         let mut page_rows: Vec<(usize, Rect)> = Vec::new();
+        // the workspaces: a heading where one starts (only when the profile has any)
+        let workspaces = self.prof().workspaces();
+        let mut set_group: Option<(usize, String)> = None;
+        let mut group_done: Option<(String, String)> = None;
         egui::ScrollArea::vertical().id_salt("touch-pages").max_height(320.0).show(ui, |ui| {
             for i in 0..n_pages {
                 let p = &self.cfg.profiles[self.profile].pages[i];
                 let (name, color) = (p.name.clone(), p.keys.first().map(|k| k.color).unwrap_or(PALETTE[0]));
+                let group = p.group.clone();
+                let starts = i == 0 || self.cfg.profiles[self.profile].pages[i - 1].group != group;
+                if !workspaces.is_empty() && starts {
+                    group_done = group_done.take().or_else(|| self.workspace_heading(ui, &group, i));
+                }
                 if let Some((false, j, text)) = &mut self.renaming
                     && *j == i
                 {
@@ -359,6 +398,30 @@ impl CtnextApp {
                         self.rename_focus = true;
                         ui.close();
                     }
+                    ui.menu_button(t!("Workspace"), |ui| {
+                        for w in &workspaces {
+                            if ui.radio(group == *w, w).clicked() {
+                                set_group = Some((i, w.clone()));
+                                ui.close();
+                            }
+                        }
+                        if ui.radio(group.is_empty(), t!("No workspace")).clicked() {
+                            set_group = Some((i, String::new()));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button(t!("New workspace")).clicked() {
+                            let mut n = workspaces.len() + 1;
+                            let mut name = t!("Workspace {p0}", p0 = n);
+                            while workspaces.contains(&name) {
+                                n += 1;
+                                name = t!("Workspace {p0}", p0 = n);
+                            }
+                            set_group = Some((i, name));
+                            ui.close();
+                        }
+                        ui.label(egui::RichText::new(t!("Swiping and next/previous page stay within a workspace.")).small().color(Color32::GRAY));
+                    });
                 });
             }
         });
@@ -370,6 +433,18 @@ impl CtnextApp {
         }
         if let Some(i) = goto {
             self.set_page(i);
+        }
+        if let Some((i, g)) = set_group
+            && let Some(page) = self.prof_mut().pages.get_mut(i)
+        {
+            page.group = g;
+            self.changed(now);
+        }
+        if let Some((old, new)) = group_done
+            && old != new.trim()
+        {
+            self.prof_mut().rename_workspace(&old, &new);
+            self.changed(now);
         }
         // let go somewhere else (outside the window, say): nothing moves
         if self.dragging.is_some() && ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -444,9 +519,46 @@ impl CtnextApp {
         ui.label(egui::RichText::new(t!("Double-click a name to change it.")).small().color(Color32::from_gray(120)));
     }
 
+    /// The heading above the pages of a workspace (the first page `at`); double-click it
+    /// to give the workspace another name. Gives back (old, new) when that is done.
+    fn workspace_heading(&mut self, ui: &mut egui::Ui, group: &str, at: usize) -> Option<(String, String)> {
+        if let Some((old, text, i)) = &mut self.group_renaming
+            && old == group
+            && *i == at
+        {
+            return match rename_field(ui, text, &mut self.rename_focus) {
+                Some(true) => self.group_renaming.take().map(|(old, new, _)| (old, new)),
+                Some(false) => {
+                    self.group_renaming = None;
+                    None
+                }
+                None => None,
+            };
+        }
+        ui.add_space(4.0);
+        let title = if group.is_empty() { t!("No workspace").to_string() } else { group.to_string() };
+        let r = ui.add(egui::Label::new(egui::RichText::new(title).small().strong().color(Color32::from_gray(140))).sense(Sense::click()));
+        // (pages without a workspace have no name to change)
+        if !group.is_empty() {
+            let r = r.on_hover_text(t!("Workspace: double-click to rename it"));
+            if r.double_clicked() {
+                self.group_renaming = Some((group.to_string(), group.to_string(), at));
+                self.rename_focus = true;
+            }
+        }
+        None
+    }
+
     /// Which knob settings the knobs have now.
     fn knob_page_choice(&mut self, ui: &mut egui::Ui, now: f64) {
-        if !self.prof().knob_pages.is_empty() {
+        if self.prof().knob_pages.is_empty() {
+            // (no own knob pages: nothing to choose or add; said, not hidden)
+            ui.add_space(10.0);
+            section(ui, t!("KNOBS"));
+            ui.label(
+                egui::RichText::new(t!("In this profile the knobs go with the key page: a new page brings its own.")).small().color(Color32::from_gray(120)),
+            );
+        } else {
             ui.add_space(10.0);
             section(ui, t!("KNOBS"));
             let mut bank = self.knob_bank();
@@ -460,8 +572,78 @@ impl CtnextApp {
                 },
             );
             if bank != before {
+                self.knob_renaming = None;
                 self.run_action(Action::GotoKnobPage { page: bank }, now);
             }
+            self.knob_page_buttons(ui, bank, now);
+        }
+    }
+
+    /// New, copy, rename and remove for the profile's own knob pages (an imported
+    /// profile has them; in another one a key page brings its own knobs).
+    fn knob_page_buttons(&mut self, ui: &mut egui::Ui, bank: usize, now: f64) {
+        if let Some(text) = &mut self.knob_renaming {
+            match rename_field(ui, text, &mut self.rename_focus) {
+                Some(true) => {
+                    let text = text.trim().to_string();
+                    self.knob_renaming = None;
+                    if !text.is_empty()
+                        && let Some(page) = self.prof_mut().knob_pages.get_mut(bank)
+                    {
+                        page.name = text;
+                        self.changed(now);
+                    }
+                }
+                Some(false) => self.knob_renaming = None,
+                None => {}
+            }
+        }
+        let n = self.prof().knob_pages.len();
+        // (at most MAX_PAGES: a profile with more could be exported but not imported again)
+        let room = n < crate::config::MAX_PAGES;
+        let full = t!("At most {p0} knob pages", p0 = crate::config::MAX_PAGES);
+        let mut made = None;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(room, egui::Button::new(egui::RichText::new("+").size(16.0)))
+                .on_hover_text(t!("New knob page"))
+                .on_disabled_hover_text(&full)
+                .clicked()
+            {
+                let mut page = Page::empty(&t!("Knobs {p0}", p0 = n + 1), PALETTE[0]);
+                // (in the group of the knob page you are on, so swiping reaches it)
+                page.group = self.prof().knob_pages.get(bank).map(|p| p.group.clone()).unwrap_or_default();
+                made = self.prof_mut().insert_knob_page(bank + 1, page);
+            }
+            if ui
+                .add_enabled(room, egui::Button::new(egui::RichText::new("⧉").size(15.0)))
+                .on_hover_text(t!("Duplicate this knob page"))
+                .on_disabled_hover_text(&full)
+                .clicked()
+            {
+                made = self.prof_mut().duplicate_knob_page(bank);
+            }
+            // (in words: the window's font has no pencil sign)
+            if ui.button(t!("Rename")).on_hover_text(t!("Rename this knob page")).clicked() {
+                self.knob_renaming = self.prof().knob_pages.get(bank).map(|p| p.name.clone());
+                self.rename_focus = true;
+            }
+            if ui
+                .add_enabled(n > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
+                .on_hover_text(t!("Delete this knob page (⌘Z undoes it)"))
+                .on_disabled_hover_text(t!("A profile keeps at least one knob page"))
+                .clicked()
+            {
+                self.prof_mut().remove_knob_page(bank);
+                self.knob_renaming = None;
+                self.changed(now);
+                self.run_action(Action::GotoKnobPage { page: bank.saturating_sub(1) }, now);
+            }
+        });
+        if let Some(at) = made {
+            self.knob_renaming = None;
+            self.changed(now);
+            self.run_action(Action::GotoKnobPage { page: at }, now);
         }
     }
 
@@ -531,9 +713,18 @@ impl CtnextApp {
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE) {
             return self.log(t!("Importing failed: the file is too large for a CTnext profile"));
         }
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
             Err(e) => return self.log(t!("Importing failed: {e}", e = e)),
+        };
+        // an original Loupedeck profile under another name (a zip, as .lp5 is): taken
+        // over as one, instead of failing on it as text
+        if bytes.starts_with(b"PK\x03\x04") {
+            return self.import_original_file(&path, now);
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            return self
+                .log(t!("Importing failed: this is no CTnext profile (that is a .json file made with Export) and no original Loupedeck profile (.lp5)"));
         };
         let found = match crate::config::profiles_from_file(&text) {
             Ok(found) => found,
@@ -660,7 +851,7 @@ impl CtnextApp {
     /// File → Shortcut Set for Final Cut Pro: makes a file Final Cut can import, in which
     /// the commands without a key have one, and keeps a copy so CTnext knows those keys.
     /// With a copy kept already, it can also be given up.
-    pub(super) fn final_cut_set(&mut self) {
+    pub(super) fn final_cut_set(&mut self, now: f64) {
         use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
         let title = t!("Shortcut set for Final Cut Pro");
         let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
@@ -742,14 +933,31 @@ impl CtnextApp {
         let Some(out) = save.save_file() else { return };
         let resources = std::path::Path::new(&app).join("Contents/Resources");
         let dir = kept.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        // the keys of the set made before: a key a profile took from it may move in the new one
+        let old_keys =
+            crate::finalcut_set::read_plist(&crate::finalcut_set::kept_here()).map(|v| crate::original_import::command_set_keys(&v)).unwrap_or_default();
         match crate::finalcut_set::make(&resources, base.as_deref(), &out, &dir, &crate::finalcut_set::languages(), &taken) {
             Ok(n) => {
                 self.log(t!("Shortcut set for Final Cut Pro made: {n} commands got a key", n = n));
+                // the amber keys of the profiles that are a Final Cut command get their key
+                // now, without importing the original again (that would undo own changes)
+                let paths: Vec<String> = self.catalog.apps.iter().map(|a| a.path.clone()).collect();
+                let keys = crate::original_import::app_keys("FinalCutPro", &paths);
+                let (moved, linked) = crate::original_import::follow_new_final_cut_set(&mut self.cfg.profiles, &old_keys, &keys);
+                if moved > 0 {
+                    self.changed(now);
+                    self.log(t!("Final Cut keys that moved in the new set were followed: {moved}", moved = moved));
+                }
+                if linked > 0 {
+                    self.changed(now);
+                    self.log(t!("Amber keys that are a Final Cut command got their key: {linked}", linked = linked));
+                }
                 MessageDialog::new()
                     .set_title(title)
                     .set_description(t!(
-                        "{n} commands got a key. Now in Final Cut Pro:\n\n1. Choose Final Cut Pro → Command Sets → Import… and pick the file you just saved.\n2. Choose Final Cut Pro → Command Sets → CTnext.\n\nFrom now on CTnext uses these keys. Import your original Final Cut Pro profile again and its amber keys that are a Final Cut command work.",
-                        n = n
+                        "{n} commands got a key, and {linked} amber keys of your profiles that are a Final Cut command now have theirs. Now in Final Cut Pro:\n\n1. Choose Final Cut Pro → Command Sets → Import… and pick the file you just saved.\n2. Choose Final Cut Pro → Command Sets → CTnext.\n\nFrom then on these keys work.",
+                        n = n,
+                        linked = linked
                     ))
                     .show();
             }

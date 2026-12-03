@@ -259,7 +259,7 @@ pub mod clock {
         }
 
         #[test]
-        fn moon_phases() {
+        fn the_moon_phase_is_full_and_new_on_known_dates() {
             // full moon 24 November 2026 ~14:53 UTC; new moon 9 November 2026 ~07:02 UTC
             // the average cycle is used: up to about half a day off (0.02 of a cycle)
             assert!((moon_phase(1_795_532_000) - 0.5).abs() < 0.03);

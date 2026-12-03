@@ -155,12 +155,45 @@ pub fn svg(name: &str) -> Option<&'static str> {
         "x" => include_str!("../assets/tabler/x.svg"),
         "zoom-in" => include_str!("../assets/tabler/zoom-in.svg"),
         "zoom-out" => include_str!("../assets/tabler/zoom-out.svg"),
+        // drawn for CTnext itself (assets/own), in the same style
+        "ct-blade" => include_str!("../assets/own/ct-blade.svg"),
+        "ct-clip-height" => include_str!("../assets/own/ct-clip-height.svg"),
+        "ct-clip-off" => include_str!("../assets/own/ct-clip-off.svg"),
+        "ct-exposure" => include_str!("../assets/own/ct-exposure.svg"),
+        "ct-gradient-mask" => include_str!("../assets/own/ct-gradient-mask.svg"),
+        "ct-jog" => include_str!("../assets/own/ct-jog.svg"),
+        "ct-keyframe" => include_str!("../assets/own/ct-keyframe.svg"),
+        "ct-keyframe-add" => include_str!("../assets/own/ct-keyframe-add.svg"),
+        "ct-levels" => include_str!("../assets/own/ct-levels.svg"),
+        "ct-mask" => include_str!("../assets/own/ct-mask.svg"),
+        "ct-range" => include_str!("../assets/own/ct-range.svg"),
+        "ct-rating-off" => include_str!("../assets/own/ct-rating-off.svg"),
+        "ct-transition" => include_str!("../assets/own/ct-transition.svg"),
+        "ct-trim-end" => include_str!("../assets/own/ct-trim-end.svg"),
+        "ct-trim-start" => include_str!("../assets/own/ct-trim-start.svg"),
+        "ct-waveform" => include_str!("../assets/own/ct-waveform.svg"),
         _ => return None,
     })
 }
 
 /// The icons in the picker, with Dutch search words.
 pub const PICKER: &[(&str, &str)] = &[
+    ("ct-trim-start", "begin trimmen trim start"),
+    ("ct-trim-end", "einde trimmen trim end"),
+    ("ct-range", "bereik selectie range"),
+    ("ct-blade", "mes knippen blade"),
+    ("ct-transition", "overgang transition"),
+    ("ct-keyframe", "keyframe sleutelbeeld"),
+    ("ct-keyframe-add", "keyframe toevoegen"),
+    ("ct-clip-off", "clip uit uitschakelen"),
+    ("ct-waveform", "golfvorm audio waveform"),
+    ("ct-clip-height", "cliphoogte hoogte"),
+    ("ct-jog", "jog wiel"),
+    ("ct-exposure", "belichting exposure"),
+    ("ct-levels", "niveaus levels histogram"),
+    ("ct-mask", "masker mask"),
+    ("ct-gradient-mask", "verloopmasker verloop gradient"),
+    ("ct-rating-off", "waardering wissen sterren uit"),
     ("player-play", "afspelen play"),
     ("player-pause", "pauze"),
     ("player-stop", "stop"),
@@ -310,9 +343,9 @@ pub fn by_name(name: &str) -> Option<&'static str> {
     } else if has("razor") || has("blade") {
         "cut"
     } else if has("keyframe") {
-        "circle-dot"
+        "ct-keyframe"
     } else if has("jog") {
-        "arrows-left-right"
+        "ct-jog"
     } else if has("shuttle") {
         "player-track-next"
     } else if has("scroll") {
@@ -341,16 +374,16 @@ pub fn final_cut(command: &str) -> Option<&'static str> {
         "ReplaceWithGap" => "trash-x",
         "UndoChanges" => "arrow-back-up",
         "RedoChanges" => "arrow-forward-up",
-        "BladeAtPlayhead" | "BladeAll" | "SelectToolBlade" => "cut",
+        "BladeAtPlayhead" | "BladeAll" | "SelectToolBlade" => "ct-blade",
         "SelectAll" => "select-all",
         "ClearSelection" => "deselect",
-        "EnableOrDisableEdit" => "eye-off",
+        "EnableOrDisableEdit" => "ct-clip-off",
         "ToggleSelectedEffectsOff" => "eye-x",
         "RemoveEffects" => "x",
         "AddMarker" | "ChangeMarker" => "bookmark",
-        "AddKeyframe" => "circle-plus",
-        "ChangeKeyframe" => "circle-dot",
-        "AddTransition" => "arrows-exchange",
+        "AddKeyframe" => "ct-keyframe-add",
+        "ChangeKeyframe" => "ct-keyframe",
+        "AddTransition" => "ct-transition",
         "Favorite" => "star",
         "Import" => "file-import",
         "ExportXML" | "ExportCaptions" => "file-export",
@@ -362,8 +395,9 @@ pub fn final_cut(command: &str) -> Option<&'static str> {
         "ApplyAudioFades" | "ToggleFadeInAudio" | "ToggleFadeOutAudio" => "volume-2",
         "AdjustVolume" => "volume",
         "AdjustTimelineZoom" => "zoom-in",
-        "AdjustClipHeight" | "NudgeVertically" => "arrows-up-down",
-        "AdjustWaveformSize" => "adjustments-horizontal",
+        "AdjustClipHeight" => "ct-clip-height",
+        "NudgeVertically" => "arrows-up-down",
+        "AdjustWaveformSize" => "ct-waveform",
         "Navigate1Frame" | "Navigate10Frames" | "NudgeHorizontally" | "ChangeEdit" => "arrows-left-right",
         "JumpToNextFrame" => "player-track-next",
         "JumpToPreviousFrame" => "player-track-prev",
@@ -375,9 +409,12 @@ pub fn final_cut(command: &str) -> Option<&'static str> {
         "Down" | "SelectBelowTimelineItem" | "NextClip" => "arrow-down",
         "NudgeLeft" => "arrow-left",
         "NudgeRight" => "arrow-right",
-        "TrimStart" | "SetSelectionStart" => "arrow-bar-right",
-        "TrimEnd" | "SetSelectionEnd" => "arrow-bar-left",
-        "TrimSelection" | "SelectCropTool" => "crop",
+        "TrimStart" => "ct-trim-start",
+        "SetSelectionStart" => "arrow-bar-right",
+        "TrimEnd" => "ct-trim-end",
+        "SetSelectionEnd" => "arrow-bar-left",
+        "TrimSelection" => "ct-range",
+        "SelectCropTool" => "crop",
         "SelectTransformTool" => "arrows-move",
         "SelectDistortTool" => "perspective",
         "RetimeCustomSpeed" => "clock",
@@ -407,6 +444,88 @@ pub fn final_cut(command: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Final Cut commands whose symbol was a stand-in before CTnext drew its own (0.44.20):
+/// the command and the symbol it had. A key with that command's name that still has that
+/// symbol gets the new one (see `renew`); one chosen by hand is another symbol and stays.
+const RENEWED: [(&str, &str); 12] = [
+    ("SelectToolBlade", "cut"),
+    ("BladeAtPlayhead", "cut"),
+    ("BladeAll", "cut"),
+    ("EnableOrDisableEdit", "eye-off"),
+    ("AddKeyframe", "circle-plus"),
+    ("ChangeKeyframe", "circle-dot"),
+    ("AddTransition", "arrows-exchange"),
+    ("AdjustClipHeight", "arrows-up-down"),
+    ("AdjustWaveformSize", "adjustments-horizontal"),
+    ("TrimStart", "arrow-bar-right"),
+    ("TrimEnd", "arrow-bar-left"),
+    ("TrimSelection", "crop"),
+];
+
+/// The new symbol for a key or dial named `label` (as an import names a Final Cut
+/// command: "Trim Start") that still has the stand-in `icon` it got then. None
+/// otherwise.
+pub fn renew(label: &str, icon: &str) -> Option<String> {
+    let command: String = label.split_whitespace().collect();
+    let (_, old) = RENEWED.iter().find(|(c, _)| *c == command)?;
+    (icon.strip_prefix("tabler:") == Some(*old)).then(|| final_cut(&command).map(|n| format!("tabler:{n}"))).flatten()
+}
+
+/// One of our symbols for a command of Capture One, as an original profile names it
+/// ("Exposure", "ToggleRating3"). None where none fits.
+pub fn capture_one(command: &str) -> Option<&'static str> {
+    // (the reset of a dial is the dial)
+    let c = command.strip_prefix("Reset").filter(|rest| !rest.is_empty()).unwrap_or(command);
+    Some(match c {
+        "Exposure" => "ct-exposure",
+        "Brightness" | "White" | "Highlights" => "sun",
+        "Black" | "Shadows" => "sun-low",
+        "Contrast" => "contrast",
+        "Clarity" | "Structure" | "Sharpening" => "focus-2",
+        "Saturation" => "droplet",
+        "Temperature" => "temperature",
+        "Tint" => "droplet-half",
+        "PickWhiteBalance" | "CursorToolsLevelPicker" => "color-picker",
+        "NoiseReduction" => "grain",
+        "ToggleBlackAndWhite" => "square-half",
+        "ShowMask" | "DeleteMask" | "CursorToolsMagicBrushLayer" => "ct-mask",
+        "GradientMask" | "CursorToolsRadialGradientMask" => "ct-gradient-mask",
+        "DrawMask"
+        | "CursorToolBrushSizeAdjustment"
+        | "CursorToolBrushHardnessAdjustment"
+        | "CursorToolBrushFlowAdjustment"
+        | "CursorToolBrushOpacityAdjustment" => "brush",
+        "LayerOpacityAdjustment" | "LayerNavigationAdjustment" | "ToggleLayerVisibility" => "stack-2",
+        "ClearRating" => "ct-rating-off",
+        "ClearColorTag" => "tag",
+        "CursorToolsCrop" => "crop",
+        "CursorToolsPan" => "arrows-move",
+        "KeyStone" | "CursorToolsKeyStoneCycle" => "perspective",
+        "RemoveSpotTool" => "bandage",
+        "ShowExposureWarning" => "flag",
+        "ShowHidePanels" => "layout-sidebar",
+        "FullScreen" => "maximize",
+        "CopyAdjustments" => "copy",
+        "ApplyAdjustments" => "clipboard",
+        "CloneVariant" => "copy-plus",
+        "ExportOriginal" | "ExportVariant" => "file-export",
+        "Undo" => "arrow-back-up",
+        "Redo" => "arrow-forward-up",
+        "SelectAll" => "select-all",
+        "SelectNext" => "arrow-right",
+        "SelectPrev" => "arrow-left",
+        "SelectUp" => "arrow-up",
+        "SelectDown" => "arrow-down",
+        _ if c.starts_with("Levels") => "ct-levels",
+        _ if c.starts_with("Rate") || c.starts_with("ToggleRating") => "star",
+        _ if c.starts_with("ColorTag") => "tag",
+        _ if c.starts_with("BlackAndWhite") => "square-half",
+        _ if c.starts_with("ColorBalance") => "color-filter",
+        _ if c.starts_with("CursorToolKeystone") => "perspective",
+        _ => return None,
+    })
 }
 
 pub fn lightroom(id: &str) -> Option<&'static str> {
@@ -686,6 +805,36 @@ pub fn modernise(icon: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stand_in_symbol_of_a_final_cut_command_is_renewed_and_one_chosen_by_hand_stays() {
+        assert_eq!(renew("Trim Start", "tabler:arrow-bar-right").as_deref(), Some("tabler:ct-trim-start"));
+        assert_eq!(renew("Select Tool Blade", "tabler:cut").as_deref(), Some("tabler:ct-blade"));
+        // chosen by hand, or another command with that stand-in: left alone
+        assert_eq!(renew("Trim Start", "tabler:star"), None);
+        assert_eq!(renew("Set Selection Start", "tabler:arrow-bar-right"), None);
+        for (command, _) in RENEWED {
+            assert!(final_cut(command).is_some_and(|n| svg(n).is_some()), "{command}");
+        }
+    }
+
+    #[test]
+    fn every_symbol_a_capture_one_command_gets_is_one_we_have() {
+        // the commands of the original Capture One profile for the CT
+        let commands = "ApplyAdjustments Black BlackAndWhiteBlueSensitivity Brightness Clarity ClearColorTag ClearRating CloneVariant \
+            ColorBalanceMasterHue ColorTagBlue Contrast CopyAdjustments CursorToolBrushSizeAdjustment CursorToolKeystoneAmountAdjustment \
+            CursorToolsCrop CursorToolsKeyStoneCycle CursorToolsLevelPicker CursorToolsMagicBrushLayer CursorToolsPan \
+            CursorToolsRadialGradientMask DeleteMask DrawMask ExportOriginal ExportVariant Exposure FullScreen GradientMask Highlights \
+            KeyStone LayerNavigationAdjustment LayerOpacityAdjustment LevelsLowLeft LevelsTopRight NoiseReduction PickWhiteBalance Rate3 \
+            Redo RemoveSpotTool Saturation SelectAll SelectDown SelectNext SelectPrev SelectUp Shadows Sharpening ShowExposureWarning \
+            ShowHidePanels ShowMask Structure Temperature Tint ToggleBlackAndWhite ToggleLayerVisibility ToggleRating4 Undo White ResetExposure";
+        for c in commands.split_whitespace() {
+            let n = capture_one(c).unwrap_or_else(|| panic!("{c} has no symbol"));
+            assert!(svg(n).is_some(), "{c}: {n}");
+        }
+        assert_eq!(capture_one("ResetExposure"), capture_one("Exposure"));
+        assert_eq!(capture_one("SomethingNew"), None);
+    }
 
     #[test]
     fn every_named_icon_is_there() {

@@ -74,6 +74,12 @@ pub fn tools() -> Value {
     let profile = json!({ "type": "string", "description": "Name of the profile, as get_overview gives it." });
     let page = json!({ "type": "integer", "minimum": 1, "description": "Page number, counted from 1." });
     let action = json!({ "type": "object", "description": "An action, in the format describe_actions explains. {\"type\":\"None\"} empties it." });
+    // (apart: one json! that deep goes past the macro's limit)
+    let second = json!({
+        "type": "object",
+        "description": "Touch key only: a second state (on/off). Each press does what the state shown does and switches to the other. {\"remove\": true} takes it away.",
+        "properties": { "label": { "type": "string" }, "icon": { "type": "string" }, "action": { "type": "object" }, "remove": { "type": "boolean" } }
+    });
     json!([
         {
             "name": "get_overview",
@@ -126,7 +132,9 @@ pub fn tools() -> Value {
                                 "fn_action": { "type": "object", "description": "Key, round or square: what it does while a Fn button of the console is held." },
                                 "left": { "type": "object", "description": "Knob or wheel: turning left." },
                                 "right": { "type": "object", "description": "Knob or wheel: turning right." },
-                                "press": { "type": "object", "description": "Knob or wheel: pressing it." }
+                                "press": { "type": "object", "description": "Knob or wheel: pressing it." },
+                                "hint": { "type": "string", "description": "Knob only: a small text of its own under its name on the console (at most 40 characters); \"\" for what CTnext says it does." },
+                                "second": second
                             },
                             "required": ["control"]
                         }
@@ -148,6 +156,26 @@ pub fn tools() -> Value {
             "name": "rename_page",
             "description": "Gives a page another name.",
             "inputSchema": { "type": "object", "properties": { "profile": profile, "page": page, "name": { "type": "string" } }, "required": ["profile", "page", "name"] }
+        },
+        {
+            "name": "add_knob_page",
+            "description": "Adds a knob page with six empty knobs, after the knob page \"after\" (left out: at the end), in a profile with knob pages of its own (see get_overview: knob_pages). A profile without them has the knobs on its key pages: add_page then brings new knobs.",
+            "inputSchema": { "type": "object", "properties": { "profile": profile, "name": { "type": "string" }, "after": { "type": "integer", "minimum": 1 } }, "required": ["profile", "name"] }
+        },
+        {
+            "name": "rename_knob_page",
+            "description": "Gives a knob page of its own another name.",
+            "inputSchema": { "type": "object", "properties": { "profile": profile, "knob_page": { "type": "integer", "minimum": 1 }, "name": { "type": "string" } }, "required": ["profile", "knob_page", "name"] }
+        },
+        {
+            "name": "set_workspace",
+            "description": "Puts a key page in a workspace (by name; a new name makes a new one; \"\" for none). Swiping and next/previous page stay among the pages of one workspace. get_overview shows each page's workspace.",
+            "inputSchema": { "type": "object", "properties": { "profile": profile, "page": page, "workspace": { "type": "string" } }, "required": ["profile", "page", "workspace"] }
+        },
+        {
+            "name": "rename_workspace",
+            "description": "Gives a workspace another name, on all its key, knob and wheel pages.",
+            "inputSchema": { "type": "object", "properties": { "profile": profile, "workspace": { "type": "string" }, "name": { "type": "string" } }, "required": ["profile", "workspace", "name"] }
         },
         {
             "name": "add_profile",
@@ -227,6 +255,81 @@ pub fn call(profiles: &[Profile], shown: (usize, usize), console: Model, plugins
             all[p].pages[n].name = name.clone();
             Ok(Outcome::Change {
                 said: format!("Page {} of profile \"{}\" is now called \"{name}\".", n + 1, all[p].name),
+                profile: all[p].name.clone(),
+                profiles: all,
+                review: Vec::new(),
+            })
+        }
+        "add_knob_page" => {
+            let p = profile(profiles, args)?;
+            let name = name_of(args, "name")?;
+            let mut all = profiles.to_vec();
+            let prof = &mut all[p];
+            if prof.knob_pages.is_empty() {
+                return Err(format!("Profile \"{}\" has no knob pages of its own: its knobs are on its key pages, and add_page brings new ones.", prof.name));
+            }
+            let count = prof.knob_pages.len();
+            let after = match &args["after"] {
+                Value::Null => count,
+                _ => index(args, "after", count, "knob page")? + 1,
+            };
+            // (in the workspace of the one it comes after, so swiping reaches it)
+            let mut page = Page::empty(&name, PALETTE[0]);
+            page.group = prof.knob_pages.get(after.saturating_sub(1)).map(|k| k.group.clone()).unwrap_or_default();
+            let at = prof
+                .insert_knob_page(after, page)
+                .ok_or_else(|| format!("Profile \"{}\" already has {MAX_PAGES} knob pages, the most there can be.", prof.name))?;
+            Ok(Outcome::Change {
+                said: format!("Knob page {} (\"{name}\") added to profile \"{}\". The key pages keep the knob pages they had.", at + 1, all[p].name),
+                profile: all[p].name.clone(),
+                profiles: all,
+                review: Vec::new(),
+            })
+        }
+        "rename_knob_page" => {
+            let p = profile(profiles, args)?;
+            if profiles[p].knob_pages.is_empty() {
+                return Err(format!("Profile \"{}\" has no knob pages of its own.", profiles[p].name));
+            }
+            let n = index(args, "knob_page", profiles[p].knob_pages.len(), "knob page")?;
+            let name = name_of(args, "name")?;
+            let mut all = profiles.to_vec();
+            all[p].knob_pages[n].name = name.clone();
+            Ok(Outcome::Change {
+                said: format!("Knob page {} of profile \"{}\" is now called \"{name}\".", n + 1, all[p].name),
+                profile: all[p].name.clone(),
+                profiles: all,
+                review: Vec::new(),
+            })
+        }
+        "set_workspace" => {
+            let p = profile(profiles, args)?;
+            let n = page_number(&profiles[p], args)?;
+            let workspace = clean(args["workspace"].as_str().ok_or("\"workspace\" must be a text (\"\" for none).")?.trim(), MAX_NAME, "workspace")?;
+            let mut all = profiles.to_vec();
+            all[p].pages[n].group = workspace.clone();
+            let said = if workspace.is_empty() {
+                format!("Page {} of profile \"{}\" is in no workspace now.", n + 1, all[p].name)
+            } else {
+                format!("Page {} of profile \"{}\" is in workspace \"{workspace}\" now.", n + 1, all[p].name)
+            };
+            Ok(Outcome::Change { said, profile: all[p].name.clone(), profiles: all, review: Vec::new() })
+        }
+        "rename_workspace" => {
+            let p = profile(profiles, args)?;
+            let old = args["workspace"].as_str().ok_or("\"workspace\" is missing.")?;
+            if !profiles[p].workspaces().iter().any(|w| w == old) {
+                return Err(format!(
+                    "Profile \"{}\" has no workspace \"{}\" (see get_overview).",
+                    profiles[p].name,
+                    old.chars().take(MAX_NAME).collect::<String>()
+                ));
+            }
+            let name = name_of(args, "name")?;
+            let mut all = profiles.to_vec();
+            all[p].rename_workspace(old, &name);
+            Ok(Outcome::Change {
+                said: format!("Workspace \"{old}\" of profile \"{}\" is now called \"{name}\".", all[p].name),
                 profile: all[p].name.clone(),
                 profiles: all,
                 review: Vec::new(),
@@ -360,6 +463,9 @@ fn key_json(k: &KeyBinding, mut out: Value) -> Value {
     if k.fn_action != Action::None {
         out["fn_action"] = action_json(&k.fn_action);
     }
+    if let Some(s) = &k.second {
+        out["second"] = json!({ "label": s.label, "icon": icon_text(&s.icon), "action": action_json(&s.action) });
+    }
     out
 }
 
@@ -370,6 +476,9 @@ fn knob_json(k: &KnobBinding, mut out: Value) -> Value {
     out["left"] = action_json(&k.left);
     out["right"] = action_json(&k.right);
     out["press"] = action_json(&k.press);
+    if !k.hint.is_empty() {
+        out["hint"] = json!(k.hint);
+    }
     out
 }
 
@@ -381,7 +490,13 @@ fn overview(profiles: &[Profile], shown: (usize, usize), console: Model) -> Valu
             let mut v = json!({
                 "name": p.name,
                 "for_app": if p.app.is_empty() { Value::Null } else { json!(p.app) },
-                "pages": p.pages.iter().enumerate().map(|(n, pg)| json!({ "page": n + 1, "name": pg.name })).collect::<Vec<_>>(),
+                "pages": p.pages.iter().enumerate().map(|(n, pg)| {
+                    let mut v = json!({ "page": n + 1, "name": pg.name });
+                    if !pg.group.is_empty() {
+                        v["workspace"] = json!(pg.group);
+                    }
+                    v
+                }).collect::<Vec<_>>(),
             });
             if !p.knob_pages.is_empty() {
                 v["knob_pages"] = json!(p.knob_pages.iter().enumerate().map(|(n, pg)| json!({ "knob_page": n + 1, "name": pg.name })).collect::<Vec<_>>());
@@ -450,6 +565,19 @@ struct Change {
     left: Option<Action>,
     right: Option<Action>,
     press: Option<Action>,
+    hint: Option<String>,
+    second: Option<SecondIn>,
+}
+
+/// The second state of a key with two, as sent (see `KeyBinding::second`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecondIn {
+    label: Option<String>,
+    icon: Option<String>,
+    action: Option<Action>,
+    #[serde(default)]
+    remove: bool,
 }
 
 /// What a profile offers to check an action against.
@@ -492,7 +620,15 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         }
     };
     match &mut a {
-        Action::None | Action::Mute | Action::NextPage | Action::PrevPage | Action::MacFn | Action::KeyboardMode | Action::MainProfile | Action::Back => {}
+        Action::None
+        | Action::Mute
+        | Action::NextPage
+        | Action::PrevPage
+        | Action::MacFn
+        | Action::KeyboardMode
+        | Action::MainProfile
+        | Action::Back
+        | Action::Clipboard => {}
         Action::Lightroom { parameter, direction } => {
             let slider = crate::lightroom::PARAMETERS.iter().any(|(p, _)| p == parameter);
             let turned = slider || crate::lightroom::is_adjustable(parameter);
@@ -573,6 +709,12 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         }
         Action::Info { what } => one_of(what, crate::config::INFO, "thing an info key shows")?,
         Action::HoldKey { key } => one_of(key, crate::actions::HOLD_KEYS, "key to hold")?,
+        Action::Click { button, with } => {
+            one_of(button, &crate::config::CLICKS, "mouse button")?;
+            if !with.is_empty() {
+                one_of(with, crate::actions::HOLD_KEYS, "key to hold")?;
+            }
+        }
         Action::Wait { ms } => {
             if *ms > 60_000 {
                 return Err("A wait is at most 60000 ms.".into());
@@ -671,6 +813,12 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
         if is_key && (c.left.is_some() || c.right.is_some() || c.press.is_some()) {
             return Err(at("a key or button has \"action\" and \"fn_action\", not left, right or press.".into()));
         }
+        if c.second.is_some() && c.control != "key" {
+            return Err(at("only a touch key has a \"second\" state.".into()));
+        }
+        if c.hint.is_some() && c.control != "knob" {
+            return Err(at("only a knob has a \"hint\".".into()));
+        }
         if is_knob && (c.action.is_some() || c.fn_action.is_some() || c.style.is_some()) {
             return Err(at("a knob or the wheel has left, right and press, not \"action\", \"fn_action\" or \"style\".".into()));
         }
@@ -691,6 +839,16 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
         let act = |a: &Option<Action>| a.clone().map(|a| checked(a, &limits, 0)).transpose();
         let (action, fn_action, left, right, press) =
             (act(&c.action).map_err(at)?, act(&c.fn_action).map_err(at)?, act(&c.left).map_err(at)?, act(&c.right).map_err(at)?, act(&c.press).map_err(at)?);
+        let hint = c.hint.as_deref().map(|h| clean(h.trim(), MAX_NAME, "hint")).transpose().map_err(at)?;
+        let second = match &c.second {
+            Some(s) if s.remove => Some(None),
+            Some(s) => Some(Some((
+                s.label.as_deref().map(|l| clean(l, MAX_NAME, "label of the second state")).transpose().map_err(at)?,
+                s.icon.as_deref().map(icon).transpose().map_err(at)?,
+                act(&s.action).map_err(at)?,
+            ))),
+            None => None,
+        };
         let where_ = place(prof, &c, page);
         if is_key {
             let k = match c.control.as_str() {
@@ -723,6 +881,29 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
             if let Some(a) = fn_action {
                 k.fn_action = a;
             }
+            match second {
+                Some(None) => k.second = None,
+                Some(Some((label, pic, action))) => {
+                    // a new one starts as the first looks, doing nothing yet
+                    let s = k.second.get_or_insert_with(|| crate::config::KeyState {
+                        label: k.label.clone(),
+                        icon: k.icon.clone(),
+                        icon_tint: k.icon_tint,
+                        ..Default::default()
+                    });
+                    if let Some(l) = label {
+                        s.label = l;
+                    }
+                    if let Some(p) = pic {
+                        s.icon_tint = !p.is_empty();
+                        s.icon = p;
+                    }
+                    if let Some(a) = action {
+                        s.action = a;
+                    }
+                }
+                None => {}
+            }
             // only what is new is asked about: what was there, the owner already has
             let mut was = before;
             let old = crate::config::review(&mut |f| was.for_each_top(&where_, f));
@@ -732,6 +913,9 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
             let before = k.clone();
             if c.clear {
                 *k = KnobBinding { color: k.color, ..Default::default() };
+            }
+            if let Some(h) = hint {
+                k.hint = h;
             }
             if let Some(l) = label {
                 k.label = l;
@@ -817,7 +1001,8 @@ An action is a JSON object with a "type". Page numbers count from 1.
     or one of - = [ ] ; ' , . / \ `
 {"type":"Text","text":"Hello"}             types the text
 {"type":"HoldKey","key":"alt"}             holds alt, cmd, shift or ctrl while the button is held
-{"type":"System","function":"mission_control"}   mission_control, app_windows, desktop, apps, screenshot, spotlight, display_sleep
+{"type":"System","function":"mission_control"}   mission_control, app_windows, desktop, apps, screenshot, spotlight, display_sleep,
+    brightness_up, brightness_down (the Mac's own screen), ctnext_window (shows CTnext's window)
 
 ## Sound, screen, mouse
 {"type":"Volume","step":5}     the Mac's volume up (or down with a negative step); for a knob: left -5, right 5
@@ -827,6 +1012,7 @@ An action is a JSON object with a "type". Page numbers count from 1.
 {"type":"Brightness","step":1}             the console's own screen brightness
 {"type":"Scroll","dx":0,"dy":-3}           scrolls; for a knob or the wheel
 {"type":"Mouse","dx":10,"dy":0,"drag":false}
+{"type":"Click","button":"left","with":"alt"}   a click where the pointer is: left, right or double; with "", alt, cmd, shift or ctrl held
 
 ## Moving around on the console
 {"type":"NextPage"} {"type":"PrevPage"} {"type":"GotoPage","page":2}
@@ -835,6 +1021,7 @@ An action is a JSON object with a "type". Page numbers count from 1.
 
 ## Showing something
 {"type":"Info","what":"time"}              time, seconds, date, week, moon, clock (the key shows it)
+{"type":"Clipboard"}                       a key shows the start of what was copied; pressing pastes it
 
 ## Lightroom Classic (only works in a profile for Lightroom Classic)
 {"type":"Lightroom","parameter":"Exposure2012","direction":1}   a slider: left -1, right 1, press 0 (reset)

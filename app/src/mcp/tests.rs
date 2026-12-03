@@ -353,3 +353,63 @@ fn on_a_live_the_wheel_and_the_square_buttons_are_not_there_to_set() {
     }
     assert!(set(Model::Live, json!({ "control": "round", "number": 1, "label": "x" })).is_ok());
 }
+
+#[test]
+fn an_agent_sets_a_second_state_and_a_knob_text_and_reads_them_back() {
+    let before = profiles();
+    let after = changed(
+        &before,
+        "set_controls",
+        json!({ "profile": name(&before), "changes": [
+        { "control": "key", "page": 1, "number": 4, "label": "Mute", "action": { "type": "Mute" },
+          "second": { "label": "Unmute", "action": { "type": "Mute" } } },
+        { "control": "knob", "page": 1, "number": 1, "hint": "Fit" }
+    ] }),
+    );
+    let key = &after[0].pages[0].keys[3];
+    assert_eq!(key.second.as_ref().map(|s| s.label.as_str()), Some("Unmute"));
+    assert_eq!(after[0].knob_pages()[0].knobs[0].hint, "Fit");
+    let page = read(&after, "get_page", json!({ "profile": name(&before), "page": 1 }));
+    assert!(page.to_string().contains("Unmute") && page.to_string().contains("\"hint\":\"Fit\""), "{page}");
+    // an app opened by the second state is asked about, as any
+    let open = json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 4,
+        "second": { "action": { "type": "OpenApp", "name": "Safari" } } }] });
+    let Ok(Outcome::Change { review, .. }) = run(&after, "set_controls", open) else { panic!("not a change") };
+    assert_eq!(review.len(), 1);
+    // taken away again; and only a touch key has one
+    let gone = changed(
+        &after,
+        "set_controls",
+        json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 4, "second": { "remove": true } }] }),
+    );
+    assert!(gone[0].pages[0].keys[3].second.is_none());
+    assert!(
+        run(&before, "set_controls", json!({ "profile": name(&before), "changes": [{ "control": "round", "number": 1, "second": { "label": "x" } }] }))
+            .is_err()
+    );
+}
+
+#[test]
+fn an_agent_adds_and_names_knob_pages_and_workspaces_and_reads_them_back() {
+    let mut before = profiles();
+    // a profile without knob pages of its own: nothing to add there
+    before[0].knob_pages.clear();
+    assert!(run(&before, "add_knob_page", json!({ "profile": name(&before), "name": "Zoom" })).is_err());
+    // with own knob pages (as an imported one)
+    before[0].knob_pages = vec![Page::empty("One", [0, 0, 0]), Page::empty("Two", [0, 0, 0])];
+    let after = changed(&before, "add_knob_page", json!({ "profile": name(&before), "name": "Zoom", "after": 1 }));
+    assert_eq!(after[0].knob_pages.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["One", "Zoom", "Two"]);
+    let after = changed(&after, "rename_knob_page", json!({ "profile": name(&before), "knob_page": 2, "name": "Zoom in" }));
+    assert_eq!(after[0].knob_pages[1].name, "Zoom in");
+    // workspaces: set, seen in the overview, renamed, and taken away again
+    let after = changed(&after, "set_workspace", json!({ "profile": name(&before), "page": 1, "workspace": "Edit" }));
+    assert!(read(&after, "get_overview", json!({})).to_string().contains("\"workspace\":\"Edit\""));
+    let after = changed(&after, "rename_workspace", json!({ "profile": name(&before), "workspace": "Edit", "name": "Cut" }));
+    assert_eq!(after[0].pages[0].group, "Cut");
+    assert!(run(&after, "rename_workspace", json!({ "profile": name(&before), "workspace": "Nope", "name": "X" })).is_err());
+    let after = changed(&after, "set_workspace", json!({ "profile": name(&before), "page": 1, "workspace": "" }));
+    assert!(after[0].pages[0].group.is_empty());
+    // hostile: a name with a line break, a page that is not there
+    assert!(run(&after, "set_workspace", json!({ "profile": name(&before), "page": 1, "workspace": "a\nb" })).is_err());
+    assert!(run(&after, "rename_knob_page", json!({ "profile": name(&before), "knob_page": 99, "name": "x" })).is_err());
+}

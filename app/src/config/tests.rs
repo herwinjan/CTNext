@@ -73,6 +73,90 @@ fn inserting_a_page_keeps_links_right() {
     assert_eq!(p.pages[1].keys[2].action, Action::GotoKnobPage { page: 3 });
 }
 
+/// A profile with own knob pages (as an imported one): key page 0 starts with knob page
+/// 2 by its entry; key page 1 has none and starts with knob page 1 (its own number).
+fn with_own_knob_pages() -> Profile {
+    let mut p = Profile::general();
+    p.pages.truncate(2);
+    p.knob_pages = (0..3).map(|i| Page::empty(&format!("k{i}"), [0, 0, 0])).collect();
+    p.knob_defaults.clear();
+    p.knob_defaults.insert(0, 2);
+    p.pages[0].keys[0].action = Action::GotoKnobPage { page: 2 };
+    p.pages[0].keys[1].action = Action::Sequence { steps: vec![Action::GotoKnobPage { page: 0 }] };
+    p
+}
+
+#[test]
+fn a_new_knob_page_leaves_every_key_page_on_its_knobs() {
+    let mut p = with_own_knob_pages();
+    let shown: Vec<String> = (0..p.pages.len()).map(|i| p.knob_pages()[p.default_knobs(i)].name.clone()).collect();
+    assert_eq!(p.insert_knob_page(1, Page::empty("new", [0, 0, 0])), Some(1));
+    assert_eq!(p.knob_pages.len(), 4);
+    let after: Vec<String> = (0..p.pages.len()).map(|i| p.knob_pages()[p.default_knobs(i)].name.clone()).collect();
+    assert_eq!(after, shown);
+    // the buttons still go to the same knob pages
+    assert_eq!(p.pages[0].keys[0].action, Action::GotoKnobPage { page: 3 });
+    assert_eq!(p.pages[0].keys[1].action, Action::Sequence { steps: vec![Action::GotoKnobPage { page: 0 }] });
+}
+
+#[test]
+fn a_copied_knob_page_comes_right_after_its_original() {
+    let mut p = with_own_knob_pages();
+    p.knob_pages[1].knobs[0].press = Action::Shortcut { keys: "cmd+z".into() };
+    assert_eq!(p.duplicate_knob_page(1), Some(2));
+    assert_eq!(p.knob_pages[2].knobs[0].press, p.knob_pages[1].knobs[0].press);
+    assert_ne!(p.knob_pages[2].name, p.knob_pages[1].name);
+}
+
+#[test]
+fn removing_a_knob_page_keeps_every_link_right() {
+    let mut p = with_own_knob_pages();
+    p.knob_pages.push(Page::empty("k3", [0, 0, 0]));
+    p.pages[1].keys[0].action = Action::GotoKnobPage { page: 1 };
+    p.pages[1].keys[1].action = Action::GotoKnobPage { page: 3 };
+    p.remove_knob_page(1);
+    assert_eq!(p.knob_pages.len(), 3);
+    // the button to the removed page does nothing; the one to a later page moves along
+    assert_eq!(p.pages[1].keys[0].action, Action::None);
+    assert_eq!(p.pages[1].keys[1].action, Action::GotoKnobPage { page: 2 });
+    assert_eq!(p.pages[0].keys[0].action, Action::GotoKnobPage { page: 1 });
+    // key page 0 keeps its knobs (now one place earlier); key page 1 started with the
+    // removed one and gets the one before it
+    assert_eq!(p.knob_pages()[p.default_knobs(0)].name, "k2");
+    assert_eq!(p.knob_pages()[p.default_knobs(1)].name, "k0");
+}
+
+#[test]
+fn the_last_knob_page_and_shared_knobs_are_left_alone() {
+    let mut p = with_own_knob_pages();
+    p.knob_pages.truncate(1);
+    p.remove_knob_page(0);
+    assert_eq!(p.knob_pages.len(), 1);
+    // without own knob pages a key page brings its knobs: nothing to add here
+    let mut p = Profile::general();
+    p.knob_pages.clear();
+    assert_eq!(p.insert_knob_page(0, Page::empty("x", [0, 0, 0])), None);
+    assert!(p.knob_pages.is_empty());
+}
+
+#[test]
+fn renaming_a_workspace_renames_it_on_key_knob_and_wheel_pages() {
+    let mut p = with_own_knob_pages();
+    p.pages[0].group = "Edit".into();
+    p.pages[1].group = "Color".into();
+    p.knob_pages[0].group = "Edit".into();
+    p.wheel_pages = vec![WheelPage { group: "Edit".into(), ..Default::default() }];
+    p.rename_workspace("Edit", "Cut");
+    assert_eq!(p.workspaces(), ["Cut", "Color"]);
+    assert_eq!(p.knob_pages[0].group, "Cut");
+    assert_eq!(p.wheel_pages[0].group, "Cut");
+    // swiping still goes through the same pages: the members stay together
+    assert_eq!(page_step(&p.pages, 0, 1, false), 0);
+    // no name: nothing changes (an empty group is "no workspace")
+    p.rename_workspace("Cut", " ");
+    assert_eq!(p.pages[0].group, "Cut");
+}
+
 #[test]
 fn old_profiles_get_keyboard_mode_but_keep_own_settings() {
     let sc = |k: &str| Action::Shortcut { keys: k.into() };
@@ -270,7 +354,7 @@ fn growing_a_block_names_the_keys_it_would_hide() {
 /// A block covers the keys to its right and below, within the screen; the first
 /// block wins where two would overlap.
 #[test]
-fn blocks_cover_keys() {
+fn a_block_covers_the_keys_right_and_below_it_within_the_screen() {
     let mut p = Page::empty("x", [0, 0, 0]);
     p.normalise();
     assert_eq!(p.key_owners(), std::array::from_fn(|i| i));
@@ -771,4 +855,101 @@ fn a_profile_too_big_to_import_is_not_exported() {
     let mut wheels = Profile::general();
     wheels.wheel_pages = vec![WheelPage::default(); MAX_PAGES + 1];
     assert!(export_text(&wheels).is_err());
+}
+
+#[test]
+fn a_second_state_keeps_its_own_colour_through_editing() {
+    let mut k = KeyBinding { color: [200, 0, 0], second: Some(KeyState::default()), ..Default::default() };
+    // editing the second: it takes the first's place, gets a colour, goes back
+    k.swap_state();
+    assert_eq!(k.color, [200, 0, 0], "without a look of its own it looks as the first");
+    k.color = [0, 0, 200];
+    k.swap_state();
+    assert_eq!(k.color, [200, 0, 0]);
+    k.swap_state();
+    assert_eq!(k.color, [0, 0, 200]);
+}
+
+#[test]
+fn a_click_from_a_file_is_only_what_the_lists_offer() {
+    let mut p = Profile::general();
+    p.pages[0].keys[0].action = Action::Click { button: "x".repeat(10_000), with: "cmd+alt+evil".into() };
+    p.fix_links();
+    assert_eq!(p.pages[0].keys[0].action, Action::Click { button: "left".into(), with: String::new() });
+}
+
+#[test]
+fn amber_keys_of_an_earlier_import_take_a_command_ctnext_knows_now() {
+    let mut p = Profile::general();
+    let amber = |c: &str| Action::Unavailable { command: c.into() };
+    p.pages[0].keys[0].action = amber("$@generic___@ActivateLoupedeckConfiguration");
+    p.pages[0].keys[1].action = amber("$@Generic___@MouseClick___AltLeft");
+    p.pages[0].keys[2].action = amber("$FinalCutPro___ResetAdjustVolume");
+    p.knob_pages = vec![Page::empty("k", [0, 0, 0])];
+    p.knob_pages[0].knobs[0].press = amber("$DefaultMac___ResetVolume");
+    p.knob_pages[0].knobs[0].left = amber("$DefaultMac___ResetVolume");
+    p.normalise();
+    assert_eq!(p.pages[0].keys[0].action, Action::System { function: "ctnext_window".into() });
+    assert_eq!(p.pages[0].keys[1].action, Action::Click { button: "left".into(), with: "alt".into() });
+    assert_eq!(p.knob_pages[0].knobs[0].press, Action::Mute);
+    // on a dial's turn it stays amber: a mute on every tick is something else
+    assert_eq!(p.knob_pages[0].knobs[0].left, amber("$DefaultMac___ResetVolume"));
+    // one CTnext does not know yet stays amber
+    assert_eq!(p.pages[0].keys[2].action, amber("$FinalCutPro___ResetAdjustVolume"));
+}
+
+#[test]
+fn quick_develop_dials_of_an_earlier_lightroom_import_get_their_slider() {
+    let mut p = Profile::general();
+    let amber = |c: &str| Action::Unavailable { command: c.into() };
+    p.knob_pages = vec![Page::empty("k", [0, 0, 0])];
+    let k = &mut p.knob_pages[0].knobs[0];
+    k.left = amber("$Lightroom___QuickDevelopAdjustImage___Clarity");
+    k.right = amber("$Lightroom___QuickDevelopAdjustImage___Clarity");
+    k.press = amber("$Lightroom___ResetQuickDevelopAdjustImage___Contrast");
+    p.pages[0].keys[0].action = amber("$Lightroom___SomethingNobodyKnows");
+    p.normalise();
+    let k = &p.knob_pages[0].knobs[0];
+    let lr = |p: &str, d| Action::Lightroom { parameter: p.into(), direction: d };
+    assert_eq!((&k.left, &k.right, &k.press), (&lr("QuickDevelop~Clarity", -1), &lr("QuickDevelop~Clarity", 1), &lr("QuickDevelop~Contrast", 0)));
+    assert_eq!(p.pages[0].keys[0].action, amber("$Lightroom___SomethingNobodyKnows"));
+}
+
+#[test]
+fn develop_sliders_on_a_library_knob_page_become_its_quick_develop() {
+    let lr = |p: &str, d| Action::Lightroom { parameter: p.into(), direction: d };
+    let dial =
+        |label: &str, slider: &str| KnobBinding { label: label.into(), left: lr(slider, -1), right: lr(slider, 1), press: lr(slider, 0), ..Default::default() };
+    let mut p = Profile::general();
+    // (as a profile saved before the once-only change)
+    p.quick_develop_set = false;
+    let mut library = Page::empty("Rating (Library) · Dials", [0, 0, 0]);
+    library.knobs[0] = dial("Clarity", "Clarity2012");
+    library.knobs[1] = dial("My clarity", "Clarity2012");
+    let mut develop = Page::empty("Basic (Develop)", [0, 0, 0]);
+    develop.knobs[0] = dial("Clarity", "Clarity2012");
+    p.knob_pages = vec![library, develop];
+    p.normalise();
+    assert_eq!(p.knob_pages[0].knobs[0].right, lr("QuickDevelop~Clarity", 1));
+    assert_eq!(p.knob_pages[0].knobs[0].press, lr("QuickDevelop~Clarity", 0));
+    // named otherwise (yours), or on a Develop page: the slider stays
+    assert_eq!(p.knob_pages[0].knobs[1].right, lr("Clarity2012", 1));
+    assert_eq!(p.knob_pages[1].knobs[0].right, lr("Clarity2012", 1));
+    // once: the Develop slider chosen again by hand stays after the next start
+    p.knob_pages[0].knobs[0].right = lr("Clarity2012", 1);
+    p.normalise();
+    assert_eq!(p.knob_pages[0].knobs[0].right, lr("Clarity2012", 1));
+}
+
+#[test]
+fn a_macro_that_types_key_by_key_or_clicks_is_asked_about_and_one_with_shortcuts_is_not() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let typing = Action::Sequence { steps: vec![sc("cmd+space"), sc("t"), sc("e"), sc("return")] };
+    assert!(typing.needs_review());
+    let clicking = Action::Sequence { steps: vec![sc("cmd+c"), Action::Click { button: "left".into(), with: String::new() }] };
+    assert!(clicking.needs_review());
+    let shortcuts = Action::Sequence { steps: vec![sc("cmd+c"), sc("cmd+shift+v"), sc("return")] };
+    assert!(!shortcuts.needs_review());
+    // one key on its own is a key, not typing
+    assert!(!sc("t").needs_review());
 }

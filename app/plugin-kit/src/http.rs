@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_answers() {
+    fn server_answers_are_read_by_length_and_by_chunks() {
         let a = parse(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello-extra").unwrap();
         assert_eq!((a.status, a.text()), (200, "hello".into()));
         let a = parse(b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n").unwrap();
@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn escapes() {
+    fn a_name_in_an_address_is_escaped() {
         assert_eq!(escape("light.living room/1"), "light.living%20room%2F1");
     }
 

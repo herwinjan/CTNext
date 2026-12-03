@@ -303,7 +303,8 @@ impl CtnextApp {
                         }
                     });
                 });
-                if !knobs.is_empty() {
+                // (no own knob pages: the knobs go with the key page, nothing to link; grey)
+                ui.add_enabled_ui(!knobs.is_empty(), |ui| {
                     ui.menu_button(t!("Link knob page"), |ui| {
                         egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                             for (n, name) in knobs.iter().enumerate() {
@@ -313,8 +314,10 @@ impl CtnextApp {
                                 }
                             }
                         });
-                    });
-                }
+                    })
+                    .response
+                    .on_disabled_hover_text(t!("In this profile the knobs go with the key page: there are no knob pages of their own"));
+                });
                 ui.menu_button(t!("Link profile"), |ui| {
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         for name in &profiles {

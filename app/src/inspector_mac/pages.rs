@@ -58,7 +58,28 @@ impl Inspector {
         *self.target.ivars().pages.borrow_mut() = pages;
         *self.target.ivars().holder.borrow_mut() = Some(holder.clone());
         bar.setSegmentDistribution(objc2_app_kit::NSSegmentDistribution::FillEqually);
-        let all = vstack(mtm, &[top, bar.v(), holder.v()], 16.0);
+        let mut parts = vec![top];
+        // a key with two states: which one the tabs below are about
+        if let Some(second) = s.two_states {
+            let labels = [t!("First state"), t!("Second state")].map(ns);
+            let refs: Vec<&objc2_foundation::NSString> = labels.iter().map(|l| &**l).collect();
+            // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+            let states = unsafe {
+                NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                    &objc2_foundation::NSArray::from_slice(&refs),
+                    objc2_app_kit::NSSegmentSwitchTracking::SelectOne,
+                    Some(tgt),
+                    Some(sel!(changed:)),
+                    mtm,
+                )
+            };
+            states.setTag(self.target.slot(Slot::State));
+            states.setSelectedSegment(if second { 1 } else { 0 });
+            parts.push(vstack(mtm, &[states.v(), note(mtm, t!("Each press does what the state shown does, then shows the other."), 320.0).v()], 6.0));
+        }
+        parts.push(bar.v());
+        parts.push(holder.v());
+        let all = vstack(mtm, &parts, 16.0);
         bar.leadingAnchor().constraintEqualToAnchor(&all.leadingAnchor()).setActive(true);
         bar.trailingAnchor().constraintEqualToAnchor(&all.trailingAnchor()).setActive(true);
         self.window.setContentView(Some(&scrolling(mtm, &pad_full(mtm, &all))));
@@ -305,6 +326,28 @@ impl Inspector {
                 rows.push(vec![empty(mtm), note(mtm, t!("The cover takes the icon's place."), 300.0).v()]);
             }
         }
+        if let Some((own, automatic)) = &s.hint {
+            let field = NSTextField::textFieldWithString(&ns(own), mtm);
+            field.setTag(self.target.slot(Slot::Hint));
+            // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+            unsafe {
+                field.setTarget(Some(tgt));
+                field.setAction(Some(sel!(changed:)));
+            }
+            if let Some(cell) = field.cell() {
+                cell.setSendsActionOnEndEditing(true);
+            }
+            if !automatic.is_empty() {
+                field.setPlaceholderString(Some(&ns(&automatic.replace('\n', "  "))));
+            }
+            field.widthAnchor().constraintEqualToConstant(220.0).setActive(true);
+            rows.push(vec![label(mtm, t!("Small text:")).v(), field.v()]);
+            tall.push(rows.len());
+            rows.push(vec![
+                empty(mtm),
+                note(mtm, t!("Under the name on the console. Empty: CTnext shows what the knob does (when that is switched on in Settings)."), 300.0).v(),
+            ]);
+        }
         if s.kind == Kind::TouchKey {
             let (w, h, maxw, maxh, fit) = s.block;
             let n = |max: u8| (1..=max.max(1)).map(|i| i.to_string()).collect::<Vec<_>>();
@@ -351,6 +394,19 @@ impl Inspector {
                     6.0,
                 ),
             ]);
+        }
+        if matches!(s.kind, Kind::TouchKey | Kind::Button) && s.act.is_some() {
+            // (a round or square button shows no picture to tell its state by: grey)
+            let key = s.kind == Kind::TouchKey;
+            let two = self.check(t!("Two states (on/off)"), s.two_states.is_some(), Edit::TwoStates);
+            two.setEnabled(key);
+            let why = if key {
+                t!("Each state has its own name, picture and action; a press switches to the other.")
+            } else {
+                t!("Only for touch keys: they show which state they are in.")
+            };
+            more_tall.push(more_rows.len());
+            more_rows.push(vec![label(mtm, t!("States:")).v(), vstack(mtm, &[two.v(), note(mtm, why, 300.0).v()], 6.0)]);
         }
         if s.kind != Kind::Wheel {
             more_tall.push(more_rows.len());
@@ -533,22 +589,22 @@ impl Inspector {
             }
             // try it, and (not a macro yet) make it one
             if *a != Action::None {
-                // Final Cut Pro and DaVinci Resolve take it only while they are in front,
-                // and from this window CTnext is: Try would do nothing (rule 13a)
-                let needs_front = |a: &Action| matches!(a, Action::FinalCut { .. } | Action::FinalCutApply { .. } | Action::Resolve { .. });
-                let elsewhere = match a {
-                    Action::Sequence { steps } => steps.iter().any(needs_front),
-                    a => needs_front(a),
-                };
+                // Final Cut Pro and DaVinci Resolve take it only while they are in front, and
+                // from this window CTnext is: Try brings the app there first; while it does
+                // not run, Try can do nothing (rule 13a)
+                let app = crate::actions::front_needed(a);
+                let not_running = app.is_some_and(|app| !info.running.contains(&app));
                 let try_it = self.button(t!("▶ Try"), Edit::Test(which));
-                try_it.setEnabled(!elsewhere);
+                try_it.setEnabled(!not_running);
                 let mut buttons = vec![try_it.v()];
                 if !matches!(a, Action::Sequence { .. }) {
                     buttons.push(self.step_button(t!("+ Then do something else"), StepOp::Then).v());
                 }
                 rows.push(vec![empty(mtm), hstack(mtm, &buttons)]);
-                if elsewhere {
-                    rows.push(vec![empty(mtm), note(mtm, t!("Try works only with that app in front: press the control on the console."), w).v()]);
+                if not_running {
+                    rows.push(vec![empty(mtm), note(mtm, t!("Try needs that app to be running: open it first."), w).v()]);
+                } else if app.is_some() {
+                    rows.push(vec![empty(mtm), note(mtm, t!("Try brings that app to the front first."), w).v()]);
                 }
             }
         }
@@ -569,7 +625,9 @@ impl Inspector {
     /// The menu of actions, with the groups' names as headers (in a step: no macro in it).
     pub(super) fn kind_menu(&self, info: &ActionInfo, a: &Action, w: f64) -> Retained<NSPopUpButton> {
         let in_step = self.path.get().1.is_some();
-        let lines: Vec<&(Pick, String)> = info.menu.iter().filter(|(p, _)| !(in_step && *p == Pick::Kind(19))).collect();
+        // (no new macro in a step; a step that is one says so, greyed: see below)
+        let nested = in_step && matches!(a, Action::Sequence { .. });
+        let lines: Vec<&(Pick, String)> = info.menu.iter().filter(|(p, _)| !(in_step && !nested && *p == Pick::Kind(19))).collect();
         let picks: Vec<Pick> = lines.iter().map(|(p, _)| p.clone()).collect();
         let labels: Vec<String> = lines.iter().map(|(_, l)| l.clone()).collect();
         let current = lines
@@ -585,7 +643,7 @@ impl Inspector {
             m.setAutoenablesItems(false);
         }
         for (i, (p, _)) in lines.iter().enumerate() {
-            if *p == Pick::Header
+            if (*p == Pick::Header || (in_step && *p == Pick::Kind(19)))
                 && let Some(item) = menu.itemAtIndex(i as isize)
             {
                 item.setEnabled(false);
@@ -613,6 +671,12 @@ impl Inspector {
                 Some(t!("With dragging you move a healing spot, for example: turn the wheel and the mouse button stays held until you stop."))
             }
             Action::Info { .. } => Some(t!("The key keeps showing this up to date (touch keys only).")),
+            Action::Lightroom { parameter, .. } if parameter.starts_with("QuickDevelop~") => {
+                Some(t!("Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do."))
+            }
+            Action::Clipboard => {
+                Some(t!("A touch key shows the start of what you copied (not what an app marks as secret, such as a password); pressing pastes it."))
+            }
             Action::SetVolume { .. } => Some(t!("Sets the Mac's volume to this level, for example when the volume knob is pressed.")),
             Action::GotoProfile { .. } => {
                 Some(t!("Switches the console to that profile. With \"Follow the app in front\" on, it switches back as soon as you choose another app."))
@@ -716,6 +780,21 @@ impl Inspector {
                 let chosen = values.iter().position(|v| v == command);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(which, values), w));
             }
+            Action::Click { button, with } => {
+                let values: Vec<String> = crate::config::CLICKS.iter().map(|(v, _)| v.to_string()).collect();
+                let labels: Vec<String> = crate::config::CLICKS.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
+                let chosen = values.iter().position(|v| v == button);
+                add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Click, values), w));
+                // nothing held, or one of the keys a button can hold
+                let mut values = vec![String::new()];
+                let mut labels = vec![t!("Nothing").to_string()];
+                for (v, l) in crate::actions::HOLD_KEYS {
+                    values.push(v.to_string());
+                    labels.push(l.to_string());
+                }
+                let chosen = values.iter().position(|v| v == with);
+                add!(t!("Holding:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::ClickWith, values), w));
+            }
             Action::FinalCutApply { what, name } => {
                 let values = ["effect".to_string(), "transition".to_string()];
                 let labels = [t!("Effect").to_string(), t!("Transition").to_string()];
@@ -731,6 +810,13 @@ impl Inspector {
                 // (adding a correction has no step)
                 if !crate::finalcut::is_command(control) {
                     add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
+                }
+                if control.starts_with("volume") {
+                    tall.push(rows.len());
+                    rows.push(vec![
+                        empty(mtm),
+                        note(mtm, t!("The volume of the selected clips, with Final Cut's own commands (Modify → Adjust Volume). \"Volume\" is for turning: 1 dB a step, step 0 back to 0 dB. The others are for a button."), w).v(),
+                    ]);
                 }
             }
             Action::Resolve { control, step } => {
@@ -791,13 +877,23 @@ impl Inspector {
                 }
             }
             Action::Plugin { plugin, action, params, .. } => self.plugin_rows(info, plugin, action, params, rows, tall, w),
-            Action::Sequence { .. } => {
+            Action::Sequence { steps } => {
                 tall.push(rows.len());
                 rows.push(vec![
                     empty(mtm),
-                    note(mtm, t!("A macro in a macro can't be changed here. Choose another action for this step, and give its steps a place of their own."), w)
-                        .v(),
+                    note(
+                        mtm,
+                        &t!(
+                            "A macro of {p0} steps. Unfold it to change them here: its steps take its place in this macro, which then does the same.",
+                            p0 = steps.len()
+                        ),
+                        w,
+                    )
+                    .v(),
                 ]);
+                if let (_, Some(i)) = self.path.get() {
+                    rows.push(vec![empty(mtm), self.step_button(t!("Unfold into this macro"), StepOp::Unfold(i)).v()]);
+                }
             }
             _ => {}
         }
@@ -821,14 +917,26 @@ impl Inspector {
             rows.push(vec![empty(mtm), note(mtm, t!("This plug-in is not installed."), w).v()]);
             return;
         };
-        let ids: Vec<String> = m.actions.iter().map(|a| a.id.clone()).collect();
-        let names: Vec<String> = m.actions.iter().map(|a| m.tr(&a.name).to_string()).collect();
+        // what it does first, then what shows something live on its key (said behind it)
+        let ordered: Vec<&crate::plugins::ActionSpec> = m.actions.iter().filter(|a| !a.shows).chain(m.actions.iter().filter(|a| a.shows)).collect();
+        let ids: Vec<String> = ordered.iter().map(|a| a.id.clone()).collect();
+        let names: Vec<String> =
+            ordered.iter().map(|a| if a.shows { format!("{}  ·  {}", m.tr(&a.name), t!("shows live")) } else { m.tr(&a.name).to_string() }).collect();
         let chosen = ids.iter().position(|i| i == action);
         rows.push(vec![label(mtm, t!("Does:")).v(), self.list_field(&names, chosen, Field::PluginAction(ids), w)]);
         let Some(spec) = m.action(action) else { return };
         if !spec.description.is_empty() {
             tall.push(rows.len());
             rows.push(vec![empty(mtm), note(mtm, m.tr(&spec.description), w).v()]);
+        }
+        if spec.shows {
+            let what = if spec.picture {
+                t!("This key shows it live: the plug-in keeps its value up to date, and a picture (a cover) takes the icon's place.")
+            } else {
+                t!("This key shows it live: the plug-in keeps its value up to date on the key.")
+            };
+            tall.push(rows.len());
+            rows.push(vec![empty(mtm), note(mtm, what, w).v()]);
         }
         // what its lists depend on: the page's settings, the action's own, the settings above
         let mut context = info.page_plugins.get(plugin).cloned().unwrap_or_default();

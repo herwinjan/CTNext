@@ -183,11 +183,11 @@ pub(super) const PLUGIN_KIND: usize = 32;
 
 /// The kinds of action by group, most used first. ("Nog niet beschikbaar" is never offered.)
 pub(super) const KIND_GROUPS: &[(&str, &[usize])] = &[
-    ("KEYS AND MOUSE", &[1, 2, 24, 22, 25, 8]),
+    ("KEYS AND MOUSE", &[1, 2, 24, 22, 25, 37, 8]),
     ("APPS AND WEB", &[3, 4, 5]),
     ("RAYCAST", &[13, 14]),
     ("MEDIA AND SOUND", &[18, 6, 29, 7]),
-    ("MAC", &[21]),
+    ("MAC", &[21, 36]),
     ("LIGHTROOM", &[15]),
     ("FINAL CUT PRO", &[33, 34]),
     ("DAVINCI RESOLVE", &[35]),
@@ -233,6 +233,8 @@ pub(super) fn kind_symbol(kind: usize) -> &'static str {
         32 => "🧩",
         33 => "🎨",
         34 => "✨",
+        36 => "📋",
+        37 => "👆",
         _ => "•",
     }
 }

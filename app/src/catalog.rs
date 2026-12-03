@@ -132,17 +132,9 @@ pub fn percent_encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn lists_local_things() {
-        let apps = super::list_apps();
-        let cmds = super::list_raycast_commands();
-        let scripts = super::list_raycast_scripts();
-        println!("apps={} raycast={} scripts={}", apps.len(), cmds.len(), scripts.len());
-        for c in cmds.iter().filter(|c| c.extension.contains("Music")) {
-            println!("  {} -> {} silent={} args={:?}", c.title, c.link, c.silent, c.args);
-        }
-        for s in &scripts {
-            println!("  script {} ({})", s.title, s.package);
-        }
-        assert!(super::percent_encode("{\"a\":1}") == "%7B%22a%22%3A1%7D");
+    fn a_links_arguments_are_percent_encoded() {
+        // (the apps and Raycast commands of this Mac are not looked at: a test stays out
+        // of the owner's folders, AGENTS.md rule 19a)
+        assert_eq!(super::percent_encode("{\"a\":1}"), "%7B%22a%22%3A1%7D");
     }
 }

@@ -8,6 +8,13 @@
 
 /// The controls an action can turn, with their names in the editor.
 pub const CONTROLS: &[(&str, &str)] = &[
+    ("volume", "Volume"),
+    ("volume_up", "Volume: up (+1 dB)"),
+    ("volume_down", "Volume: down (−1 dB)"),
+    ("volume_reset", "Volume: reset (0 dB)"),
+    ("volume_silence", "Volume: silence (−∞)"),
+    ("volume_absolute", "Volume: absolute…"),
+    ("volume_relative", "Volume: relative…"),
     ("temperature", "Temperature"),
     ("tint", "Tint"),
     ("hue", "Hue"),
@@ -100,10 +107,22 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("show_adjustments", "Show: colour adjustments"),
 ];
 
+/// Which of Final Cut's volume commands a volume control does, and how often: a
+/// button's own command once, whatever its step; a dial 1 dB per step (at most ten at
+/// once), and back to 0 dB for step 0.
+pub fn volume_command(step: i32, command: Option<&str>) -> (&str, u32) {
+    match (command, step.signum()) {
+        (Some(c), _) => (c, 1),
+        (None, 1) => ("VolumeUp", step.unsigned_abs().min(10)),
+        (None, -1) => ("VolumeDown", step.unsigned_abs().min(10)),
+        (None, _) => ("VolumeZero", 1),
+    }
+}
+
 /// Whether a control is a command for a key (adds or shows a correction) and not
 /// something to turn: it has no step.
 pub fn is_command(control: &str) -> bool {
-    control.starts_with("add_") || control.starts_with("show_")
+    control.starts_with("add_") || control.starts_with("show_") || control.starts_with("volume_")
 }
 
 /// The steps of a dial that wait until Final Cut shows what the dial is on: one more
@@ -174,6 +193,10 @@ pub enum Place {
     Video { which: usize },
     /// A number field of the Color Adjustments correction, counted from the top.
     Adjust { index: usize },
+    /// The volume of the selected clips: Final Cut's own commands through their keys, not
+    /// the inspector. `command`: one of them for a button (as in Modify → Adjust Volume);
+    /// None: a dial, 1 dB per step, step 0 back to 0 dB.
+    Volume { command: Option<&'static str> },
 }
 
 /// The controls of the Video inspector: (the control, the name of the section it is in
@@ -208,6 +231,14 @@ const FINE: f64 = 0.005;
 /// The place of a control, None for a name that is not one.
 pub fn place(control: &str) -> Option<Place> {
     match control {
+        "volume" => return Some(Place::Volume { command: None }),
+        // (Final Cut's own names of the commands of Modify → Adjust Volume)
+        "volume_up" => return Some(Place::Volume { command: Some("VolumeUp") }),
+        "volume_down" => return Some(Place::Volume { command: Some("VolumeDown") }),
+        "volume_reset" => return Some(Place::Volume { command: Some("VolumeZero") }),
+        "volume_silence" => return Some(Place::Volume { command: Some("VolumeMinusInfinity") }),
+        "volume_absolute" => return Some(Place::Volume { command: Some("AdjustVolumeAbsolute") }),
+        "volume_relative" => return Some(Place::Volume { command: Some("AdjustVolumeRelative") }),
         "temperature" => return Some(Place::Slider { index: 0, unit: 25.0, rest: 5000.0 }),
         // (Final Cut's tint slider takes whole numbers only)
         "tint" => return Some(Place::Slider { index: 1, unit: 1.0, rest: 0.0 }),
@@ -652,27 +683,48 @@ pub fn pick(found: &[String], name: &str) -> Option<usize> {
 
 /// Finds the button that lists the clip's colour corrections (it is there whenever the
 /// colour inspector shows a clip): the one menu button that shares its group with just a
-/// check box and a few buttons.
+/// check box and a few buttons (Final Cut 11), or with the check box and none or five
+/// (Final Cut 13).
 pub fn find_corrections<N: Node>(root: N) -> Option<N> {
     let mut seen = 0;
-    search_group(root, 0, &mut seen)
+    let mut found = Vec::new();
+    search_group(root, 0, &mut seen, &mut found);
+    // The shape with buttons beside it says enough. Just the button and its check box
+    // (Final Cut 13, a clip without corrections) only counts when it is the one such
+    // group: two would be a guess, and a guess could press the wrong menu.
+    let bare = found.iter().filter(|(_, buttons)| *buttons == 0).count();
+    let with_buttons = found.iter().position(|(_, buttons)| *buttons > 0);
+    match (with_buttons, bare) {
+        (Some(i), _) => found.into_iter().nth(i).map(|(b, _)| b),
+        (None, 1) => found.into_iter().next().map(|(b, _)| b),
+        _ => None,
+    }
 }
 
-fn search_group<N: Node>(node: N, depth: usize, seen: &mut usize) -> Option<N> {
+/// Every group of one menu button, one check box and buttons only, with how many
+/// buttons: Final Cut 11 has 1 to 4 beside the corrections button, Final Cut 13 none
+/// (no correction on the clip) or 5.
+fn search_group<N: Node>(node: N, depth: usize, seen: &mut usize, found: &mut Vec<(N, usize)>) {
     *seen += 1;
-    if depth > MAX_DEPTH || *seen > MAX_NODES {
-        return None;
+    if depth > MAX_DEPTH || *seen > MAX_NODES || found.len() >= 8 {
+        return;
     }
     let mut children = node.children();
     children.truncate(MAX_CHILDREN);
-    if node.role() == "AXGroup" && (3..=6).contains(&children.len()) {
+    if node.role() == "AXGroup" && (2..=7).contains(&children.len()) {
         let roles: Vec<String> = children.iter().map(|c| c.role()).collect();
         let count = |role: &str| roles.iter().filter(|r| *r == role).count();
-        if count("AXMenuButton") == 1 && count("AXCheckBox") == 1 && count("AXButton") == roles.len() - 2 {
-            return children.into_iter().find(|c| c.role() == "AXMenuButton");
+        let buttons = roles.len() - 2;
+        if count("AXMenuButton") == 1 && count("AXCheckBox") == 1 && count("AXButton") == buttons && matches!(buttons, 0..=5) {
+            if let Some(b) = children.into_iter().find(|c| c.role() == "AXMenuButton") {
+                found.push((b, buttons));
+            }
+            return;
         }
     }
-    children.into_iter().find_map(|c| search_group(c, depth + 1, seen))
+    for c in children {
+        search_group(c, depth + 1, seen, found);
+    }
 }
 
 /// Which item of the corrections menu to choose to get a correction of a kind: the
@@ -686,8 +738,15 @@ pub fn menu_item(titles: &[String], kind: usize, add: bool) -> Option<usize> {
     if titles.len() < KINDS + 2 || titles.len() > 200 || kind >= KINDS {
         return None;
     }
-    let first_add = titles.len() - KINDS;
-    let kinds: Vec<&str> = titles[first_add..].iter().map(|t| t.strip_prefix('+').map(str::trim).filter(|n| !n.is_empty())).collect::<Option<_>>()?;
+    // the items that add one: the "+" ones at the end. Final Cut 13 has one more after
+    // ours ("+Match Color"): the first KINDS of them are ours, in this order.
+    let adds = titles.iter().rev().take_while(|t| t.starts_with('+')).count();
+    if adds < KINDS {
+        return None;
+    }
+    let first_add = titles.len() - adds;
+    let kinds: Vec<&str> =
+        titles[first_add..first_add + KINDS].iter().map(|t| t.strip_prefix('+').map(str::trim).filter(|n| !n.is_empty())).collect::<Option<_>>()?;
     if add {
         return Some(first_add + kind);
     }
@@ -1071,6 +1130,16 @@ mod tests {
     }
 
     #[test]
+    fn a_volume_button_does_its_command_once_and_a_volume_dial_steps_or_resets() {
+        let Some(Place::Volume { command }) = place("volume_silence") else { panic!() };
+        assert_eq!(volume_command(5, command), ("VolumeMinusInfinity", 1));
+        assert!(is_command("volume_reset") && !is_command("volume"));
+        assert_eq!(volume_command(3, None), ("VolumeUp", 3));
+        assert_eq!(volume_command(-500, None), ("VolumeDown", 10));
+        assert_eq!(volume_command(0, None), ("VolumeZero", 1));
+    }
+
+    #[test]
     fn every_control_in_the_list_has_a_place_and_no_two_share_one() {
         let places: Vec<Place> = CONTROLS.iter().map(|(id, _)| place(id).unwrap_or_else(|| panic!("{id} has no place"))).collect();
         for (i, a) in places.iter().enumerate() {
@@ -1402,6 +1471,16 @@ mod tests {
         let mut renamed = m.clone();
         renamed[2] = "Sky".into();
         assert_eq!(menu_item(&renamed, WHEELS, false).map(|i| renamed[i].as_str()), Some("+Color Wheels"));
+        // Final Cut 13: one more kind after ours, here on a clip without corrections
+        let thirteen: Vec<String> =
+            ["ADD CORRECTION", "+Color Board", "+Color Wheels", "+Color Curves", "+Hue/Saturation Curves", "+Color Adjustments", "+Match Color"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(menu_item(&thirteen, BOARD, false).map(|i| thirteen[i].as_str()), Some("+Color Board"));
+        assert_eq!(menu_item(&thirteen, WHEELS, true).map(|i| thirteen[i].as_str()), Some("+Color Wheels"));
+        let mut with_one = m.clone();
+        with_one.push("+Match Color".into());
+        assert_eq!(menu_item(&with_one, BOARD, false), Some(3));
     }
 
     #[test]
@@ -1423,7 +1502,18 @@ mod tests {
         let ours = group(&["AXButton", "AXMenuButton", "AXCheckBox", "AXButton"]);
         let found = find_corrections(Fake("AXWindow", vec![viewer.clone(), other.clone(), Fake("AXSplitGroup", vec![ours], 0)], 0)).unwrap();
         assert_eq!((found.0, found.2), ("AXMenuButton", 2));
-        assert!(find_corrections(Fake("AXWindow", vec![viewer, other], 0)).is_none());
+        assert!(find_corrections(Fake("AXWindow", vec![viewer.clone(), other.clone()], 0)).is_none());
+        // Final Cut 13: the button and its check box alone in their group (a clip without
+        // corrections), or with five buttons (with one)
+        let thirteen = group(&["AXMenuButton", "AXCheckBox"]);
+        let found = find_corrections(Fake("AXWindow", vec![viewer.clone(), other.clone(), thirteen], 0)).unwrap();
+        assert_eq!((found.0, found.2), ("AXMenuButton", 1));
+        let with_one = group(&["AXMenuButton", "AXCheckBox", "AXButton", "AXButton", "AXButton", "AXButton", "AXButton"]);
+        let found = find_corrections(Fake("AXWindow", vec![viewer.clone(), other.clone(), with_one], 0)).unwrap();
+        assert_eq!((found.0, found.2), ("AXMenuButton", 1));
+        // two bare groups of that shape: no guess
+        let (one, two) = (group(&["AXMenuButton", "AXCheckBox"]), group(&["AXMenuButton", "AXCheckBox"]));
+        assert!(find_corrections(Fake("AXWindow", vec![viewer, other, one, two], 0)).is_none());
     }
 
     #[test]

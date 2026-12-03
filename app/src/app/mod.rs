@@ -131,6 +131,11 @@ pub struct CtnextApp {
     inspector: inspector_view::InspectorWindow,
     /// A name being changed in the sidebar: (profile?, index, text).
     renaming: Option<(bool, usize, String)>,
+    /// The new name of the knob page shown, while it is being changed.
+    knob_renaming: Option<String>,
+    /// A workspace being renamed in the page list: (its name, the new text, the page
+    /// whose heading was double-clicked: a workspace can have more than one heading).
+    group_renaming: Option<(String, String, usize)>,
     /// The rename field still has to get the keyboard (once).
     rename_focus: bool,
     /// A row being dragged to another place: (a profile, else a page; where it was).
@@ -420,6 +425,11 @@ impl CtnextApp {
             // right away from macOS; looking every 0.1 s stays as a safety net
             let r = report.clone();
             actions::watch_front_app(move || r());
+            // the Mac locked or asleep: the console goes dark with it
+            let stx = engine.tx.clone();
+            crate::sleep_mac::watch(move |dark| {
+                let _ = stx.send(EngineIn::Asleep(dark));
+            });
             std::thread::spawn(move || {
                 loop {
                     report();
@@ -495,6 +505,8 @@ impl CtnextApp {
             plugins: Default::default(),
             inspector: Default::default(),
             renaming: None,
+            knob_renaming: None,
+            group_renaming: None,
             rename_focus: false,
             dragging: None,
             moving: None,
@@ -609,6 +621,8 @@ impl CtnextApp {
         set_title(Cmd::Copy, if native { t!("Copy") } else { t!("Copy Button") });
         set_title(Cmd::Paste, if native { t!("Paste") } else { t!("Paste Button") });
         set_enabled(Cmd::Lightroom, self.prof().app.contains("Lightroom"));
+        // (no Final Cut Pro on this Mac: no set to make for it)
+        set_enabled(Cmd::FinalCutSet, self.catalog.apps.iter().any(|a| a.path.contains("Final Cut Pro")));
         for cmd in take() {
             match cmd {
                 Cmd::About => self.about_shown = true,
@@ -618,7 +632,7 @@ impl CtnextApp {
                 Cmd::Import => self.import_profile(now),
                 Cmd::ImportOriginal => self.import_original(now),
                 Cmd::AddBasics => self.add_basics(now),
-                Cmd::FinalCutSet => self.final_cut_set(),
+                Cmd::FinalCutSet => self.final_cut_set(now),
                 Cmd::Backups => self.backups = Some(crate::config::backup::list()),
                 Cmd::Rescan => {
                     self.catalog = Catalog::load();
@@ -1501,6 +1515,9 @@ impl eframe::App for CtnextApp {
         // egui's clock stands still while the window is hidden; use our own
         let now = self.started.elapsed().as_secs_f64();
         self.menu_bar(&ctx, now);
+        if crate::actions::SHOW_WINDOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            tray::show_window(&ctx);
+        }
         // which key makes which character: asked here, on the main thread
         crate::keyboard_mac::refresh(now);
         let front = self.front_app.lk().clone();
@@ -1864,48 +1881,28 @@ mod tests {
 
     #[test]
     fn a_slow_look_at_the_front_app_cannot_overtake_a_newer_one() {
-        use std::sync::mpsc;
         let app = |n: &str| Some(actions::FrontApp { name: n.into(), path: String::new(), ..Default::default() });
         let last = Arc::new(Mutex::new(None));
-        let (tx, rx) = mpsc::channel();
-        let (l2, tx2) = (last.clone(), tx.clone());
-        // the first look reads A slowly; meanwhile a second look (reading B) is asked for
-        let second = std::sync::Mutex::new(None);
+        let mut heard = Vec::new();
+        // the look happens while the last answer is locked: another look (on another
+        // thread) waits for it, so it cannot be sent in between, however slow this one is
         report_front(
             &last,
             || {
-                let h = std::thread::spawn(move || {
-                    report_front(
-                        &l2,
-                        || app("B"),
-                        |a, _| {
-                            let _ = tx2.send(a.map(|a| a.name));
-                        },
-                    );
-                });
-                *second.lock().unwrap() = Some(h);
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                assert!(last.try_lock().is_err(), "the front app is read under the lock");
                 app("A")
             },
-            |a, _| {
-                let _ = tx.send(a.map(|a| a.name));
-            },
+            |a, _| heard.push(a.map(|a| a.name)),
         );
-        second.lock().unwrap().take().unwrap().join().unwrap();
-        // the worker hears A, then B: the newest reading is the last word
-        let heard: Vec<_> = rx.try_iter().collect();
+        report_front(&last, || app("B"), |a, _| heard.push(a.map(|a| a.name)));
+        // the same answer again is not sent twice
+        report_front(&last, || app("B"), |a, _| heard.push(a.map(|a| a.name)));
         assert_eq!(heard, vec![Some("A".to_string()), Some("B".to_string())]);
         assert_eq!(last.lock().unwrap().as_ref().map(|a| a.name.clone()), Some("B".into()));
-        // "not known" is passed on as well
-        let (tx, rx) = mpsc::channel();
-        assert!(report_front(
-            &last,
-            || None,
-            |a, _| {
-                let _ = tx.send(a);
-            }
-        ));
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![None]);
+        // "not known" goes along too: macros then have no app to type into
+        let mut none_heard = Vec::new();
+        report_front(&last, || None, |a, _| none_heard.push(a.map(|a| a.name)));
+        assert_eq!(none_heard, vec![None]);
     }
 
     #[test]

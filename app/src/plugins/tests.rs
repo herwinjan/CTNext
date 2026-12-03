@@ -317,7 +317,7 @@ fn connections_go_to_the_plugin_with_their_secrets() {
 
 /// How a connection is doing: only about its own connections.
 #[test]
-fn status_of_connections() {
+fn a_connections_status_is_only_about_its_own_connections() {
     let mut p = plugin("ha", Path::new("/nonexistent"), true);
     let mut st = State {
         plugins: Vec::new(),
@@ -506,7 +506,7 @@ fn sandbox_paths_cannot_break_out() {
 /// The sandbox really holds: the program reads its own folder, but not a file
 /// next to it, and cannot start another program.
 #[test]
-fn the_sandbox_holds() {
+fn a_plugin_reads_its_own_folder_and_nothing_else() {
     let base = std::env::temp_dir().join(format!("ctnext-sandbox-{}", std::process::id())).canonicalize().unwrap_or_default();
     let base = if base.as_os_str().is_empty() {
         let b = std::env::temp_dir().join(format!("ctnext-sandbox-{}", std::process::id()));
@@ -647,7 +647,7 @@ fn a_plugin_is_read_from_its_copy() {
 }
 
 #[test]
-fn lines_are_limited() {
+fn a_plugin_line_longer_than_the_limit_is_refused() {
     let long = "x".repeat(MAX_LINE + 10) + "\n";
     let mut r = std::io::Cursor::new(format!("{{\"a\":1}}\n{long}"));
     assert_eq!(read_line(&mut r), Some(Ok("{\"a\":1}".into())));

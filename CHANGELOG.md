@@ -2,6 +2,91 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.45 — December 2026
+
+- Final Cut Pro 13: the colour board, curves and wheels, and an effect or transition on a
+  key work again; "Volume" is a Final Cut Pro control, with the commands of Modify →
+  Adjust Volume for a button; Try brings Final Cut Pro or DaVinci Resolve to the front.
+- Lightroom Classic: the Library's Quick Develop dials step there without going to
+  Develop, and the Defringe dials move 1 per click.
+- New actions: a mouse click, a clipboard key that shows and pastes what you copied, the
+  Mac screen's brightness, and showing CTnext's window; a touch key can have two states.
+- Imported profiles: knob pages can be added and edited, workspaces are shown and can be
+  changed, more original commands come over (mouse clicks, the default profile), and a
+  profile imported earlier picks up what CTnext knows now.
+- Each profile comes back on the page you left it on; the console goes dark while the Mac
+  is locked or asleep; a knob can have a small text of its own.
+- A macro that types key by key or clicks is asked about first, as one that types text.
+- The steps are in the lines 0.44.1 to 0.44.34 below.
+- 0.44.1: in a profile with its own knob pages (an imported one) you can add, copy,
+  rename and delete knob pages, under KNOBS in the window's sidebar.
+- 0.44.2: a knob can have a small text of your own under its name, in place of what
+  CTnext says it does ("● Shift+Z").
+- 0.44.3: the page list shows the workspaces of a profile that has them (an imported
+  one); double-click a workspace's name to rename it; right-click a page → Workspace to
+  move it to another, none or a new one.
+- 0.44.4: when no profile is for all apps, the window says so (the console then keeps the
+  last profile in an app without its own), with a button to make the main profile the
+  one for all apps.
+- 0.44.5: a new action "Clipboard: show and paste": a touch key shows the start of what
+  you copied and pastes it when pressed; what an app marks as secret (a password) is not
+  shown.
+- 0.44.6: a touch key can have two states (on/off), each with its own name, picture and
+  action; a press does what the state shown does and switches to the other.
+- 0.44.7: two new macOS functions, "Mac screen brighter" and "Mac screen darker" (the
+  Mac's brightness keys), for a knob.
+- 0.44.8: the second state of a key with two has its own colour, style and accent too.
+- 0.44.9: a new action "Mouse click" (left, right or double, with Alt, Cmd, Shift or Ctrl
+  held), and the macOS function "Show the CTnext window"; an original profile takes its
+  mouse clicks, its settings key and its clipboard folder over with them. An original
+  profile under another file name is recognised when importing. AI agents know the new
+  actions and can set a knob's small text and a key's second state.
+- 0.44.10: the console goes dark (screens and lamps) while the Mac is locked, its screens
+  sleep or the Mac sleeps, and lights up again after.
+- 0.44.11: the brightness dial of the original default profile becomes the Mac screen's
+  brightness when imported, not the console's.
+- 0.44.12: pressing the volume dial of the original default profile mutes; profiles
+  imported earlier take over the commands CTnext knows now (only on keys still amber).
+- 0.44.13: CTnext's shortcut set for Final Cut Pro gives a key first to the commands the
+  original profiles use ("Reset Volume (0db)" had none); after making a new set, the
+  Final Cut profiles follow keys that moved and amber keys get theirs, without importing
+  again.
+- 0.44.15: "Volume" is a Final Cut Pro control (turn 1 dB, press back to 0 dB, through
+  Final Cut's own commands); an imported volume dial without a press gets the reset.
+- 0.44.16: the commands of Final Cut's Modify → Adjust Volume (up, down, reset to 0 dB,
+  silence, absolute, relative) can be chosen for a button.
+- 0.44.17: Try on a Final Cut Pro or DaVinci Resolve action brings that app to the front
+  first, then does it (greyed out while the app does not run).
+- 0.44.18: more buttons and menu items are greyed out with a reason instead of hidden;
+  the rename button of a knob page shows a word (its sign was missing from the font).
+- 0.44.19: AI agents can add and rename knob pages, put pages in workspaces and rename
+  workspaces; the overview shows each page's workspace.
+- 0.44.20: sixteen symbols of our own for Final Cut Pro and Capture One commands (trim,
+  blade, keyframe, waveform, levels, mask…); imported Capture One commands get symbols.
+- 0.44.21: Final Cut Pro 13: the colour corrections are found again, and the right kind is
+  chosen (Final Cut 13 has one more, "Match Color").
+- 0.44.22: Final Cut Pro 13: the colour corrections are also found on a clip that has some.
+- 0.44.23: Final Cut Pro 13: an effect or transition on a key is applied again (its search
+  field is typed into), and ⌘Z afterwards undoes the effect.
+- 0.44.24: a Lightroom Classic profile imported earlier takes the commands CTnext knows now
+  (Quick Develop clarity and contrast), on keys and dials still amber.
+- 0.44.25: a Final Cut profile imported earlier gets the new symbols where it still has
+  the old stand-in (a symbol you chose stays).
+- 0.44.28: Lightroom Classic's Quick Develop dials (Library) step there without going to
+  Develop, as in the original.
+- 0.44.30: Lightroom Classic's Defringe dials move 1 per click (Lightroom's own step is 5
+  of 0–20, so they crossed the whole range).
+- 0.44.31: each profile remembers the key, knob and wheel page it was on: coming back to
+  its app shows them again (while CTnext runs).
+- 0.44.32: a plug-in's actions that show something live are listed after the ones that do
+  something, marked "shows live", with a line on what the key shows.
+- 0.44.33: a macro inside a macro can be unfolded into it in the Inspector, so each of its
+  steps can be changed there.
+- 0.44.34: fixes from a review before the release (clearing a key's second state, live
+  values in a second state, dial turns when amber keys are updated, Final Cut without
+  CTnext's own set); a macro that types key by key or clicks is asked about first, as
+  one that types text.
+
 ## 0.44 — December 2026
 
 - CTnext tells you when a newer version is out (once a day it asks GitHub for the newest

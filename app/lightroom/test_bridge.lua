@@ -23,6 +23,12 @@ local bodies = {
     ['bridge/commands/20.txt'] = os.time() .. '|local_Exposure|1',
     ['bridge/commands/21.txt'] = os.time() .. '|MaskSubject|0',
     ['bridge/commands/22.txt'] = os.time() .. '|local_Bad-Name|1',
+    ['bridge/commands/23.txt'] = os.time() .. '|QuickDevelop|1|436c6172697479',
+    ['bridge/commands/24.txt'] = os.time() .. '|QuickDevelop|0|436f6e7472617374',
+    ['bridge/commands/26.txt'] = os.time() .. '|DefringePurpleAmount|1',
+    -- (one unit, kept within the range: the stand-in Lightroom says -4..4, so 39 becomes 4)
+    ['bridge/commands/27.txt'] = os.time() .. '|DefringeGreenHueLo|-1',
+    ['bridge/commands/25.txt'] = os.time() .. '|QuickDevelop|-1|4e6f6e73656e7365',
 }
 _PLUGIN = { path = 'bridge' }
 local removed = {}
@@ -42,14 +48,21 @@ local modules = {
         getSelectedTool = function() return 'crop' end,
         getRange = function() return -4, 4 end,
         createNewMask = function(k, sub) calls[#calls+1] = 'mask:' .. k .. ':' .. tostring(sub) end,
-        getValue = function(p) return ({ local_Exposure = 0.5, straightenAngle = 1, CropLeft = 0.1, CropRight = 0.9, CropTop = 0.1, CropBottom = 0.9 })[p] end,
+        getValue = function(p) return ({ DefringePurpleAmount = 0, DefringeGreenHueLo = 40, local_Exposure = 0.5, straightenAngle = 1, CropLeft = 0.1, CropRight = 0.9, CropTop = 0.1, CropBottom = 0.9 })[p] end,
         setValue = function(p, v) calls[#calls+1] = p .. '=' .. string.format('%.3f', v) end,
     },
     LrSelection = { getFlag = function() return 1 end, removeFlag = function() calls[#calls+1] = 'flag:none' end,
         flagAsPick = function() calls[#calls+1] = 'flag:pick' end, flagAsReject = function() calls[#calls+1] = 'flag:reject' end,
         setRating = function(n) calls[#calls+1] = 'rating:' .. n end },
     LrUndo = { undo = function() calls[#calls+1] = 'undo' end, redo = function() calls[#calls+1] = 'redo' end },
-    LrApplication = { activeCatalog = function() return { getTargetPhoto = function() return {} end } end },
+    LrApplication = { activeCatalog = function() return {
+        getTargetPhoto = function() return {} end,
+        withWriteAccessDo = function(_, _, f) f() end,
+        getTargetPhotos = function() return { {
+            quickDevelopAdjustImage = function(_, s, n) calls[#calls+1] = 'qd:' .. s .. ':' .. n end,
+            applyDevelopSettings = function(_, t) for k, v in pairs(t) do calls[#calls+1] = 'set:' .. k .. '=' .. v end end,
+        } } end,
+    } end },
     LrApplicationView = { getCurrentModuleName = function() return 'develop' end, switchToModule = function(m) calls[#calls+1] = 'module:' .. m end,
         gridView = function() calls[#calls+1] = 'grid' end },
 }
@@ -63,9 +76,9 @@ io.open = function(path, mode)
     return { write = function() end, close = function() end }
 end
 dofile('app/lightroom/CTnext.lrplugin/Init.lua')
-assert(table.concat(calls, ',') == '+Exposure2012,-Tint,=Contrast2012,tool:crop,tool:loupe,reset:crop,mask:radialGradient:nil,flag:none,rating:3,module:library,grid,undo,straightenAngle=1.100,CropLeft=0.096,CropRight=0.904,CropTop=0.096,CropBottom=0.904,local_Exposure=0.540,mask:aiSelection:subject', table.concat(calls, ','))
+assert(table.concat(calls, ',') == '+Exposure2012,-Tint,=Contrast2012,tool:crop,tool:loupe,reset:crop,mask:radialGradient:nil,flag:none,rating:3,module:library,grid,undo,straightenAngle=1.100,CropLeft=0.096,CropRight=0.904,CropTop=0.096,CropBottom=0.904,local_Exposure=0.540,mask:aiSelection:subject,qd:Clarity:5,set:Contrast2012=0,DefringePurpleAmount=1.000,DefringeGreenHueLo=4.000', table.concat(calls, ','))
 for p in pairs(bodies) do assert(removed[p], p) end
-assert(heartbeat and heartbeat:match('^8|%d+|'), tostring(heartbeat))
+assert(heartbeat and heartbeat:match('^10|%d+|'), tostring(heartbeat))
 print('Bridge: increase, decrease, reset, ordering and expired/unknown command checks passed')
 
 -- A fatal queue failure must clear the running flag, allowing manual reconnect.

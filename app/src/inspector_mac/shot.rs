@@ -56,7 +56,12 @@ pub fn inspector_shot(prefix: &str) {
         action: "Sneltoets ⌘V".into(),
         preview: Some(key(KeyStyle::Dark)),
         styles: KeyStyle::ALL.iter().map(|s| key(*s)).collect(),
+        hint: None,
+        two_states: None,
     };
+    // the plug-ins that come with CTnext, for the picture of a plug-in action (nothing on
+    // disk tidied, nothing started)
+    crate::plugins::init_demo(Default::default());
     let mut w = Inspector::new(mtm, Arc::new(Mutex::new(Vec::new())), || {});
     w.refresh(Some(shown.clone()));
     w.window.setContentSize(NSSize::new(WIDTH, 760.0));
@@ -64,6 +69,20 @@ pub fn inspector_shot(prefix: &str) {
     match w.save_picture(&format!("{prefix}.png")) {
         Ok(()) => println!("{prefix}.png"),
         Err(e) => eprintln!("{e}"),
+    }
+    // a key with two states, its second edited
+    {
+        let mut two = shown.clone();
+        two.key = "demo-two".into();
+        two.name = "Unmute".into();
+        two.two_states = Some(true);
+        w.refresh(Some(two));
+        let path = format!("{prefix}-two-states.png");
+        if w.save_picture(&path).is_ok() {
+            println!("{path}");
+        }
+        // (the pictures after this one start from the plain key again)
+        w.refresh(Some(shown.clone()));
     }
     // the Action tab: a shortcut, and going to a page
     let menu = vec![
@@ -93,8 +112,18 @@ pub fn inspector_shot(prefix: &str) {
         k.kind = Kind::Knob;
         k.title = "Draaiknop 1".into();
         k.key = "demo-knob".into();
+        k.hint = Some((String::new(), "● Shift+Z".into()));
         w.refresh(Some(k));
         let path = format!("{prefix}-knob.png");
+        if w.save_picture(&path).is_ok() {
+            println!("{path}");
+        }
+        // its Appearance tab, with the text under its name
+        w.target.ivars().tab.set(1);
+        let Some(k) = w.shown.clone() else { return };
+        w.refresh(None);
+        w.refresh(Some(k));
+        let path = format!("{prefix}-knob-look.png");
         if w.save_picture(&path).is_ok() {
             println!("{path}");
         }
@@ -196,7 +225,9 @@ pub fn inspector_shot(prefix: &str) {
             wrong.push("renaming a wheel page");
         }
     }
-    let mac = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+c".into() }, Action::Wait { ms: 300 }, Action::GotoPage { page: 2 }] };
+    // (its last step a macro of its own: shown with its button to unfold it)
+    let inner = Action::Sequence { steps: vec![Action::Mute, Action::NextPage] };
+    let mac = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+c".into() }, Action::Wait { ms: 300 }, Action::GotoPage { page: 2 }, inner] };
     let final_cut = |control: &str, step: i32| Action::FinalCut { control: control.into(), step };
     let samples = [
         ("shortcut", Action::Shortcut { keys: "cmd+v".into() }),
@@ -205,6 +236,8 @@ pub fn inspector_shot(prefix: &str) {
         ("final-cut", final_cut("highlights_saturation", 1)),
         ("final-cut-add", final_cut("add_wheels", 0)),
         ("final-cut-effect", Action::FinalCutApply { what: "effect".into(), name: "Gaussian".into() }),
+        // a built-in plug-in with actions that do and actions that show
+        ("plugin", Action::Plugin { plugin: "home-assistant".into(), action: "state".into(), params: Default::default(), page: None }),
     ];
     for (name, action) in samples {
         let info = ActionInfo {

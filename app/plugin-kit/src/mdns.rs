@@ -230,7 +230,7 @@ pub fn browse(service: &str, changed: impl Fn(Vec<Found>)) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn reads_txt_records() {
+    fn a_devices_txt_record_values_are_read() {
         let mut txt = Vec::new();
         for item in ["fn=Beovision Theatre", "sn=12345678", "bu=/api/v1/"] {
             txt.push(item.len() as u8);

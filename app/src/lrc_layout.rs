@@ -226,6 +226,43 @@ fn with_argument(id: &str) -> Option<String> {
 const MACRO_DEPTH: usize = 8;
 const MACRO_WORK: usize = 2000;
 
+/// Amber keys and dials of a Lightroom profile imported before CTnext knew their command
+/// (the Library's Quick Develop, say) get it now: done each time the settings are read.
+/// Only commands that need nothing else of the original profile. Gives back how many.
+pub fn relink(p: &mut Profile) -> usize {
+    let n = crate::original_import::relink_with(p, &mut |raw, direction| {
+        raw.starts_with("$Lightroom___").then(|| command(raw, direction, &[], &[], 0)).filter(|a| !matches!(a, Action::Unavailable { .. }))
+    });
+    // (once: after that a Develop slider chosen by hand on such a dial stays)
+    if p.quick_develop_set {
+        return n;
+    }
+    p.quick_develop_set = true;
+    n + library_quick_develop(p)
+}
+
+/// Dials on a Library knob page (its name says "(Library)") that an earlier import gave
+/// the Develop slider of their Quick Develop setting (the dial is named after it): they
+/// step the Library's Quick Develop now, as the original did, instead of going to Develop.
+fn library_quick_develop(p: &mut Profile) -> usize {
+    let mut n = 0;
+    for page in p.knob_pages.iter_mut().filter(|k| k.name.contains("(Library)")) {
+        for k in &mut page.knobs {
+            let Some((setting, slider)) = crate::lightroom::QUICK_DEVELOP.iter().find(|(s, _)| k.label.trim() == *s) else { continue };
+            let quick = format!("QuickDevelop~{setting}");
+            for a in [&mut k.left, &mut k.right, &mut k.press] {
+                if let Action::Lightroom { parameter, .. } = a
+                    && parameter == slider
+                {
+                    *parameter = quick.clone();
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
 /// What CTnext makes of one command of the original.
 fn command(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[Source], first: usize) -> Action {
     command_in(raw, direction, touches, knobs, first, 0, &std::cell::Cell::new(MACRO_WORK))
@@ -263,6 +300,13 @@ fn command_in(raw: &str, direction: Option<i32>, touches: &[Source], knobs: &[So
         }
     }
     if let Some(id) = raw.strip_prefix("$Lightroom___") {
+        // the Library's Quick Develop: stepped there, without going to Develop
+        if let Some(setting) = id.strip_prefix("Reset").unwrap_or(id).strip_prefix("QuickDevelopAdjustImage___")
+            && crate::lightroom::QUICK_DEVELOP.iter().any(|(s, _)| *s == setting)
+            && (direction.is_some() || id.starts_with("Reset"))
+        {
+            return Action::Lightroom { parameter: format!("QuickDevelop~{setting}"), direction: direction.unwrap_or(0) };
+        }
         let parameter = id.strip_prefix("Reset").unwrap_or(id);
         // the Library's Quick Develop buttons turn the same sliders in Develop
         let parameter =
@@ -1360,7 +1404,7 @@ mod fixed_import {
 #[cfg(test)]
 mod keyboard {
     #[test]
-    fn original_keyboard_keys() {
+    fn an_original_profiles_key_names_become_shortcuts() {
         let k = |s: &str| super::keyboard_key(s);
         assert_eq!(k("ControlOrCommand+Shift+KeyD___1043___Cmd+Shift+D___").as_deref(), Some("cmd+shift+d"));
         assert_eq!(k("AltOrOption+ArrowLeft___1043___Opt+ArrowLeft___").as_deref(), Some("alt+left"));

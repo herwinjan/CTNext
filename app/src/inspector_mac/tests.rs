@@ -54,7 +54,7 @@ fn settings_change_the_action() {
 /// The steps of a macro: one more after an action, added, moved, removed; with one
 /// step left it is that action again; a setting of a step changes only that step.
 #[test]
-fn macro_steps() {
+fn a_macros_steps_are_added_moved_and_removed() {
     let one = Action::Shortcut { keys: "cmd+c".into() };
     let two = step_op(&one, StepOp::Then).unwrap();
     assert_eq!(two, Action::Sequence { steps: vec![one.clone(), Action::None] });
@@ -73,4 +73,18 @@ fn macro_steps() {
     let lr = Action::Lightroom { parameter: "Exposure".into(), direction: 1 };
     let f = Field::LrDirection;
     assert_eq!(changed_action(&lr, &f, "", 0, false), Some(Action::Lightroom { parameter: "Exposure".into(), direction: -1 }));
+}
+
+#[test]
+fn a_macro_in_a_macro_unfolds_into_its_steps_in_the_same_order() {
+    let (a, b, c) = (Action::Shortcut { keys: "cmd+c".into() }, Action::Wait { ms: 100 }, Action::Mute);
+    let outer = Action::Sequence { steps: vec![a.clone(), Action::Sequence { steps: vec![b.clone(), c.clone()] }, Action::NextPage] };
+    let flat = step_op(&outer, StepOp::Unfold(1)).unwrap();
+    assert_eq!(flat, Action::Sequence { steps: vec![a.clone(), b, c, Action::NextPage] });
+    // a step that is no macro: nothing to unfold
+    assert!(step_op(&flat, StepOp::Unfold(0)).is_none());
+    // never longer than a macro may be
+    let big = Action::Sequence { steps: vec![a.clone(), Action::Sequence { steps: vec![a.clone(); crate::config::MAX_STEPS] }] };
+    let Some(Action::Sequence { steps }) = step_op(&big, StepOp::Unfold(1)) else { panic!() };
+    assert_eq!(steps.len(), crate::config::MAX_STEPS);
 }

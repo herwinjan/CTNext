@@ -236,12 +236,15 @@ pub type Visit<'a> = dyn FnMut(String, &mut Action) + 'a;
 impl KeyBinding {
     /// No name, picture or action: nothing is lost when it is covered or cleared.
     pub fn is_empty(&self) -> bool {
-        self.label.is_empty() && self.icon.is_empty() && self.action == Action::None && self.fn_action == Action::None
+        self.label.is_empty() && self.icon.is_empty() && self.action == Action::None && self.fn_action == Action::None && self.second.is_none()
     }
 
     pub fn for_each_top(&mut self, place: &str, f: &mut Visit) {
         f(place.to_string(), &mut self.action);
         f(t!("{place} with Fn", place = place), &mut self.fn_action);
+        if let Some(s) = &mut self.second {
+            f(t!("{place}, second state", place = place), &mut s.action);
+        }
     }
 }
 

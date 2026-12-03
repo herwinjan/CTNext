@@ -22,6 +22,7 @@ mod macros;
 mod mcp;
 mod menubar;
 mod original_import;
+mod pasteboard_mac;
 mod plugins;
 mod plugins_mac;
 mod profile_reader;
@@ -30,6 +31,7 @@ mod render;
 mod resolve;
 mod secrets;
 mod settings_mac;
+mod sleep_mac;
 mod symbols;
 mod templates;
 mod tray;
@@ -171,6 +173,11 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    if let Some(out) = arg_value(&args, "--final-cut-set-use") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("{}", final_cut_set_use(std::path::Path::new(&out)).unwrap_or_else(|e| format!("Not done: {e}")));
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--probe") {
         probe(&args);
         return Ok(());
@@ -265,6 +272,34 @@ fn plugin_choices(args: &[String]) {
     }
     plugins::stop_all();
     std::thread::sleep(std::time::Duration::from_millis(300));
+}
+
+/// `ctnext --final-cut-set-use <out.commandset>`: what File → Shortcut Set for Final Cut
+/// Pro… → Make it again → Final Cut's standard set does, without the window: makes the
+/// set from the standard one, keeps it where CTnext reads it, and lets the profiles
+/// follow (see `original_import::follow_new_final_cut_set`). Only while CTnext.app is
+/// stopped (both would write the settings) and Final Cut Pro runs another set than
+/// CTnext's. The set still has to be imported in Final Cut Pro.
+fn final_cut_set_use(out: &std::path::Path) -> Result<String, String> {
+    if actions::other_instance_running() {
+        return Err("CTnext.app is running: stop it first".into());
+    }
+    let apps: Vec<String> = catalog::list_apps().into_iter().map(|a| a.path).collect();
+    let app = actions::app_path_for_bundle("com.apple.FinalCut", &apps).ok_or("Final Cut Pro was not found")?;
+    let taken = finalcut_mac::menu_keys().ok_or("Final Cut Pro is not running: open it first")?;
+    if finalcut_mac::set_in_use().is_some_and(|name| name.trim().to_lowercase().starts_with("ctnext")) {
+        return Err("Final Cut Pro uses the set CTnext made before: choose another set there first".into());
+    }
+    let kept = finalcut_set::kept_here();
+    let old = finalcut_set::read_plist(&kept).map(|v| original_import::command_set_keys(&v)).unwrap_or_default();
+    let dir = kept.parent().map(std::path::Path::to_path_buf).ok_or("no settings folder")?;
+    let resources = std::path::Path::new(&app).join("Contents/Resources");
+    let n = finalcut_set::make(&resources, None, out, &dir, &finalcut_set::languages(), &taken)?;
+    let new = original_import::app_keys("FinalCutPro", &apps);
+    let mut cfg = config::Config::load();
+    let (moved, linked) = original_import::follow_new_final_cut_set(&mut cfg.profiles, &old, &new);
+    cfg.save().map_err(|e| e.to_string())?;
+    Ok(format!("{n} commands got a key; written to {}. Keys that moved, followed: {moved}. Amber keys that got their key: {linked}.", out.display()))
 }
 
 /// `ctnext --probe [port] [seconds]`: connect, draw a test pattern and print

@@ -3,7 +3,7 @@
 //! (macOS stops drawing covered windows, so the window can't do this job).
 
 use crate::actions;
-use crate::config::{Action, KnobBinding, Page, Profile};
+use crate::config::{Action, KeyBinding, KnobBinding, Page, Profile};
 use crate::device::{DeviceCmd, DeviceMsg};
 use crate::protocol::{self, Control, InputEvent};
 use crate::render::{self, Canvas, Renderer};
@@ -29,6 +29,14 @@ pub struct Live {
     pub profile: usize,
     pub page: usize,
     pub knob_page: usize,
+    /// Keys with two states that are in their second now: (profile, page, key). Kept
+    /// while CTnext runs (not saved: a restart starts every key in its first state).
+    pub toggled: BTreeSet<(usize, usize, usize)>,
+    /// The Mac is locked or asleep: the console is dark (see `sleep_mac`).
+    pub asleep: bool,
+    /// Where each profile was when it was left (by name): key page, knob page, wheel
+    /// page. Coming back to it shows that again (while CTnext runs; not saved).
+    pub left_at: HashMap<String, (usize, usize, Option<usize>)>,
     /// Keys and strips are one screen (newer firmware; always on a Live).
     pub combined: bool,
     /// Which console this is for: a Live gets nothing for a wheel or square buttons.
@@ -229,7 +237,7 @@ fn short_keys(keys: &str) -> String {
 
 /// What a knob does, as short as possible: turning (only when it are keys) and
 /// pressing ("●"). Lines that are too long for the screen are left out when drawn.
-fn knob_hint(k: &KnobBinding) -> String {
+pub(crate) fn knob_hint(k: &KnobBinding) -> String {
     let mut lines = Vec::new();
     if let (Action::Shortcut { keys: l }, Action::Shortcut { keys: r }) = (&k.left, &k.right) {
         let (l, r) = (short_keys(l), short_keys(r));
@@ -251,6 +259,28 @@ fn knob_hint(k: &KnobBinding) -> String {
         lines.push(format!("● {p}"));
     }
     lines.join("\n")
+}
+
+/// What a clipboard key says: its own name (if any) over what is on the clipboard.
+fn clipboard_label(name: &str, peek: &crate::pasteboard_mac::Peek) -> String {
+    use crate::pasteboard_mac::Peek;
+    let shown = match peek {
+        Peek::Text(t) => t.clone(),
+        Peek::Hidden => "•••".to_string(),
+        Peek::Other => t!("Picture or file").to_string(),
+        Peek::Empty => t!("Empty").to_string(),
+    };
+    if name.trim().is_empty() { shown } else { format!("{}\n{shown}", name.trim()) }
+}
+
+/// The text under a knob's name on the side screen: your own, else (with the hints on)
+/// what CTnext says it does. Your own shows also with the hints off: you typed it.
+fn knob_text(k: &KnobBinding, show_hints: bool) -> String {
+    match k.hint.trim() {
+        "" if show_hints => knob_hint(k),
+        "" => String::new(),
+        own => own.to_string(),
+    }
 }
 
 /// The round screen for a wheel page.
@@ -452,6 +482,9 @@ impl Live {
             ghost_spots: Vec::new(),
             show_hints: false,
             letter_tiles: false,
+            toggled: BTreeSet::new(),
+            asleep: false,
+            left_at: HashMap::new(),
         }
         .with_wheel_for_page()
     }
@@ -565,6 +598,12 @@ impl Live {
             return;
         }
         let before = self.prof().name.clone();
+        // which keys show their second state goes by place: when profiles or pages were
+        // added, removed or moved, those places may be other keys now (all first again)
+        let places = |ps: &[Profile]| ps.iter().map(|p| (p.name.clone(), p.pages.iter().map(|g| g.name.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        if places(&self.profiles) != places(&profiles) {
+            self.toggled.clear();
+        }
         self.profiles = profiles;
         self.profile = shown.min(self.profiles.len() - 1);
         self.page = page;
@@ -585,10 +624,21 @@ impl Live {
         if i == self.profile || i >= self.profiles.len() {
             return false;
         }
+        // where this one is now, for when it comes back
+        let leaving = self.prof().name.clone();
+        self.left_at.insert(leaving, (self.page, self.knob_page, self.wheel_page));
         self.profile = i;
         self.page = if crate::lightroom::is_classic(&self.prof().app) { self.prof().lightroom_page.min(self.prof().pages.len() - 1) } else { 0 };
         self.knob_page = self.prof().default_knobs(self.page);
         self.show_wheel_page(self.prof().default_wheel(self.page));
+        // back to where it was left, as far as those pages are still there
+        if let Some(&(page, knobs, wheel)) = self.left_at.get(&self.prof().name)
+            && page < self.prof().pages.len()
+        {
+            self.page = page;
+            self.knob_page = knobs.min(self.prof().knob_pages().len() - 1);
+            self.show_wheel_page(wheel.filter(|w| *w < self.prof().wheel_pages.len()));
+        }
         self.touches.clear();
         self.touch_began.clear();
         // keyboard mode locked on: only a keyboard button can unlock it, so a profile
@@ -685,12 +735,12 @@ impl Live {
         let page = self.cur_page();
         let o = page.key_owners()[i];
         let (cols, rows) = page.block_size(o);
-        let owner = &page.keys[o];
-        if matches!(owner.action, Action::Info { .. }) && o != i {
+        let owner = &self.key_shown(o);
+        if owner.action.shows_live() && o != i {
             return Canvas::new(90, 90, [0, 0, 0]);
         }
         let picture = matches!(owner.action, Action::Plugin { .. }).then(|| crate::plugins::image(&format!("k{o}"))).flatten();
-        if !matches!(owner.action, Action::Info { .. }) && ((cols, rows) != (1, 1) || picture.is_some()) {
+        if !owner.action.shows_live() && ((cols, rows) != (1, 1) || picture.is_some()) {
             let face = matches!(owner.action, Action::Plugin { .. }).then(|| crate::plugins::face(&format!("k{o}"))).flatten().unwrap_or_default();
             // off: dimmed; not over a cover (paused, the colour you chose stays as it is,
             // like the cover itself)
@@ -737,12 +787,16 @@ impl Live {
             }
             return c.crop((i % 4 - o % 4) * 90, (i / 4 - o / 4) * 90, 90, 90);
         }
-        let k = &page.keys[i];
+        let k = &self.key_shown(i);
         let pressed = self.pressed.contains(&Control::Key(i as u8));
         let color = if k.label.is_empty() && k.action == Action::None && k.icon.is_empty() { [0, 0, 0] } else { page.key_color(k) };
         let mut look = render::Look { style: style.unwrap_or(k.style), accent: k.accent, level: None, on: None };
         if let Action::Info { what } = &k.action {
             return r.key_info(what, k.color, &crate::util::clock::Local::now());
+        }
+        if k.action == Action::Clipboard {
+            r.set_tiles(false);
+            return r.key_styled(&clipboard_label(&k.label, &crate::pasteboard_mac::peek()), color, pressed, &k.icon, k.icon_tint, &look);
         }
         // a plug-in's value on the key: a text under the name, dimmed when off, a bar
         if let Action::Plugin { .. } = &k.action
@@ -779,6 +833,29 @@ impl Live {
         r.key_styled(&k.label, color, pressed, &k.icon, k.icon_tint, &look)
     }
 
+    /// Touch key `i` of this page as it is shown now: a key with two states in its
+    /// second shows (and does) that one.
+    pub fn key_shown(&self, i: usize) -> KeyBinding {
+        let mut k = self.cur_page().keys.get(i).cloned().unwrap_or_default();
+        if self.toggled.contains(&(self.profile, self.page, i)) {
+            k.swap_state();
+        }
+        k
+    }
+
+    /// A press on touch key `i`: what it does now. A key with two states does what the
+    /// state shown does and switches to the other.
+    pub fn press_key(&mut self, i: usize) -> Action {
+        let k = self.key_shown(i);
+        if k.second.is_some() {
+            let at = (self.profile, self.page, i);
+            if !self.toggled.remove(&at) {
+                self.toggled.insert(at);
+            }
+        }
+        k.action
+    }
+
     /// How often the console shows a clock now: every second (a clock with a
     /// seconds hand on the wheel), every minute (time or date), or not at all.
     pub fn clock_tick(&self) -> Option<Duration> {
@@ -787,10 +864,13 @@ impl Live {
         if wheel == Some(WheelLayout::Clock) {
             return Some(Duration::from_secs(1));
         }
-        if self.cur_page().keys.iter().any(|k| matches!(&k.action, Action::Info { what } if what == "seconds")) {
+        // (a clipboard key: looked at each second; only a change is sent to the console)
+        // (what each key shows now: a key with two states may be in its second)
+        let shown: Vec<Action> = (0..self.cur_page().keys.len()).map(|i| self.key_shown(i).action).collect();
+        if shown.iter().any(|a| matches!(a, Action::Info { what } if what == "seconds") || *a == Action::Clipboard) {
             return Some(Duration::from_secs(1));
         }
-        let keys = self.cur_page().keys.iter().any(|k| matches!(k.action, Action::Info { .. }));
+        let keys = shown.iter().any(|a| matches!(a, Action::Info { .. }));
         (keys || wheel == Some(WheelLayout::Info)).then(|| Duration::from_secs(60))
     }
 
@@ -813,10 +893,10 @@ impl Live {
             }
         };
         let owners = self.cur_page().key_owners();
-        for (i, k) in self.cur_page().keys.iter().enumerate() {
-            // a key under a block does nothing of its own
+        for i in 0..self.cur_page().keys.len() {
+            // a key under a block does nothing of its own; one with two states, what it shows
             if owners.get(i) == Some(&i) {
-                add(format!("k{i}"), &k.action);
+                add(format!("k{i}"), &self.key_shown(i).action);
             }
         }
         for (i, k) in self.knob_page().knobs.iter().enumerate() {
@@ -849,7 +929,7 @@ impl Live {
     pub fn plugin_keys(&self) -> Vec<usize> {
         let page = self.cur_page();
         let owners = page.key_owners();
-        (0..page.keys.len().min(12)).filter(|&i| matches!(page.keys[owners[i]].action, Action::Plugin { .. })).collect()
+        (0..page.keys.len().min(12)).filter(|&i| matches!(self.key_shown(owners[i]).action, Action::Plugin { .. })).collect()
     }
 
     /// The keys to draw again with these: whole blocks.
@@ -858,9 +938,9 @@ impl Live {
         (0..12).filter(|&i| keys.iter().any(|&k| k < 12 && owners[k] == owners[i])).collect()
     }
 
-    /// Indices of the keys on this page that show the time.
+    /// Indices of the keys on this page that show the time or the clipboard.
     pub fn info_keys(&self) -> Vec<usize> {
-        self.cur_page().keys.iter().enumerate().filter(|(_, k)| matches!(k.action, Action::Info { .. })).map(|(i, _)| i).collect()
+        (0..self.cur_page().keys.len()).filter(|&i| self.key_shown(i).action.shows_live()).collect()
     }
 
     /// Where ghost touches came lately (a quirk of the console's wheel screen: always
@@ -898,8 +978,7 @@ impl Live {
             match face {
                 Some(f) if f.problem.is_some() => render::PROBLEM.to_string(),
                 Some(f) => f.text,
-                None if self.show_hints => knob_hint(&k[base + i]),
-                None => String::new(),
+                None => knob_text(&k[base + i], self.show_hints),
             }
         });
         r.strip([cell(0), cell(1), cell(2)], [hints[0].as_str(), hints[1].as_str(), hints[2].as_str()], active)
@@ -1066,6 +1145,8 @@ pub enum EngineIn {
     PluginFaces,
     /// A plug-in gives its signal: a short buzz.
     PluginBuzz,
+    /// The Mac is locked or asleep (true): the console's screens and lamps go dark.
+    Asleep(bool),
 }
 
 /// What one batch of messages asks for.

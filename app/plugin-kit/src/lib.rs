@@ -51,10 +51,14 @@ pub fn clock(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn base64_and_clock() {
+    fn base64_encodes_as_the_standard_says() {
         assert_eq!(super::base64(b"hello"), "aGVsbG8=");
         assert_eq!(super::base64(b"Man"), "TWFu");
         assert_eq!(super::base64(b""), "");
+    }
+
+    #[test]
+    fn a_play_time_reads_as_minutes_or_hours_and_never_below_zero() {
         assert_eq!((super::clock(65.4), super::clock(3725.0), super::clock(-3.0)), ("1:05".into(), "1:02:05".into(), "0:00".into()));
     }
 }

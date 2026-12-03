@@ -175,6 +175,7 @@ pub const WITH_ARGUMENT: &[(&str, &str)] = &[
     ("Aspect", "Crop"),
     ("MaskAdd", "Add to mask"),
     ("MaskSubtract", "Subtract from mask"),
+    ("QuickDevelop", "Quick Develop"),
 ];
 
 /// Mask kinds for adding to or subtracting from a mask: (argument, Dutch name).
@@ -236,6 +237,20 @@ pub fn with_argument(id: &str) -> Option<(&str, &str)> {
     WITH_ARGUMENT.iter().any(|(n, _)| *n == name).then_some((name, arg))
 }
 
+/// The settings of the Library's Quick Develop CTnext can step (as the bridge's
+/// `quickSettings`), with the Develop slider each is.
+pub const QUICK_DEVELOP: &[(&str, &str)] = &[
+    ("Exposure", "Exposure2012"),
+    ("Contrast", "Contrast2012"),
+    ("Highlights", "Highlights2012"),
+    ("Shadows", "Shadows2012"),
+    ("Whites", "Whites2012"),
+    ("Blacks", "Blacks2012"),
+    ("Clarity", "Clarity2012"),
+    ("Vibrance", "Vibrance"),
+    ("Saturation", "Saturation"),
+];
+
 /// A readable name for a command with an argument.
 pub fn argument_label(id: &str) -> Option<String> {
     let (name, arg) = with_argument(id)?;
@@ -243,6 +258,7 @@ pub fn argument_label(id: &str) -> Option<String> {
         "Preset" => t!("Preset {p0}", p0 = arg.rsplit('|').next().unwrap_or(arg)),
         "Export" => t!("Export: {p0}", p0 = arg.rsplit('/').next().unwrap_or(arg)),
         "Aspect" => t!("Crop {arg}", arg = arg),
+        "QuickDevelop" => t!("Quick Develop {arg}", arg = arg),
         "MaskAdd" | "MaskSubtract" => {
             let kind = MASK_KINDS.iter().find(|(k, _)| *k == arg).map(|(_, n)| crate::i18n::tr(n)).unwrap_or(arg);
             t!("Mask {p0} {kind}", p0 = if name == "MaskAdd" { "+" } else { "−" }, kind = kind)
@@ -259,7 +275,7 @@ pub fn argument_label(id: &str) -> Option<String> {
 }
 /// Commands turned like a knob (direction -2..=2, 0 resets) rather than pressed.
 pub fn is_adjustable(id: &str) -> bool {
-    matches!(id, "CropRotate" | "CropSize" | "Zoom" | "SpotSize" | "SpotFeather")
+    matches!(id, "CropRotate" | "CropSize" | "Zoom" | "SpotSize" | "SpotFeather") || matches!(with_argument(id), Some(("QuickDevelop", _)))
 }
 pub fn is_command(id: &str) -> bool {
     COMMANDS.iter().any(|(p, _)| *p == id) || with_argument(id).is_some()
@@ -302,7 +318,9 @@ const SHORTCUTS: &[(&str, &str)] = &[
 fn needs(id: &str) -> u32 {
     // the specific commands first: "MaskAdd~brush" also starts with "Mask"
     // (an older bridge asks Lightroom for tools it no longer has: the key does it)
-    if matches!(id, "ToolBrush" | "ToolGradient" | "ToolRadial") {
+    if matches!(with_argument(id), Some(("QuickDevelop", _))) {
+        9
+    } else if matches!(id, "ToolBrush" | "ToolGradient" | "ToolRadial") {
         8
     } else if matches!(with_argument(id), Some(("MaskAdd" | "MaskSubtract" | "Filter", _))) || matches!(id, "UprightToggle" | "UprightCycle") {
         7
@@ -387,7 +405,7 @@ pub fn install() -> Result<(), String> {
 /// Version 2 handles every slider; crop commands arrived in 3; version 4 can be
 /// reloaded from Lightroom's Plug-in Extras menu without restarting Lightroom; 8 makes
 /// the brush and gradient tools masks (Lightroom 11 and later refuse the old tools).
-pub const BRIDGE_VERSION: u32 = 8;
+pub const BRIDGE_VERSION: u32 = 10;
 
 fn heartbeat_version(text: &str) -> Option<u32> {
     text.split_once('|')?.0.trim().parse().ok().filter(|v| *v >= 2)
@@ -542,7 +560,8 @@ pub fn run(parameter: &str, direction: i32) -> Result<(), String> {
     let tmp = root.join("commands").join(format!("{name}.tmp"));
     let line = match with_argument(parameter) {
         // the argument may hold any character, so it travels hex-encoded
-        Some((name, arg)) => format!("{}|{name}|0|{}", time.as_secs(), arg.bytes().map(|b| format!("{b:02x}")).collect::<String>()),
+        // (the way it turns too: Quick Develop steps up or down)
+        Some((name, arg)) => format!("{}|{name}|{direction}|{}", time.as_secs(), arg.bytes().map(|b| format!("{b:02x}")).collect::<String>()),
         None => format!("{}|{parameter}|{direction}", time.as_secs()),
     };
     std::fs::write(&tmp, line).map_err(|e| e.to_string())?;
@@ -843,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_lightroom_state() {
+    fn lightroom_says_its_tool_and_crop_angle() {
         assert_eq!(parse_state("4|1795178451|crop|1.25"), Some(LrState { tool: "crop".into(), angle: Some(1.25), ..Default::default() }));
         assert_eq!(parse_state("4|1795178451|library|"), Some(LrState { tool: "library".into(), angle: None, ..Default::default() }));
         assert_eq!(parse_state("2|1795178451"), None);

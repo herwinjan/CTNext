@@ -110,7 +110,12 @@ pub fn with_keys(base: &Value, commands: &[String], taken: &[(String, String)]) 
 
     // the commands in a fixed order, so the same set always gives the same keys
     let named: BTreeSet<&str> = commands.iter().take(MAX_COMMANDS).map(String::as_str).filter(|c| is_command_name(c)).collect();
-    let wanted = FIRST.iter().copied().filter(|c| named.contains(c)).chain(named.iter().copied().filter(|c| !FIRST.contains(c)));
+    // first what the original profiles use: there are fewer free combinations than
+    // commands without a key, and in alphabetical order "VolumeZero" (Reset Adjust
+    // Volume) got none
+    let mut first: Vec<&str> = FIRST.to_vec();
+    first.extend(crate::original_import::final_cut_commands_meant());
+    let wanted = first.clone().into_iter().filter(|c| named.contains(c)).chain(named.iter().copied().filter(|c| !first.contains(c)));
     let mut out: Map<String, Value> = base.clone();
     let mut added = 0;
     for command in wanted {
@@ -268,6 +273,17 @@ mod tests {
         let new: Vec<&String> = ["NewLibrary", "Zebra", "ApplyAudioFades"].iter().map(|c| keys.get(*c).unwrap_or_else(|| panic!("{c} has no key"))).collect();
         assert_eq!(new.iter().collect::<BTreeSet<_>>().len(), 3);
         assert!(!new.contains(&&keys["Copy"]));
+    }
+
+    #[test]
+    fn the_commands_the_original_profiles_use_get_a_key_even_when_the_combinations_run_out() {
+        // more commands without a key than free combinations, the meant one last in order
+        let mut list = many_names(1000);
+        list.push("VolumeZero".into());
+        let (set, _) = with_keys(&json!({}), &list, &[]).unwrap();
+        let keys = crate::original_import::command_set_keys(&set);
+        assert!(keys.contains_key("VolumeZero"));
+        assert!(keys.len() < list.len(), "the combinations ran out: the test needs that");
     }
 
     #[test]

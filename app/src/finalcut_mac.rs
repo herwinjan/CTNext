@@ -428,6 +428,42 @@ fn bring(pid: i32, kind: usize, add: bool) -> Result<(), String> {
     }
 }
 
+/// Puts `text` in the browser's search field. Final Cut 11 lets it be set; Final Cut 13
+/// does not (its field only takes a press): there it is pressed and the text typed, as
+/// a person would, while Final Cut is in front. True when the field then says it.
+fn search_for(pid: i32, field: &Element, text: &str) -> bool {
+    use crate::config::Action;
+    // (Final Cut 13 answers "done" to setting it and leaves it as it was: what counts
+    // is that the field says it)
+    if field.set_text(text) && field.confirm() && field.text("AXValue").unwrap_or_default() == text {
+        return true;
+    }
+    // (the keys go to the app in front: only into Final Cut)
+    if front_final_cut() != Some(pid) {
+        return false;
+    }
+    // (twice at most: just after applying an effect Final Cut can still be busy and miss
+    // the first keys)
+    for _ in 0..2 {
+        field.perform("AXPress");
+        std::thread::sleep(Duration::from_millis(300));
+        let select_all = crate::actions::run(&Action::Shortcut { keys: "cmd+a".into() });
+        let typed = if text.is_empty() {
+            crate::actions::run(&Action::Shortcut { keys: "delete".into() })
+        } else {
+            crate::actions::run(&Action::Text { text: text.into() })
+        };
+        // (the field shows what was typed a moment later)
+        if select_all.is_ok() && typed.is_ok() && wait_for(20, || (field.text("AXValue").unwrap_or_default() == text).then_some(())).is_some() {
+            return true;
+        }
+        if front_final_cut() != Some(pid) {
+            return false;
+        }
+    }
+    false
+}
+
 /// Applies the effect or transition with this name to what is selected in Final Cut: shows
 /// the browser, lets it search for the name among all kinds, double-clicks what it found
 /// (the pointer jumps there and back) and puts the browser's search back as it was.
@@ -453,7 +489,7 @@ fn apply_in_browser(pid: i32, transitions: bool, name: &str) -> Result<(), Strin
     {
         kinds.set_attribute("AXSelectedRows", &CFArray::from_CFTypes(&[all.0]).as_CFType());
     }
-    let searched = browser.search.set_text(name) && browser.search.confirm();
+    let searched = search_for(pid, &browser.search, name);
     // only what shows can be clicked; the search makes the list short enough for that
     let visible = || -> Vec<Element> {
         let list = browser.grid.get("AXVisibleChildren").and_then(|v| v.downcast::<CFArray>());
@@ -491,8 +527,14 @@ fn apply_in_browser(pid: i32, transitions: bool, name: &str) -> Result<(), Strin
     };
     // as it was, also when nothing was found
     std::thread::sleep(Duration::from_millis(300));
-    browser.search.set_text(&search_before);
-    browser.search.confirm();
+    search_for(pid, &browser.search, &search_before);
+    // The search field keeps the keyboard otherwise (Final Cut 13): ⌘Z would then undo
+    // the typing in it instead of the effect. Back to the timeline, as a person would.
+    if front_final_cut() == Some(pid)
+        && let Some(keys) = final_cut_keys_now().get("GoToTimeline")
+    {
+        let _ = crate::actions::run(&crate::config::Action::Shortcut { keys: keys.clone() });
+    }
     if let (Some(kinds), Some(before)) = (&browser.kinds, kinds_before) {
         kinds.set_attribute("AXSelectedRows", &before);
     }
@@ -548,6 +590,11 @@ pub fn apply_check(transitions: bool, name: &str) -> String {
             .map(|a| a.processIdentifier())
     });
     let Some(pid) = pid else { return "Final Cut Pro is not running\n".into() };
+    // (run from a terminal, the terminal is in front: Final Cut first, as Try does)
+    crate::actions::bring_to_front(crate::actions::FINAL_CUT_APP);
+    if wait_for(60, || (front_final_cut() == Some(pid)).then_some(())).is_none() {
+        return "Final Cut Pro did not come to the front\n".into();
+    }
     let began = Instant::now();
     match apply_in_browser(pid, transitions, name) {
         Ok(()) => format!("double-clicked \"{name}\" in the browser ({} ms)\n", began.elapsed().as_millis()),
@@ -676,6 +723,44 @@ fn names_ready(pid: i32) -> bool {
     false
 }
 
+/// The volume of the selected clips one dB per step up or down, or (step 0) back to
+/// 0 dB: Final Cut's own commands, with the keys they have in the set Final Cut uses.
+fn volume(step: i32, command: Option<&str>) -> Result<(), String> {
+    let keys = final_cut_keys_now();
+    let (command, times) = finalcut::volume_command(step, command);
+    let Some(k) = keys.get(command) else {
+        return Err(t!("This Final Cut Pro command has no key: make the shortcut set (File → Shortcut Set for Final Cut Pro…)").into());
+    };
+    // (a fast turn: at most ten steps at once, as for any action)
+    for _ in 0..times.min(10) {
+        crate::actions::run(&crate::config::Action::Shortcut { keys: k.clone() })?;
+    }
+    Ok(())
+}
+
+/// The keys of Final Cut's commands now: read again only when CTnext's set changed.
+fn final_cut_keys_now() -> std::collections::BTreeMap<String, String> {
+    use std::collections::BTreeMap;
+    /// When CTnext's set was last changed, and its keys then.
+    type Kept = (Option<std::time::SystemTime>, BTreeMap<String, String>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let own = crate::finalcut_set::kept_here();
+    let changed = std::fs::metadata(&own).and_then(|m| m.modified()).ok();
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, keys)) = kept.as_ref()
+        && *when == changed
+        && !keys.is_empty()
+    {
+        return keys.clone();
+    }
+    // (without CTnext's own set: the standard set of the Final Cut on this Mac, found
+    // among the installed apps; macOS alone does not know Final Cut 13 or a trial by name)
+    let apps: Vec<String> = crate::catalog::list_apps().into_iter().map(|a| a.path).collect();
+    let keys = crate::original_import::final_cut_keys(&apps, &own);
+    *kept = Some((changed, keys.clone()));
+    keys
+}
+
 /// Turns one control of Final Cut Pro's colour wheels or colour board `step` steps (0:
 /// back to rest). Does nothing while another app is in front.
 pub fn adjust(control: &str, step: i32) -> Result<(), String> {
@@ -683,6 +768,10 @@ pub fn adjust(control: &str, step: i32) -> Result<(), String> {
         return Err(t!("Unknown Final Cut Pro control: {control}", control = control));
     };
     let Some(pid) = front_final_cut() else { return Ok(()) };
+    // (keys to Final Cut in front: nothing to find in its window)
+    if let Place::Volume { command } = place {
+        return volume(step, command);
+    }
     if !crate::actions::has_input_permission() {
         return said_now(t!("CTnext needs the Accessibility permission to turn Final Cut Pro's colour controls").into());
     }

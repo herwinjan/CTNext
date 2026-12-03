@@ -19,6 +19,8 @@ pub struct InspectorWindow {
     shown_for: Option<Target>,
     /// What the symbol sheet was opened for (its choice comes later).
     sheet_for: Option<Target>,
+    /// A key with two states whose second state is being edited: (profile, page, key).
+    second: Option<(usize, usize, Control)>,
 }
 
 /// The control a change is for: profile, page, knob page, the control, the wheel page.
@@ -29,6 +31,8 @@ struct Target {
     bank: usize,
     control: Control,
     wheel: Option<usize>,
+    /// The second state of a key with two.
+    second: bool,
 }
 
 /// The main window (the one CTnext draws in).
@@ -121,8 +125,12 @@ impl CtnextApp {
             _ => None,
         };
         let done = match (part, e) {
+            // (typed for the second state of a key with two: it goes there)
             (Some(Part::Key(k)), Edit::Name(n)) => {
-                k.label = n;
+                match (&mut k.second, t.second) {
+                    (Some(s), true) => s.label = n,
+                    _ => k.label = n,
+                }
                 true
             }
             (Some(Part::Key(k)), Edit::Action(3, a)) => {
@@ -130,11 +138,18 @@ impl CtnextApp {
                 true
             }
             (Some(Part::Key(k)), Edit::Action(_, a)) => {
-                k.action = a;
+                match (&mut k.second, t.second) {
+                    (Some(s), true) => s.action = a,
+                    _ => k.action = a,
+                }
                 true
             }
             (Some(Part::Knob(k)), Edit::Name(n)) => {
                 k.label = n;
+                true
+            }
+            (Some(Part::Knob(k)), Edit::Hint(h)) => {
+                k.hint = h;
                 true
             }
             (Some(Part::Knob(k)), Edit::Action(1, a)) => {
@@ -156,9 +171,46 @@ impl CtnextApp {
         }
     }
 
+    /// Try: does the action now. One that works only in an app in front (Final Cut Pro,
+    /// DaVinci Resolve) brings that app there first and waits for it (at most 3 s), then
+    /// does it: from this window CTnext itself is in front.
+    fn try_action(&mut self, a: Action, now: f64) {
+        self.log(t!("Test: {p0}", p0 = a.describe()));
+        let Some(app) = crate::actions::front_needed(&a) else { return self.run_action(a, now) };
+        if !crate::actions::bring_to_front(app) {
+            return self.log(t!("Try needs that app to be running: open it first."));
+        }
+        let tx = self.engine.tx.clone();
+        std::thread::spawn(move || {
+            for _ in 0..60 {
+                if crate::actions::app_in_front(app) {
+                    // (a moment more: its window takes keys only once it is active)
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    let _ = tx.send(EngineIn::Run(a));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+    }
+
     /// The control the Inspector is about now.
     fn inspector_target(&self) -> Option<Target> {
-        Some(Target { profile: self.profile, page: self.page, bank: self.knob_bank(), control: self.selected?, wheel: self.wheel_edit })
+        Some(Target {
+            profile: self.profile,
+            page: self.page,
+            bank: self.knob_bank(),
+            control: self.selected?,
+            wheel: self.wheel_edit,
+            second: self.editing_second(),
+        })
+    }
+
+    /// The Inspector shows the second state of the key chosen (a key with two states).
+    fn editing_second(&self) -> bool {
+        let Some(c @ Control::Key(i)) = self.selected else { return false };
+        self.inspector.second == Some((self.profile, self.page, c))
+            && self.prof().pages.get(self.page).and_then(|p| p.keys.get(i as usize)).is_some_and(|k| k.second.is_some())
     }
 
     /// Room for the Inspector at the right side of the main window, while it is on.
@@ -178,10 +230,23 @@ impl CtnextApp {
         let plain = |label: &str, color: [u8; 3], icon: &str, tint: bool| r.key_styled(label, color, false, icon, tint, &Look::default());
         match c {
             Control::Key(i) => {
-                let k = page.keys.get(i as usize)?;
+                let own = page.keys.get(i as usize)?;
                 let i = i as usize;
-                // exactly as the console shows it (a plug-in's value too), and in each style
-                let (preview, styles) = {
+                // a key with two states: the state edited, as if it were the key
+                let second = self.editing_second();
+                let mut swapped = own.clone();
+                if second {
+                    swapped.swap_state();
+                }
+                let k = &swapped;
+                let key = if second { format!("{key}-second") } else { key };
+                // exactly as the console shows it (a plug-in's value too), and in each style;
+                // a key with two states: the state edited (the console may show the other)
+                let (preview, styles) = if k.second.is_some() {
+                    let look = |style| Look { style, accent: k.accent, ..Look::default() };
+                    let draw = |style| r.key_styled(&k.label, page.key_color(k), false, &k.icon, k.icon_tint, &look(style));
+                    (draw(k.style), KeyStyle::ALL.iter().map(|s| draw(*s)).collect::<Vec<_>>())
+                } else {
                     let l = self.engine.live.lk();
                     (l.key_picture(r, i, None, true), KeyStyle::ALL.iter().map(|s| l.key_picture(r, i, Some(*s), false)).collect::<Vec<_>>())
                 };
@@ -207,6 +272,8 @@ impl CtnextApp {
                     action: k.action.describe(),
                     preview: Some(preview),
                     styles,
+                    hint: None,
+                    two_states: k.second.is_some().then_some(second),
                 })
             }
             Control::Round(i) | Control::Square(i) => {
@@ -237,6 +304,8 @@ impl CtnextApp {
                     action: b.action.describe(),
                     preview: Some(lamp),
                     styles: Vec::new(),
+                    hint: None,
+                    two_states: None,
                 })
             }
             Control::Knob(i) => {
@@ -263,6 +332,8 @@ impl CtnextApp {
                     action: format!("↺ {}   ↻ {}", k.left.describe(), k.right.describe()),
                     preview: Some(plain(&k.label, k.color, &k.icon, k.icon_tint)),
                     styles: Vec::new(),
+                    hint: Some((k.hint.clone(), crate::engine::knob_hint(k))),
+                    two_states: None,
                 })
             }
             Control::Wheel => {
@@ -321,6 +392,8 @@ impl CtnextApp {
                     action: format!("{edit:?}"),
                     preview: Some(preview),
                     styles: Vec::new(),
+                    hint: None,
+                    two_states: None,
                 })
             }
             _ => None,
@@ -358,6 +431,7 @@ impl CtnextApp {
             page_plugins: p.pages.get(self.page).map(|x| x.plugins.clone()).unwrap_or_default(),
             lists: String::new(),
             elsewhere: false,
+            running: [crate::actions::FINAL_CUT_APP, crate::actions::RESOLVE_APP].into_iter().filter(|a| crate::actions::app_running(a)).collect(),
             rc_commands: self
                 .catalog
                 .rc_cmds
@@ -528,8 +602,7 @@ impl CtnextApp {
                             })
                             .unwrap_or_default(),
                     };
-                    self.log(t!("Test: {p0}", p0 = a.describe()));
-                    self.run_action(a, now);
+                    self.try_action(a, now);
                     return true;
                 }
                 let p = &mut self.cfg.profiles[pi];
@@ -658,6 +731,33 @@ impl CtnextApp {
         if self.inspector_wheel_edit(&e, now) {
             return;
         }
+        // a key with two states: which one is edited, and getting or losing the second
+        match (&e, self.selected) {
+            (Edit::ShowState(second), Some(c @ Control::Key(_))) => {
+                self.inspector.second = second.then_some((self.profile, self.page, c));
+                return;
+            }
+            (Edit::TwoStates(on), Some(c @ Control::Key(i))) => {
+                let (pg, on) = (self.page, *on);
+                let Some(k) = self.prof_mut().pages.get_mut(pg).and_then(|p| p.keys.get_mut(i as usize)) else { return };
+                if on == k.second.is_some() {
+                    return;
+                }
+                // the second starts as the first looks, doing nothing yet: shown to fill in
+                k.second = on.then(|| crate::config::KeyState {
+                    label: k.label.clone(),
+                    icon: k.icon.clone(),
+                    icon_tint: k.icon_tint,
+                    action: Action::None,
+                    look: None,
+                });
+                self.inspector.second = on.then_some((self.profile, pg, c));
+                self.changed(now);
+                return;
+            }
+            _ => {}
+        }
+        let second = self.editing_second();
         // a new icon: picked first (a sheet or a file dialog)
         let icon: Option<Result<(String, bool), String>> = match &e {
             Edit::Symbol(name) if name.is_empty() => {
@@ -698,6 +798,8 @@ impl CtnextApp {
                 Some(Part::Key(k)) => {
                     if which == 3 {
                         k.fn_action.clone()
+                    } else if second {
+                        k.second.as_ref().map(|s| s.action.clone()).unwrap_or_default()
                     } else {
                         k.action.clone()
                     }
@@ -709,8 +811,7 @@ impl CtnextApp {
                 },
                 None => return,
             };
-            self.log(t!("Test: {p0}", p0 = a.describe()));
-            self.run_action(a, now);
+            self.try_action(a, now);
             return;
         }
         if let Edit::BlockKeep = e {
@@ -768,6 +869,10 @@ impl CtnextApp {
         let Some(part) = self.inspector_part() else { return };
         let changed = match part {
             Part::Key(k) => {
+                // the second state edited: it takes the first's place while the edit is made
+                if second {
+                    k.swap_state();
+                }
                 let tint_edit = matches!(e, Edit::Tint(_));
                 let action_edit = matches!(e, Edit::Action(..) | Edit::RestoreStandard | Edit::Clear);
                 let before = format!("{:?}{:?}{:?}{:?}{}{}{}", k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color);
@@ -798,6 +903,13 @@ impl CtnextApp {
                             k.action = a;
                         }
                     }
+                    // (the second state edited: only it is emptied, the first stays)
+                    Edit::Clear if second => {
+                        k.label.clear();
+                        k.icon.clear();
+                        k.icon_tint = false;
+                        k.action = Action::None;
+                    }
                     Edit::Clear => *k = KeyBinding::default(),
                     Edit::Action(_, a) => {
                         let (before, after) = names;
@@ -810,7 +922,12 @@ impl CtnextApp {
                     }
                     _ => {}
                 }
-                before != format!("{:?}{:?}{:?}{:?}{}{}{}", k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color) || tint_edit || action_edit
+                let changed =
+                    before != format!("{:?}{:?}{:?}{:?}{}{}{}", k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color) || tint_edit || action_edit;
+                if second {
+                    k.swap_state();
+                }
+                changed
             }
             Part::Knob(k) => {
                 if let Some((i, tint)) = icon {
@@ -819,6 +936,7 @@ impl CtnextApp {
                 }
                 match e {
                     Edit::Name(n) => k.label = n,
+                    Edit::Hint(h) => k.hint = h,
                     Edit::Color(c) => k.color = c,
                     Edit::Tint(on) => k.icon_tint = on,
                     Edit::Clear => *k = KnobBinding::default(),

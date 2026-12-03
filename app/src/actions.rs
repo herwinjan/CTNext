@@ -10,6 +10,8 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::Unavailable { command } => Err(t!("This original command is not linked yet: {command}", command = command)),
         Action::Lightroom { parameter, direction } => crate::lightroom::run(parameter, *direction),
         Action::Shortcut { keys } => shortcut(keys),
+        // what the clipboard key shows: pasted as ⌘V would
+        Action::Clipboard => shortcut("cmd+v"),
         Action::Text { text } => type_text(text),
         Action::OpenApp { name } => spawn(open_app_cmd(name)),
         Action::OpenUrl { url } => spawn(open_cmd(url)),
@@ -23,6 +25,7 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::SetVolume { level } => set_volume(*level),
         Action::Scroll { dx, dy } => scroll(*dx, *dy),
         Action::Mouse { dx, dy, drag } => mouse(*dx, *dy, *drag),
+        Action::Click { button, with } => click(button, with),
         Action::Raycast { link, args, .. } => {
             if link.is_empty() {
                 return Err(t!("No Raycast command chosen").into());
@@ -76,6 +79,9 @@ pub fn run(action: &Action) -> Result<(), String> {
     }
 }
 
+/// Asked from the console to show CTnext's window (see the macOS function "ctnext_window").
+pub static SHOW_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// macOS functions, opened directly instead of through their keys. Mission Control,
 /// App Exposé, the desktop and Apps go through the Dock's own signal (as the keys
 /// do); macOS kills Mission Control's program when started directly.
@@ -111,6 +117,13 @@ fn system(function: &str) -> Result<(), String> {
             c
         }),
         "spotlight" => shortcut("cmd+space"),
+        // (the window is the app's: it looks at this when the console worker wakes it)
+        "ctnext_window" => {
+            SHOW_WINDOW.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        "brightness_up" => mac_media::key(mac_media::BRIGHTNESS_UP),
+        "brightness_down" => mac_media::key(mac_media::BRIGHTNESS_DOWN),
         "display_sleep" => checked({
             let mut c = Command::new("pmset");
             c.arg("displaysleepnow");
@@ -211,6 +224,8 @@ mod mac_media {
     use objc2_foundation::NSPoint;
     use std::ffi::c_void;
 
+    pub const BRIGHTNESS_UP: isize = 2;
+    pub const BRIGHTNESS_DOWN: isize = 3;
     pub const PLAY: isize = 16;
     pub const NEXT: isize = 17;
     pub const PREVIOUS: isize = 18;
@@ -793,6 +808,36 @@ mod mac {
         Ok(())
     }
 
+    /// A click where the pointer is (see `Action::Click`).
+    pub fn click(button: &str, with: &str) -> Result<(), String> {
+        use core_graphics::event::{CGEventType, CGMouseButton, EventField};
+        let src = source()?;
+        let at = CGEvent::new(src.clone()).map_err(|_| t!("Reading the mouse failed"))?.location();
+        let mut flags = held_flags();
+        flags |= match with {
+            "alt" => CGEventFlags::CGEventFlagAlternate,
+            "cmd" => CGEventFlags::CGEventFlagCommand,
+            "shift" => CGEventFlags::CGEventFlagShift,
+            "ctrl" => CGEventFlags::CGEventFlagControl,
+            _ => CGEventFlags::empty(),
+        };
+        let (down, up, which) = match button {
+            "right" => (CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGMouseButton::Right),
+            _ => (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGMouseButton::Left),
+        };
+        // a double click: the second down and up say they are the second (as a real mouse)
+        let times = if button == "double" { 2 } else { 1 };
+        for n in 1..=times {
+            for kind in [down, up] {
+                let e = CGEvent::new_mouse_event(src.clone(), kind, at, which).map_err(|_| t!("Clicking failed"))?;
+                e.set_flags(flags);
+                e.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, n);
+                e.post(CGEventTapLocation::HID);
+            }
+        }
+        Ok(())
+    }
+
     pub fn mouse(dx: i32, dy: i32, drag: bool) -> Result<(), String> {
         use core_graphics::event::{CGEventType, CGMouseButton};
         use core_graphics::geometry::CGPoint;
@@ -1129,6 +1174,13 @@ pub fn double_click(x: f64, y: f64) -> Result<(), String> {
     mac::double_click(x, y)
 }
 
+fn click(button: &str, with: &str) -> Result<(), String> {
+    if !mac::trusted() {
+        return Err(crate::i18n::tr(PERMISSION_HELP).into());
+    }
+    mac::click(button, with)
+}
+
 fn mouse(dx: i32, dy: i32, drag: bool) -> Result<(), String> {
     if !mac::trusted() {
         return Err(crate::i18n::tr(PERMISSION_HELP).into());
@@ -1375,6 +1427,67 @@ pub fn stop_previous_instances() -> usize {
     stop_instances_named(&["ctnext", "paneel"])
 }
 
+/// The apps whose actions only work while they are in front: the start of their
+/// macOS name (lower case).
+pub const FINAL_CUT_APP: &str = "com.apple.finalcut";
+pub const RESOLVE_APP: &str = "com.blackmagic-design.davinciresolve";
+
+/// The app an action (or a step of its macro) only works in while that app is in front.
+pub fn front_needed(a: &Action) -> Option<&'static str> {
+    match a {
+        Action::FinalCut { .. } | Action::FinalCutApply { .. } => Some(FINAL_CUT_APP),
+        Action::Resolve { .. } => Some(RESOLVE_APP),
+        Action::Sequence { steps } => steps.iter().find_map(front_needed),
+        _ => None,
+    }
+}
+
+/// The running app whose macOS name starts with `prefix` (lower case).
+fn running_app(prefix: &str) -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .find(|a| a.bundleIdentifier().is_some_and(|b| b.to_string().to_lowercase().starts_with(prefix)))
+    })
+}
+
+/// Is that app running?
+pub fn app_running(prefix: &str) -> bool {
+    running_app(prefix).is_some()
+}
+
+/// Is that app the one in front?
+pub fn app_in_front(prefix: &str) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .and_then(|a| a.bundleIdentifier())
+            .is_some_and(|b| b.to_string().to_lowercase().starts_with(prefix))
+    })
+}
+
+/// Brings that app to the front; false when it does not run.
+pub fn bring_to_front(prefix: &str) -> bool {
+    let Some(app) = running_app(prefix) else { return false };
+    app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+    true
+}
+
+/// Is another CTnext running (the app, not a check run like this one)?
+pub fn other_instance_running() -> bool {
+    let me = std::process::id();
+    let Ok(out) = Command::new("pgrep").args(["-x", "ctnext"]).output() else { return false };
+    String::from_utf8_lossy(&out.stdout).split_whitespace().filter_map(|p| p.parse::<u32>().ok()).filter(|pid| *pid != me).any(|pid| {
+        let args = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "args="])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default();
+        !args.contains("--")
+    })
+}
+
 /// Stops other running programs with one of these names (not this one).
 fn stop_instances_named(names: &[&str]) -> usize {
     let me = std::process::id();
@@ -1486,7 +1599,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_shortcuts() {
+    fn a_shortcut_text_is_read_into_modifiers_and_a_key() {
         assert_eq!(parse_shortcut("cmd+shift+z"), (vec!["cmd".to_string(), "shift".into()], "z".into()));
         assert_eq!(parse_shortcut("Cmd + C"), (vec!["cmd".to_string()], "c".into()));
         // "cmd++" is the plus key
