@@ -846,6 +846,20 @@ impl Inspector {
                     values.push(format!("Export~{}", e.id));
                     labels.push(format!("📤 {} · {}", e.folder, e.title));
                 }
+                let presets = crate::lightroom::develop_presets();
+                let no_presets = presets.is_empty();
+                for p in presets {
+                    values.push(format!("Preset~{}", p.id));
+                    labels.push(format!("🎨 {} · {}", p.folder, p.name));
+                }
+                // a preset, export or filter from an imported profile that is not in the
+                // list here still shows what it is, instead of an empty choice
+                if !values.contains(parameter)
+                    && let Some(label) = crate::lightroom::argument_label(parameter)
+                {
+                    values.push(parameter.clone());
+                    labels.push(label);
+                }
                 let chosen = values.iter().position(|v| v == parameter);
                 add!(t!("Slider or command:"), self.list_field(&labels, chosen, Field::LrParam(values), w));
                 if !crate::lightroom::is_command(parameter) && !parameter.starts_with("Export~") {
@@ -854,6 +868,13 @@ impl Inspector {
                 }
                 tall.push(rows.len());
                 rows.push(vec![empty(mtm), note(mtm, t!("Only works in a profile for Lightroom Classic, while Lightroom is active."), w).v()]);
+                if no_presets {
+                    tall.push(rows.len());
+                    rows.push(vec![
+                        empty(mtm),
+                        note(mtm, t!("Your develop presets appear in this list once Lightroom Classic has been running with CTnext's link."), w).v(),
+                    ]);
+                }
             }
             Action::Raycast { link, title, args } => {
                 let list: Vec<(String, String, Vec<String>)> = info.rc_commands.iter().map(|(l, t, _, a)| (l.clone(), t.clone(), a.clone())).collect();

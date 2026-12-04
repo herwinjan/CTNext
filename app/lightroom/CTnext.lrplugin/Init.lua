@@ -146,6 +146,25 @@ local function findPreset(folderName, presetName)
         end
     end
 end
+-- The develop presets as "Folder|Name" lines, for CTnext's list of commands. A folder
+-- name with "|" or a line break, or a name with a line break, could not be found again
+-- by Preset below, so it is left out; at most 5000 lines.
+local function presetLines(folders)
+    local lines = {}
+    for _, folder in ipairs(folders) do
+        local folderName = folder:getName()
+        if type(folderName) == 'string' and not folderName:find('[|\r\n]') then
+            for _, preset in ipairs(folder:getDevelopPresets()) do
+                local name = preset:getName()
+                if type(name) == 'string' and name ~= '' and not name:find('[\r\n]') then
+                    if #lines >= 5000 then return table.concat(lines, '\n') end
+                    lines[#lines + 1] = folderName .. '|' .. name
+                end
+            end
+        end
+    end
+    return table.concat(lines, '\n')
+end
 withArgument.Preset = { 'photo', function(arg)
     local folderName, presetName = arg:match('^(.-)|(.*)$')
     if not presetName then folderName, presetName = '', arg end
@@ -459,7 +478,19 @@ Tasks.startAsyncTask(function()
     local ok, fatal = Tasks.pcall(function()
     Files.createAllDirectories(queue)
     local beat, polls, now, written, checks = 0, 0, '|', nil, 0
+    local presetPolls, presetsWritten = 0, nil
     while current() do
+        -- the develop presets for CTnext's list: at the start, then every half minute,
+        -- and the file only when the list changed
+        presetPolls = presetPolls - 1
+        if presetPolls <= 0 then
+            presetPolls = 600
+            local ok, text = Tasks.pcall(function() return presetLines(Application.developPresetFolders()) end)
+            if ok and text ~= presetsWritten then
+                local f = io.open(Paths.child(root, 'develop-presets'), 'w')
+                if f then f:write(text); f:close(); presetsWritten = text end
+            end
+        end
         checks = checks + 1
         if checks >= 40 then
             checks = 0
@@ -476,7 +507,7 @@ Tasks.startAsyncTask(function()
         if os.time() ~= beat or now ~= written then
             beat, written = os.time(), now
             local f = io.open(Paths.child(root, 'heartbeat'), 'w')
-            if f then f:write('10|' .. tostring(beat) .. '|' .. now); f:close() end
+            if f then f:write('11|' ..tostring(beat) .. '|' .. now); f:close() end
         end
         local pending = {}
         if Files.exists(queue) then

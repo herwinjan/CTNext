@@ -24,6 +24,10 @@ A summary per version. Small fixes are grouped under the version they belong to.
   from the keys (as in an imported profile), and put them back with the key pages.
 - 0.45.4: the grey text in a knob's "Small text" field says it is automatic, and "Use"
   puts it in the field for real, to change it from there.
+- 0.45.5: Lightroom Classic's develop presets can be chosen for a key, in the list of
+  Lightroom commands (Lightroom tells CTnext which presets it has).
+- 0.45.6: export presets that come with Lightroom or another plug-in show their name as
+  Lightroom shows it, not as "$$$/…".
 - 0.44.1: in a profile with its own knob pages (an imported one) you can add, copy,
   rename and delete knob pages, under KNOBS in the window's sidebar.
 - 0.44.2: a knob can have a small text of your own under its name, in place of what

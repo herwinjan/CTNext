@@ -223,12 +223,57 @@ pub fn export_presets() -> Vec<ExportPreset> {
     out
 }
 
+/// A develop preset of Lightroom, as the bridge lists it (version 11 and later).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DevelopPreset {
+    /// "Folder|Name", the argument of a Preset command.
+    pub id: String,
+    pub folder: String,
+    pub name: String,
+}
+
+/// The develop presets Lightroom told CTnext about last, in Lightroom's order. The
+/// list stays after Lightroom quits; it is empty before a bridge of version 11 ran.
+pub fn develop_presets() -> Vec<DevelopPreset> {
+    let Ok(path) = root().map(|r| r.join("develop-presets")) else { return Vec::new() };
+    // a file far larger than 5000 names is not the bridge's
+    if std::fs::metadata(&path).map_or(true, |m| m.len() > 2_000_000) {
+        return Vec::new();
+    }
+    std::fs::read_to_string(path).map(|text| parse_develop_presets(&text)).unwrap_or_default()
+}
+
+/// "Folder|Name" lines: the folder ends at the first "|" (as the bridge's Preset reads
+/// it); empty names are skipped and at most 5000 are taken.
+fn parse_develop_presets(text: &str) -> Vec<DevelopPreset> {
+    text.lines()
+        .filter_map(|line| {
+            let (folder, name) = line.split_once('|')?;
+            (!name.trim().is_empty() && !line.chars().any(char::is_control)).then(|| DevelopPreset {
+                id: line.to_string(),
+                folder: folder.to_string(),
+                name: name.to_string(),
+            })
+        })
+        .take(5000)
+        .collect()
+}
+
 /// The preset's own title: the first `title = "…"` line (before the settings).
 fn template_title(text: &str) -> Option<String> {
     let line = text.lines().find(|l| l.trim_start().starts_with("title ="))?;
     let start = line.find('"')? + 1;
     let end = line.rfind('"')?;
-    (end > start).then(|| line[start..end].replace("\\\"", "\""))
+    let title = (end > start).then(|| line[start..end].replace("\\\"", "\""))?;
+    // a translatable title (LOC/ZSTR "$$$/Key/Name=Shown text"): Lightroom shows the text
+    // after the first "=", or the key's last part when there is none
+    match title.strip_prefix("$$$/") {
+        Some(key) => match key.split_once('=') {
+            Some((_, shown)) if !shown.trim().is_empty() => Some(shown.to_string()),
+            _ => key.rsplit('/').next().filter(|s| !s.is_empty()).map(str::to_string),
+        },
+        None => Some(title),
+    }
 }
 
 /// Splits "Preset~Folder|Name" into ("Preset", "Folder|Name").
@@ -405,7 +450,7 @@ pub fn install() -> Result<(), String> {
 /// Version 2 handles every slider; crop commands arrived in 3; version 4 can be
 /// reloaded from Lightroom's Plug-in Extras menu without restarting Lightroom; 8 makes
 /// the brush and gradient tools masks (Lightroom 11 and later refuse the old tools).
-pub const BRIDGE_VERSION: u32 = 10;
+pub const BRIDGE_VERSION: u32 = 11;
 
 fn heartbeat_version(text: &str) -> Option<u32> {
     text.split_once('|')?.0.trim().parse().ok().filter(|v| *v >= 2)
@@ -944,5 +989,37 @@ mod export_presets {
             Some("Choose a mask in Lightroom Classic first.")
         );
         assert_eq!(super::clean_error("Export failed: disk full\n").as_deref(), Some("Export failed: disk full"));
+    }
+
+    #[test]
+    fn a_translatable_preset_title_is_read_as_lightroom_shows_it() {
+        let read = |line: &str| super::template_title(&format!("s = {{\n\t{line}\n"));
+        assert_eq!(read(r#"title = ZSTR "$$$/AgExport/Preset/ForEMail=For Email","#).as_deref(), Some("For Email"));
+        assert_eq!(read(r#"title = LOC "$$$/Dx/ExportPreset/Preview=Preview = and Process","#).as_deref(), Some("Preview = and Process"));
+        assert_eq!(read(r#"title = LOC "$$$/AgExport/Preset/ExportToDNG","#).as_deref(), Some("ExportToDNG"));
+        assert_eq!(read(r#"title = "$$$/","#), None);
+    }
+
+    #[test]
+    fn a_listed_develop_preset_is_the_argument_the_bridge_looks_up() {
+        let list = super::parse_develop_presets("Mine|Warm\nMine|B|W\n|NoFolder\n");
+        assert_eq!(list.len(), 3);
+        // the folder ends at the first "|", as the bridge's Preset command reads it
+        assert_eq!((list[1].folder.as_str(), list[1].name.as_str()), ("Mine", "B|W"));
+        for p in &list {
+            let id = format!("Preset~{}", p.id);
+            assert_eq!(super::with_argument(&id), Some(("Preset", p.id.as_str())));
+            assert!(super::is_command(&id));
+        }
+    }
+
+    #[test]
+    fn a_damaged_or_huge_preset_list_gives_fewer_presets_never_a_crash() {
+        assert!(super::parse_develop_presets("").is_empty());
+        assert!(super::parse_develop_presets("no bar\nFolder|\nFolder|  \nA|b\u{0}c\n\u{1b}|x").is_empty());
+        let cut = super::parse_develop_presets("Mine|Warm\nMine|Co");
+        assert_eq!(cut.len(), 2);
+        let huge = "F|P\n".repeat(20_000);
+        assert!(super::parse_develop_presets(&huge).len() < 20_000);
     }
 }

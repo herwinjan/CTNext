@@ -78,7 +78,7 @@ end
 dofile('app/lightroom/CTnext.lrplugin/Init.lua')
 assert(table.concat(calls, ',') == '+Exposure2012,-Tint,=Contrast2012,tool:crop,tool:loupe,reset:crop,mask:radialGradient:nil,flag:none,rating:3,module:library,grid,undo,straightenAngle=1.100,CropLeft=0.096,CropRight=0.904,CropTop=0.096,CropBottom=0.904,local_Exposure=0.540,mask:aiSelection:subject,qd:Clarity:5,set:Contrast2012=0,DefringePurpleAmount=1.000,DefringeGreenHueLo=4.000', table.concat(calls, ','))
 for p in pairs(bodies) do assert(removed[p], p) end
-assert(heartbeat and heartbeat:match('^10|%d+|'), tostring(heartbeat))
+assert(heartbeat and heartbeat:match('^11|%d+|'), tostring(heartbeat))
 print('Bridge: increase, decrease, reset, ordering and expired/unknown command checks passed')
 
 -- A fatal queue failure must clear the running flag, allowing manual reconnect.
