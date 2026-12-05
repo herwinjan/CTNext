@@ -755,6 +755,11 @@ impl Profile {
         }
         // (and a Lightroom profile's, with the way each dial turns)
         crate::lrc_layout::relink(self);
+        // an imported Premiere Pro profile named the app as the original file did, which
+        // no Premiere of today is called: it never came forward
+        if let Some(app) = crate::original_import::premiere_by_name(&self.app) {
+            self.app = app.into();
+        }
         // amber keys of an earlier import whose command CTnext knows now: taken over
         // (amber means nobody gave it anything else)
         // (only for a press, as at import: a click or a mute on every tick of a dial would be

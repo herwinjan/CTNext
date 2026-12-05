@@ -852,6 +852,19 @@ fn key_action(spec: &str) -> Option<Action> {
     }
 }
 
+/// Premiere Pro by its fixed macOS name (com.adobe.PremierePro.25, .26 …): its shown
+/// name changes every year ("Adobe Premiere Pro CC", "… 2025"), so an original
+/// profile's name for it does not fit the Premiere that runs now.
+pub const PREMIERE: &str = "bundle:com.adobe.PremierePro|Adobe Premiere Pro";
+
+/// A profile's "for app" that is Premiere Pro by a bare name, as an import before
+/// 0.45.7 wrote it from the original file: Premiere by its fixed name. A path (an app
+/// picked from the list) or any other name stays as it is.
+pub fn premiere_by_name(app: &str) -> Option<&'static str> {
+    let a = app.trim();
+    (!a.contains('/') && !a.starts_with("bundle:") && a.to_lowercase().starts_with("adobe premiere pro")).then_some(PREMIERE)
+}
+
 /// The app a profile of this plug-in is for, as a profile's "for app" value. The
 /// original only names its own plug-in, so the apps CTnext knows are listed here; for
 /// another app its name is the best guess (the person sees it in Profile settings).
@@ -859,6 +872,7 @@ fn app_of(original: &Original) -> String {
     match original.plugin.as_str() {
         "FinalCutPro" => "bundle:com.apple.FinalCut|Final Cut Pro".into(),
         "Photoshop" => "bundle:com.adobe.Photoshop|Adobe Photoshop".into(),
+        "PremierePro" => PREMIERE.into(),
         // the profile for everything without one of its own
         "DefaultMac" | "DefaultWin" => String::new(),
         // A profile for an app the original had no plug-in for (DaVinci Resolve: only
@@ -2478,6 +2492,27 @@ mod tests {
         assert_eq!(profile_from(&original, &no_keys).profile.app, "DaVinci Resolve");
         original.plugin = "DefaultMac".into();
         assert_eq!(profile_from(&original, &no_keys).profile.app, "");
+    }
+
+    #[test]
+    fn a_premiere_profile_comes_forward_with_every_premiere_of_today() {
+        let front = |bundle: &str, name: &str| crate::actions::FrontApp { name: name.into(), path: String::new(), bundle: bundle.into() };
+        let today = front("com.adobe.PremierePro.25", "Adobe Premiere Pro 2025");
+        let mut original = sample();
+        (original.plugin, original.app) = ("PremierePro".into(), "Adobe Premiere Pro CC".into());
+        let app = profile_from(&original, &no_keys).profile.app;
+        assert!(crate::actions::app_matches(&app, &today));
+        assert!(!crate::actions::app_matches(&app, &front("com.adobe.Photoshop", "Adobe Photoshop 2025")));
+        // a profile imported before: its bare name never matched; after loading it does
+        let mut earlier = profile_from(&original, &no_keys).profile;
+        earlier.app = "Adobe Premiere Pro CC".into();
+        assert!(!crate::actions::app_matches(&earlier.app, &today));
+        earlier.normalise();
+        assert!(crate::actions::app_matches(&earlier.app, &today));
+        // an app picked from the list, or another app, stays as chosen
+        for kept in ["/Applications/Adobe Premiere Pro 2025/Adobe Premiere Pro 2025.app", "Adobe Premiere Rush", "Safari"] {
+            assert_eq!(premiere_by_name(kept), None, "{kept}");
+        }
     }
 
     #[test]
