@@ -203,6 +203,9 @@ pub struct ExportPreset {
     pub title: String,
 }
 
+/// The part of an export preset read for its title (it is near the top; presets are a few KB).
+const MAX_TEMPLATE: u64 = 1_000_000;
+
 /// The export presets in Lightroom's Export Presets folder, by folder and name.
 pub fn export_presets() -> Vec<ExportPreset> {
     let Some(root) = dirs::home_dir().map(|h| h.join("Library/Application Support/Adobe/Lightroom/Export Presets")) else { return Vec::new() };
@@ -215,7 +218,7 @@ pub fn export_presets() -> Vec<ExportPreset> {
                 continue;
             }
             let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().to_string()) else { continue };
-            let title = std::fs::read_to_string(&path).ok().and_then(|text| template_title(&text)).unwrap_or_else(|| stem.clone());
+            let title = crate::catalog::read_at_most(&path, MAX_TEMPLATE).and_then(|text| template_title(&text)).unwrap_or_else(|| stem.clone());
             out.push(ExportPreset { id: format!("{folder_name}/{stem}"), folder: folder_name.clone(), title });
         }
     }

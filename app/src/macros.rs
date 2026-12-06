@@ -81,8 +81,14 @@ fn needs_focus(a: &Action) -> bool {
 
 /// Every step in order, with nested "Meerdere acties" spelled out.
 pub fn flatten(steps: &[Action]) -> Vec<Action> {
+    const MAX: usize = crate::config::MAX_STEPS * 4;
     let mut out = Vec::new();
+    // stops at MAX while spelling out: a settings file with macros of macros could
+    // otherwise make it copy millions of steps before cutting them off
     fn add(a: &Action, out: &mut Vec<Action>) {
+        if out.len() >= MAX {
+            return;
+        }
         match a {
             Action::Sequence { steps } => steps.iter().for_each(|s| add(s, out)),
             Action::None => {}
@@ -90,7 +96,6 @@ pub fn flatten(steps: &[Action]) -> Vec<Action> {
         }
     }
     steps.iter().for_each(|s| add(s, &mut out));
-    out.truncate(crate::config::MAX_STEPS * 4);
     out
 }
 

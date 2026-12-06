@@ -24,6 +24,28 @@ pub fn log(text: impl Into<String>) {
     send(json!({ "type": "log", "text": text.into() }));
 }
 
+/// CTnext stops a plug-in that writes a line over 2 MB: a list stays under this.
+pub const MAX_LIST_BYTES: usize = 1900 * 1024;
+
+/// The answer to a "choices" question: (value, label, short) per item, kept under
+/// CTnext's line limit (the last entries go first, and the log says so). A device or
+/// server that sends huge names makes the list shorter, never stops the plug-in.
+pub fn choices_message(id: &Value, items: Vec<(String, String, String)>) -> Value {
+    let all = items.len();
+    let mut items: Vec<Value> = items.into_iter().map(|(value, label, short)| json!({ "value": value, "label": label, "short": short })).collect();
+    loop {
+        let msg = json!({ "type": "choices", "id": id, "items": items });
+        if msg.to_string().len() <= MAX_LIST_BYTES || items.is_empty() {
+            if items.len() < all {
+                log(format!("list cut to {} of {all} items (too long for one message)", items.len()));
+            }
+            return msg;
+        }
+        let keep = items.len() * 9 / 10;
+        items.truncate(keep);
+    }
+}
+
 /// How a connection is doing (shown in the Plug-ins window).
 pub fn status(connection: &str, ok: bool, text: impl Into<String>) {
     send(json!({ "type": "status", "connection": connection, "ok": ok, "text": text.into() }));
@@ -97,6 +119,19 @@ pub fn read(mut handle: impl FnMut(&Value)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_or_huge_names_stay_under_ctnexts_line_limit() {
+        // a big home
+        let many: Vec<(String, String, String)> =
+            (0..20000).map(|i| (format!("sensor.s{i}"), format!("A long friendly name for sensor number {i} · sensor.s{i}"), format!("Sensor {i}"))).collect();
+        let msg = choices_message(&json!(1), many);
+        assert!(msg.to_string().len() <= MAX_LIST_BYTES);
+        assert!(msg["items"].as_array().unwrap().len() > 1000);
+        // a device that answers with names of megabytes
+        let huge = vec![("a".to_string(), "x".repeat(3_000_000), "y".to_string()); 3];
+        assert!(choices_message(&json!(2), huge).to_string().len() <= MAX_LIST_BYTES);
+    }
 
     #[test]
     fn only_changes_and_only_current_items() {

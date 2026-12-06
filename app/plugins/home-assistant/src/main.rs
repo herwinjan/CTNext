@@ -28,8 +28,6 @@ const QUEUE: usize = 256;
 const MAX_LISTS: usize = 4;
 /// The largest answer taken (all states of a big home).
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
-/// A list's message stays under CTnext's line limit (2 MB).
-const MAX_LIST_BYTES: usize = 1900 * 1024;
 
 struct Conn {
     name: String,
@@ -602,23 +600,6 @@ fn choices(sh: &Sh, list: &str, context: &Map<String, Value>) -> Result<Vec<(Str
     Ok(items)
 }
 
-/// The list as a message, kept under CTnext's line limit (the last entries go first).
-fn list_message(id: &Value, items: Vec<(String, String, String)>) -> Value {
-    let all = items.len();
-    let mut items: Vec<Value> = items.into_iter().map(|(value, label, short)| json!({ "value": value, "label": label, "short": short })).collect();
-    loop {
-        let msg = json!({ "type": "choices", "id": id, "items": items });
-        if msg.to_string().len() <= MAX_LIST_BYTES || items.is_empty() {
-            if items.len() < all {
-                io::log(format!("list cut to {} of {all} items (too long for one message)", items.len()));
-            }
-            return msg;
-        }
-        let keep = items.len() * 9 / 10;
-        items.truncate(keep);
-    }
-}
-
 fn answer_choices(sh: &Sh, msg: &Value, busy: &Arc<AtomicUsize>) {
     let id = msg["id"].clone();
     if busy.fetch_add(1, Ordering::SeqCst) >= MAX_LISTS {
@@ -630,7 +611,7 @@ fn answer_choices(sh: &Sh, msg: &Value, busy: &Arc<AtomicUsize>) {
     let (sh, busy) = (sh.clone(), busy.clone());
     std::thread::spawn(move || {
         match choices(&sh, &list, &context) {
-            Ok(items) => io::send(list_message(&id, items)),
+            Ok(items) => io::send(io::choices_message(&id, items)),
             Err(e) => io::send(json!({ "type": "choices", "id": id, "error": e })),
         }
         busy.fetch_sub(1, Ordering::SeqCst);
@@ -840,12 +821,6 @@ mod tests {
         assert_eq!(server_address(&f).0, "http://192.168.1.10:8123");
         let bare = mdns::Found { name: "HA".into(), host: "ha.local.".into(), port: 8123, txt: Vec::new() };
         assert_eq!(server_address(&bare), ("http://ha.local:8123".into(), "HA (http://ha.local:8123)".into()));
-        // a big home: the list stays under the line limit
-        let many: Vec<(String, String, String)> =
-            (0..20000).map(|i| (format!("sensor.s{i}"), format!("A long friendly name for sensor number {i} · sensor.s{i}"), format!("Sensor {i}"))).collect();
-        let msg = list_message(&json!(1), many);
-        assert!(msg.to_string().len() <= MAX_LIST_BYTES);
-        assert!(msg["items"].as_array().unwrap().len() > 1000);
     }
 
     /// A lock and a cover are switched with their own services; a lock the other way

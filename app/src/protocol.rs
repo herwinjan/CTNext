@@ -203,6 +203,8 @@ pub fn decode(payload: &[u8]) -> Option<InputEvent> {
 /// Builds the inner message `[len, command, transaction, data...]`.
 pub fn message(command: u8, transaction: u8, data: &[u8]) -> Vec<u8> {
     let mut m = Vec::with_capacity(3 + data.len());
+    // A longer message (a picture) says 0xff here on purpose: the console takes its real
+    // length from the long frame header (`frame`), and draws those pictures every day.
     m.push((3 + data.len()).min(0xff) as u8);
     m.push(command);
     m.push(transaction);

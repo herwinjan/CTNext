@@ -559,6 +559,25 @@ fn outside_settings_are_brought_within_bounds() {
 }
 
 #[test]
+fn macros_in_macros_from_a_file_stay_shallow() {
+    // twenty macros deep: the deepest ones do nothing after loading
+    let mut deep = Action::Back;
+    for _ in 0..20 {
+        deep = Action::Sequence { steps: vec![deep, Action::Back] };
+    }
+    let mut p = Profile::general();
+    p.round[0].action = deep;
+    p.normalise();
+    let mut depth = 0;
+    let mut a = &p.round[0].action;
+    while let Action::Sequence { steps } = a {
+        depth += 1;
+        a = &steps[0];
+    }
+    assert!(depth <= MAX_MACRO_DEPTH, "{depth}");
+}
+
+#[test]
 fn outside_automation_is_shown_in_full_and_can_be_left_out() {
     let mut p = Profile::general();
     p.pages[0].keys[0].action = Action::Shell { command: "echo hoi".into() };

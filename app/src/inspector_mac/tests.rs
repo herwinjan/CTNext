@@ -88,3 +88,13 @@ fn a_macro_in_a_macro_unfolds_into_its_steps_in_the_same_order() {
     let Some(Action::Sequence { steps }) = step_op(&big, StepOp::Unfold(1)) else { panic!() };
     assert_eq!(steps.len(), crate::config::MAX_STEPS);
 }
+
+/// A rounded rectangle smaller than its corner (a canvas cut to one pixel) gives a
+/// coverage between 0 and 1, never a panic (clamp panics when its bounds cross).
+#[test]
+fn a_rectangle_smaller_than_its_corner_is_drawn_without_a_panic() {
+    for (w, h) in [(1.0, 1.0), (0.0, 30.0), (30.0, 2.0)] {
+        let a = draw::inside(0, 0, 0.0, 0.0, w, h, 10.0);
+        assert!((0.0..=1.0).contains(&a), "{w}x{h}: {a}");
+    }
+}

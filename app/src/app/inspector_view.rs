@@ -389,7 +389,8 @@ impl CtnextApp {
                     plugin: false,
                     cover: false,
                     block: (1, 1, 1, 1, false),
-                    action: format!("{edit:?}"),
+                    // (not shown: `act` above says what the wheel does)
+                    action: String::new(),
                     preview: Some(preview),
                     styles: Vec::new(),
                     hint: None,
@@ -594,7 +595,8 @@ impl CtnextApp {
                         2 => wp.turn.right.clone(),
                         w => wp
                             .items
-                            .get((w - 10) / 3)
+                            // (3 to 9 is no part: nothing, not a number below 0)
+                            .get(w.checked_sub(10).map_or(usize::MAX, |n| n / 3))
                             .map(|it| match (w - 10) % 3 {
                                 0 => it.press.clone(),
                                 1 => it.left.clone(),

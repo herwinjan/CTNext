@@ -274,6 +274,39 @@ mod against_the_old_export {
         });
     }
 
+    /// A real-shaped .lp5 cut off anywhere or damaged gives an error or a profile, never a
+    /// crash or a hang; one whose ProfileInfo.json is larger than MAX_SIZE is refused
+    /// without reading it in (rule 18).
+    #[test]
+    fn a_cut_off_damaged_or_oversized_lp5_is_refused() {
+        use std::io::Write;
+        fn lp5(info: &[u8]) -> Vec<u8> {
+            let mut file = Vec::new();
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut file));
+            zip.start_file("ProfileInfo.json", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(info).unwrap();
+            zip.finish().unwrap();
+            file
+        }
+        let info = std::fs::read("data/example-profile.json").unwrap();
+        let good = lp5(&info);
+        let path = std::env::temp_dir().join(format!("ctnext-hostile-real-{}.lp5", std::process::id()));
+        std::fs::write(&path, &good).unwrap();
+        assert!(super::read(&path).is_ok());
+        let p = path.clone();
+        crate::util::hostile::must_finish("lp5 file", move || {
+            for bytes in crate::util::hostile::variants(&good) {
+                let _ = std::fs::write(&p, &bytes);
+                let _ = super::read(&p);
+            }
+        });
+        let huge = lp5(&vec![b' '; super::MAX_SIZE as usize + 1]);
+        std::fs::write(&path, &huge).unwrap();
+        let read = super::read(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(read.is_err());
+    }
+
     /// The pictures in a file come from outside: an empty one, one that is too large and
     /// one with a name that is no command are left out, and the profile is still read.
     #[test]

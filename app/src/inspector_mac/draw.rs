@@ -6,6 +6,8 @@ use super::*;
 /// Coverage (0..1) of a rounded rectangle at a pixel: for clear corners and rings.
 pub(super) fn inside(x: usize, y: usize, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+    // a corner no larger than half the rectangle: clamp panics when its bounds cross
+    let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
     let cx = px.clamp(x0 + r, x1 - r);
     let cy = py.clamp(y0 + r, y1 - r);
     (r + 0.5 - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()).clamp(0.0, 1.0)

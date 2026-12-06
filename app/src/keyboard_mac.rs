@@ -85,6 +85,9 @@ pub fn key(name: &str, us: impl Fn(&str) -> Option<u16>) -> Option<(u16, bool)> 
     key_on(LAYOUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), name, us)
 }
 
+// SAFETY: the Text Input Sources and UCKeyTranslate functions and keys with their C
+// signatures (TextInputSources.h, UnicodeUtilities.h, LowMem.h); the calls below check
+// every returned pointer for null before use and release what they copy.
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn TISCopyCurrentKeyboardLayoutInputSource() -> *const c_void;

@@ -19,8 +19,32 @@ fn rename_field(ui: &mut egui::Ui, text: &mut String, focus: &mut bool) -> Optio
 }
 
 /// How renaming ended in this frame: the new name (of a profile or a page, its number,
-/// the text), and whether it was cancelled.
-type RenameEnd = (Option<(bool, usize, String)>, bool);
+/// the text, the name it had), and whether it was cancelled.
+type RenameEnd = (Option<(bool, usize, String, String)>, bool);
+
+/// Gives profile `i` (or page `i` of profile `shown`) the new name, but only while it
+/// still has the name it had when renaming began: removing, moving, pasting or undoing
+/// in the same moment, or choosing another profile, shifts the numbers. True: renamed.
+pub(super) fn apply_rename(profiles: &mut [Profile], shown: usize, profile: bool, i: usize, text: &str, was: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    if profile {
+        if !profiles.get(i).is_some_and(|p| p.name == was) {
+            return false;
+        }
+        crate::config::rename_profile(profiles, i, text);
+        return true;
+    }
+    match profiles.get_mut(shown).and_then(|p| p.pages.get_mut(i)) {
+        Some(page) if page.name == was => {
+            page.name = text.to_string();
+            true
+        }
+        _ => false,
+    }
+}
 
 impl CtnextApp {
     /// The window's title strip (the title bar and the toolbar are one, as in Finder):
@@ -153,11 +177,11 @@ impl CtnextApp {
         let mut rename_cancel = false;
         for i in 0..self.cfg.profiles.len() {
             let (name, app) = (self.cfg.profiles[i].name.clone(), self.cfg.profiles[i].app.clone());
-            if let Some((true, j, text)) = &mut self.renaming
+            if let Some((true, j, text, was)) = &mut self.renaming
                 && *j == i
             {
                 match rename_field(ui, text, &mut self.rename_focus) {
-                    Some(true) => rename_done = Some((true, i, text.clone())),
+                    Some(true) => rename_done = Some((true, i, text.clone(), was.clone())),
                     Some(false) => rename_cancel = true,
                     None => {}
                 }
@@ -174,7 +198,7 @@ impl CtnextApp {
                 self.dragging = Some((true, i));
             }
             if r.double_clicked() {
-                self.renaming = Some((true, i, name));
+                self.renaming = Some((true, i, name.clone(), name));
                 self.rename_focus = true;
             } else if r.clicked() {
                 pick = Some(i);
@@ -359,11 +383,11 @@ impl CtnextApp {
                 if !workspaces.is_empty() && starts {
                     group_done = group_done.take().or_else(|| self.workspace_heading(ui, &group, i));
                 }
-                if let Some((false, j, text)) = &mut self.renaming
+                if let Some((false, j, text, was)) = &mut self.renaming
                     && *j == i
                 {
                     match rename_field(ui, text, &mut self.rename_focus) {
-                        Some(true) => rename_done = Some((false, i, text.clone())),
+                        Some(true) => rename_done = Some((false, i, text.clone(), was.clone())),
                         Some(false) => rename_cancel = true,
                         None => {}
                     }
@@ -375,7 +399,7 @@ impl CtnextApp {
                     self.dragging = Some((false, i));
                 }
                 if r.double_clicked() {
-                    self.renaming = Some((false, i, name.clone()));
+                    self.renaming = Some((false, i, name.clone(), name.clone()));
                     self.rename_focus = true;
                 } else if r.clicked() {
                     goto = Some(i);
@@ -394,7 +418,7 @@ impl CtnextApp {
                         ui.close();
                     }
                     if ui.button(t!("Rename")).clicked() {
-                        self.renaming = Some((false, i, name.clone()));
+                        self.renaming = Some((false, i, name.clone(), name.clone()));
                         self.rename_focus = true;
                         ui.close();
                     }
@@ -504,14 +528,8 @@ impl CtnextApp {
         if rename_cancel {
             self.renaming = None;
         }
-        if let Some((profile, i, text)) = rename_done {
-            let text = text.trim().to_string();
-            if !text.is_empty() {
-                if profile {
-                    crate::config::rename_profile(&mut self.cfg.profiles, i, &text);
-                } else {
-                    self.cfg.profiles[self.profile].pages[i].name = text;
-                }
+        if let Some((profile, i, text, was)) = rename_done {
+            if apply_rename(&mut self.cfg.profiles, self.profile, profile, i, &text, &was) {
                 self.changed(now);
             }
             self.renaming = None;
@@ -1087,5 +1105,33 @@ impl CtnextApp {
                 self.save_at = Some(now + 0.8);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_lands_only_on_what_was_being_renamed() {
+        let mut profiles = crate::config::Config::default().profiles;
+        let mut second = Profile::general();
+        second.name = "Second".into();
+        profiles.push(second);
+        let first = profiles[0].name.clone();
+        // the page being renamed was removed meanwhile: nothing changes, nothing breaks
+        let pages = profiles[0].pages.len();
+        assert!(!apply_rename(&mut profiles, 0, false, pages + 3, "New", "Gone"));
+        // another page now stands at that number: it keeps its name
+        let other = profiles[0].pages[0].name.clone();
+        assert!(!apply_rename(&mut profiles, 0, false, 0, "New", "Not this one"));
+        assert_eq!(profiles[0].pages[0].name, other);
+        assert!(apply_rename(&mut profiles, 0, false, 0, "New", &other));
+        assert_eq!(profiles[0].pages[0].name, "New");
+        // a profile: the same
+        assert!(!apply_rename(&mut profiles, 0, true, 1, "Renamed", &first));
+        assert_eq!(profiles[1].name, "Second");
+        assert!(apply_rename(&mut profiles, 0, true, 1, "Renamed", "Second"));
+        assert_eq!(profiles[1].name, "Renamed");
     }
 }

@@ -671,6 +671,14 @@ fn a_plugin_line_longer_than_the_limit_is_refused() {
     assert_eq!(read_line(&mut r), Some(Err(())));
 }
 
+#[test]
+fn a_plugin_line_of_exactly_the_limit_is_taken_and_one_byte_more_is_not() {
+    let full = "x".repeat(MAX_LINE);
+    let mut r = std::io::Cursor::new(format!("{full}\n{full}y\n"));
+    assert!(matches!(read_line(&mut r), Some(Ok(l)) if l.len() == MAX_LINE));
+    assert_eq!(read_line(&mut r), Some(Err(())));
+}
+
 /// Whatever a plug-in writes, and whatever its plugin.json holds, the host answers
 /// with an error or ignores it, never a crash or a hang (rule 18).
 #[test]

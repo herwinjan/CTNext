@@ -956,6 +956,7 @@
  "Plug-in \"{p0}\" has no action \"{action}\"": "Plug-in \"{p0}\" heeft geen actie \"{action}\"",
  "Plug-in \"{p0}\" is not allowed (see Plug-ins)": "Plug-in \"{p0}\" is niet toegestaan (zie Plug-ins)",
  "Plug-in \"{p0}\" is starting again in a moment": "Plug-in \"{p0}\" start zo weer",
+ "Plug-in \"{p0}\" could not start: {e}": "Plug-in \"{p0}\" kon niet starten: {e}",
  "Plug-in \"{p0}\" is stopped: {why}": "Plug-in \"{p0}\" is gestopt: {why}",
  "Plug-in \"{plugin}\" is not installed": "Plug-in \"{plugin}\" is niet geïnstalleerd",
  "Plug-in (not chosen yet)": "Plug-in (nog niet gekozen)",

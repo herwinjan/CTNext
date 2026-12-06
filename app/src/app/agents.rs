@@ -9,6 +9,15 @@ use crate::mcp::{Outcome, server::Server};
 /// an agent this short ago (one piece of work is many calls).
 const BACKUP_EVERY: f64 = 600.0;
 
+/// After the owner said no, an agent's next questions are refused without asking for
+/// this long: an agent asking again and again can't keep putting windows in front.
+const QUIET_AFTER_NO: f64 = 30.0;
+
+/// May the owner be asked now, the last "no" having been at `refused_at`?
+fn may_ask(refused_at: Option<f64>, now: f64) -> bool {
+    refused_at.is_none_or(|at| !(0.0..QUIET_AFTER_NO).contains(&(now - at)))
+}
+
 impl CtnextApp {
     /// Opens or closes the door as the setting says, and does the calls that wait.
     pub(super) fn agent_calls(&mut self, ctx: &egui::Context, now: f64) {
@@ -49,7 +58,16 @@ impl CtnextApp {
                                 crate::config::REVIEW_DETAIL
                             ),
                         )
+                    } else if !review.is_empty() && !may_ask(self.agent_refused_at, now) {
+                        // (not logged: the "no" just before is, and this could be many)
+                        (
+                            false,
+                            format!(
+                                "Refused without asking: the owner refused actions of an agent less than {QUIET_AFTER_NO:.0} seconds ago. Ask again later, once; nothing of this call was changed."
+                            ),
+                        )
                     } else if !review.is_empty() && !agent_allowed(&review) {
+                        self.agent_refused_at = Some(now);
                         self.log(t!("AI agent: actions that start something were refused"));
                         (false, "The owner refused these actions in CTnext. Nothing of this call was changed.".to_string())
                     } else {
@@ -104,4 +122,19 @@ fn agent_allowed(found: &[crate::config::Finding]) -> bool {
         .show();
     // Esc, closing it, or anything unexpected: refused
     matches!(answer, rfd::MessageDialogResult::Custom(chosen) if chosen == allow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_a_no_the_owner_is_not_asked_again_for_a_while() {
+        assert!(may_ask(None, 100.0));
+        assert!(!may_ask(Some(100.0), 100.0));
+        assert!(!may_ask(Some(100.0), 100.0 + QUIET_AFTER_NO / 2.0));
+        assert!(may_ask(Some(100.0), 100.0 + QUIET_AFTER_NO));
+        // a clock that seems to go back (it never should): asking is not blocked for good
+        assert!(may_ask(Some(100.0), 50.0));
+    }
 }

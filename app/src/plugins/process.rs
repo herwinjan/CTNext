@@ -19,7 +19,11 @@ pub(super) fn ensure_running(p: &mut Plugin) -> Result<(), String> {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     p.starting = Some(n);
     let (id, dir, m, builtin) = (p.m.id.clone(), p.dir.clone(), p.m.clone(), p.builtin);
-    let _ = std::thread::Builder::new().name("ctnext-plugin-start".into()).spawn(move || start_in_background(id, n, dir, m, builtin));
+    // (no thread: not left "starting" for good, which would never start it again)
+    if let Err(e) = std::thread::Builder::new().name("ctnext-plugin-start".into()).spawn(move || start_in_background(id, n, dir, m, builtin)) {
+        p.starting = None;
+        return Err(t!("Plug-in \"{p0}\" could not start: {e}", p0 = p.m.name, e = e));
+    }
     Ok(())
 }
 
@@ -255,12 +259,14 @@ pub(super) fn test_program(_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// One line, at most `MAX_LINE` long (None: the end, or a line that is too long).
+/// One line of at most `MAX_LINE` bytes, its newline not counted (None: the end;
+/// Err: a line that is too long).
 pub(super) fn read_line(r: &mut impl BufRead) -> Option<Result<String, ()>> {
     let mut buf = Vec::new();
     match r.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf) {
         Ok(0) => None,
-        Ok(_) if buf.len() > MAX_LINE => Some(Err(())),
+        // (a line of exactly MAX_LINE bytes has its newline as byte MAX_LINE + 1)
+        Ok(_) if buf.len() > MAX_LINE && buf.last() != Some(&b'\n') => Some(Err(())),
         Ok(_) => Some(Ok(String::from_utf8_lossy(&buf).trim_end().to_string())),
         Err(_) => None,
     }
@@ -290,6 +296,8 @@ pub(super) fn read_stderr(h: &Host, id: String, generation: u64, err: impl Read)
     let mut r = BufReader::new(err);
     let mut second = (Instant::now(), 0u32);
     while let Some(line) = read_line(&mut r) {
+        // (a line that is too long is read and dropped, 2 MB at a time at most: it never
+        // holds the plug-ins, so the count below, which guards that, needn't see it)
         let Ok(line) = line else { continue };
         if line.trim().is_empty() {
             continue;

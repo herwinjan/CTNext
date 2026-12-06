@@ -210,6 +210,8 @@ pub fn moved_index(i: usize, from: usize, to: usize) -> usize {
 
 /// Limits on settings that come from a file or the clipboard.
 pub const MAX_STEPS: usize = 200;
+/// How deep macros can sit inside macros in a settings file (an agent may go 2 deep).
+pub const MAX_MACRO_DEPTH: usize = 8;
 pub const MAX_WAIT_MS: u32 = 60_000;
 
 /// The Mac's signs for the modifier keys, in the order macOS writes them.
@@ -297,6 +299,18 @@ impl Action {
             }
         }
         f(self);
+    }
+
+    /// Macros inside macros deeper than `MAX_MACRO_DEPTH` do nothing: a settings file
+    /// can't make running, showing or checking a macro go on without end.
+    pub fn cap_depth(&mut self, depth: usize) {
+        if let Action::Sequence { steps } = self {
+            if depth >= MAX_MACRO_DEPTH {
+                *self = Action::None;
+                return;
+            }
+            steps.iter_mut().for_each(|s| s.cap_depth(depth + 1));
+        }
     }
 
     /// Starts a program, app, script or link: such actions from someone else's

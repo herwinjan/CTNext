@@ -601,11 +601,7 @@ fn answer_choices(sh: &Sh, msg: &Value, busy: &Arc<AtomicUsize>) {
     let (sh, busy) = (sh.clone(), busy.clone());
     std::thread::spawn(move || {
         match choices(&sh, &list, &context) {
-            Ok(items) => {
-                let items: Vec<Value> =
-                    items.into_iter().take(1000).map(|(value, label, short)| json!({ "value": value, "label": label, "short": short })).collect();
-                io::send(json!({ "type": "choices", "id": id, "items": items }));
-            }
+            Ok(items) => io::send(io::choices_message(&id, items.into_iter().take(1000).collect())),
             Err(e) => io::send(json!({ "type": "choices", "id": id, "error": e })),
         }
         busy.fetch_sub(1, Ordering::SeqCst);

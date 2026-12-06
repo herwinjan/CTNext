@@ -34,12 +34,7 @@ pub fn run(action: &Action) -> Result<(), String> {
             if link.is_empty() {
                 return Err(t!("No Raycast command chosen").into());
             }
-            let mut url = link.clone();
-            let filled: std::collections::BTreeMap<_, _> = args.iter().filter(|(_, v)| !v.is_empty()).collect();
-            if !filled.is_empty() {
-                let json = serde_json::to_string(&filled).unwrap_or_default();
-                url = format!("{url}?arguments={}", crate::catalog::percent_encode(&json));
-            }
+            let url = raycast_url(link, args);
             // -g: let Raycast run it without coming to the front
             let mut c = Command::new("open");
             c.args(["-g", &url]);
@@ -302,6 +297,18 @@ const MAX_STARTED: usize = 32;
 
 /// Starts a program without waiting for it. A small thread waits for its end (so no
 /// finished process is left behind) and writes a failure to the log file.
+/// A Raycast link with the filled-in arguments added, after "&" when the link has its
+/// own query already ("?a=1&arguments=…", not "?a=1?arguments=…").
+fn raycast_url(link: &str, args: &std::collections::BTreeMap<String, String>) -> String {
+    let filled: std::collections::BTreeMap<_, _> = args.iter().filter(|(_, v)| !v.is_empty()).collect();
+    if filled.is_empty() {
+        return link.to_string();
+    }
+    let json = serde_json::to_string(&filled).unwrap_or_default();
+    let join = if link.contains('?') { '&' } else { '?' };
+    format!("{link}{join}arguments={}", crate::catalog::percent_encode(&json))
+}
+
 fn spawn(c: Command) -> Result<(), String> {
     spawn_counted(c, &STARTED).map(|_| ())
 }
@@ -1596,6 +1603,16 @@ mod tests {
             merge(vec![Op::Step(2), Op::Step(2), Op::Step(-1), Op::Mute, Op::Step(2), Op::Set(40), Op::Step(1)]),
             vec![Op::Step(3), Op::Mute, Op::Step(2), Op::Set(40), Op::Step(1)]
         );
+    }
+
+    #[test]
+    fn a_raycast_links_own_query_keeps_working_with_arguments() {
+        let args: std::collections::BTreeMap<String, String> = [("q".to_string(), "x".to_string())].into();
+        let with_query = raycast_url("raycast://extensions/a/b/c?launchType=background", &args);
+        assert_eq!(with_query.matches('?').count(), 1, "{with_query}");
+        assert!(with_query.contains("&arguments="));
+        assert!(raycast_url("raycast://extensions/a/b/c", &args).contains("c?arguments="));
+        assert_eq!(raycast_url("raycast://x?y=1", &Default::default()), "raycast://x?y=1");
     }
 
     #[test]

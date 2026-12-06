@@ -233,6 +233,7 @@ pub(super) fn kind_symbol(kind: usize) -> &'static str {
         32 => "🧩",
         33 => "🎨",
         34 => "✨",
+        35 => "🎨",
         36 => "📋",
         37 => "👆",
         _ => "•",

@@ -208,8 +208,9 @@ mod mac {
         let k = (avail / w).min(avail / h);
         let (dw, dh) = (w * k, h * k);
         let rect = NSRect::new(NSPoint::new((SIZE - dw) / 2.0, (SIZE - dh) / 2.0), NSSize::new(dw, dh));
-        NSGraphicsContext::saveGraphicsState_class();
+        // (the canvas first: without one, nothing was saved that must be put back)
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep).ok_or(t!("No canvas"))?;
+        NSGraphicsContext::saveGraphicsState_class();
         NSGraphicsContext::setCurrentContext(Some(&ctx));
         img.drawInRect_fromRect_operation_fraction(rect, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)), NSCompositingOperation::SourceOver, 1.0);
         ctx.flushGraphics();

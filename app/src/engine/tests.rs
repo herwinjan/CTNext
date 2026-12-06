@@ -1400,3 +1400,13 @@ fn coming_back_to_a_profile_shows_the_page_it_was_left_on() {
     l.set_profile(0);
     assert_eq!(l.page, 0);
 }
+
+#[test]
+fn a_plugin_that_only_writes_lines_cannot_grow_the_log_without_end() {
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    for i in 0..100_000 {
+        l.add_log(format!("line {i}"));
+    }
+    assert!(l.logs.len() < 1000, "{}", l.logs.len());
+    assert_eq!(l.logs.last().map(String::as_str), Some("line 99999"));
+}

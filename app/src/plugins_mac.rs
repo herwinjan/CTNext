@@ -76,6 +76,9 @@ pub struct ConnForm {
     pub saved: BTreeSet<String>,
 }
 
+/// The most slots kept before all tabs are drawn anew (a tab has a few dozen).
+const MAX_SLOTS: usize = 2000;
+
 /// What a control does when used.
 enum Slot {
     Do(Req),
@@ -354,7 +357,10 @@ impl NativePlugins {
     /// Shows the plug-ins as they are now; draws a tab again only when what it shows changed.
     pub fn refresh(&mut self, cards: &[Card]) {
         let ids: Vec<&str> = cards.iter().map(|c| c.info.manifest.id.as_str()).collect();
-        if ids != self.pages.iter().map(|t| t.id.as_str()).collect::<Vec<_>>() {
+        // A tab drawn again adds its controls' slots; the old ones stay, as the other tabs'
+        // controls point into the same list. A plug-in whose status changes all day would
+        // grow it without end: past MAX_SLOTS all tabs are drawn anew from an empty list.
+        if ids != self.pages.iter().map(|t| t.id.as_str()).collect::<Vec<_>>() || self.target.ivars().slots.borrow().len() > MAX_SLOTS {
             self.rebuild_all(cards);
         }
         for (i, card) in cards.iter().enumerate() {
@@ -397,7 +403,8 @@ impl NativePlugins {
 
     fn rebuild_all(&mut self, cards: &[Card]) {
         let selected = self.tabs.selectedTabViewItemIndex().max(0) as usize;
-        for item in self.tabs.tabViewItems().iter() {
+        // (a copy: the list is changed while going through it)
+        for item in self.tabs.tabViewItems().to_vec() {
             self.tabs.removeTabViewItem(&item);
         }
         self.target.ivars().slots.borrow_mut().clear();

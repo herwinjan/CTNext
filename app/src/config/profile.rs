@@ -234,6 +234,7 @@ impl Profile {
         let pages = self.pages.len();
         let knob_pages = self.knob_pages().len();
         let wheel_pages = self.wheel_pages.len();
+        self.for_each_top("", &mut |_, a| a.cap_depth(0));
         self.for_each_action_mut(&mut |a| {
             let gone = match a {
                 Action::GotoPage { page } => *page >= pages,

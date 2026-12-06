@@ -20,6 +20,9 @@ mod mac {
     type ItemRef = *mut c_void;
     const NOT_FOUND: OSStatus = -25300;
 
+    // SAFETY: these are the Security framework's keychain functions with their C
+    // signatures (SecKeychain.h, SecKeychainItem.h); every call below passes lengths that
+    // match its buffers and frees what the framework hands out.
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         fn SecKeychainFindGenericPassword(
@@ -46,6 +49,7 @@ mod mac {
         fn SecKeychainItemDelete(item: ItemRef) -> OSStatus;
         fn SecKeychainItemFreeContent(attrs: *const c_void, data: *mut c_void) -> OSStatus;
     }
+    // SAFETY: CFRelease as CoreFoundation declares it; called once per object we own.
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFRelease(cf: *const c_void);

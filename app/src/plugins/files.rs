@@ -352,7 +352,14 @@ pub(super) fn copy_dir(from: &Path, to: &Path, depth: usize, files: &mut usize, 
             // read through our own open file: no link, no pipe
             let mut src = open_plain(&path).map_err(|e| e.to_string())?;
             let mut dst = std::fs::File::create(&target).map_err(|e| e.to_string())?;
-            std::io::copy(&mut src, &mut dst).map_err(|e| e.to_string())?;
+            // what is copied counts, not what the file said it held: a file that grows
+            // meanwhile is stopped at what is left of the limit
+            let room = MAX_BYTES - (*total - meta.len());
+            let copied = std::io::copy(&mut std::io::Read::take(&mut src, room + 1), &mut dst).map_err(|e| e.to_string())?;
+            if copied > room {
+                return Err(t!("The plug-in folder is too large").into());
+            }
+            *total = *total - meta.len() + copied;
             // its permissions, without set-user/group-id
             {
                 use std::os::unix::fs::PermissionsExt;

@@ -738,10 +738,7 @@ fn answer_choices(sh: &Sh, msg: &Value) {
     let context = msg["context"].as_object().cloned().unwrap_or_default();
     let sh = sh.clone();
     std::thread::spawn(move || match choices(&sh, &list, &context) {
-        Ok(items) => {
-            let items: Vec<Value> = items.into_iter().map(|(value, label, short)| json!({ "value": value, "label": label, "short": short })).collect();
-            send(json!({ "type": "choices", "id": id, "items": items }));
-        }
+        Ok(items) => send(ctnext_plugin_kit::io::choices_message(&id, items)),
         Err(e) => send(json!({ "type": "choices", "id": id, "error": e })),
     });
 }

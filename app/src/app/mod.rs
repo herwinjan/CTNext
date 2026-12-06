@@ -129,8 +129,9 @@ pub struct CtnextApp {
     about_shown: bool,
     plugins: plugins_view::PluginsWindow,
     inspector: inspector_view::InspectorWindow,
-    /// A name being changed in the sidebar: (profile?, index, text).
-    renaming: Option<(bool, usize, String)>,
+    /// A name being changed in the sidebar: (profile?, index, text, the name it had).
+    /// The old name is checked when it is done: the list can change meanwhile.
+    renaming: Option<(bool, usize, String, String)>,
     /// The new name of the knob page shown, while it is being changed.
     knob_renaming: Option<String>,
     /// A workspace being renamed in the page list: (its name, the new text, the page
@@ -184,6 +185,8 @@ pub struct CtnextApp {
     agents_failed: bool,
     /// When the settings were last kept aside before an agent's change.
     agent_backup_at: Option<f64>,
+    /// When the owner last refused what an agent wanted to set (see `agents::may_ask`).
+    agent_refused_at: Option<f64>,
 }
 
 /// CTnext's fixed name for macOS (set in `bundle.sh`).
@@ -342,7 +345,7 @@ impl CtnextApp {
                     let _ = etx.send(EngineIn::PluginFaces);
                 }
                 crate::plugins::Event::Log(text) => {
-                    plive.lk().logs.push(text);
+                    plive.lk().add_log(text);
                     pctx.request_repaint();
                 }
                 crate::plugins::Event::Changed => pctx.request_repaint(),
@@ -527,6 +530,7 @@ impl CtnextApp {
             agents: None,
             agents_failed: false,
             agent_backup_at: None,
+            agent_refused_at: None,
         };
         app.log(t!("CTnext started"));
         if app.screenshot.is_none() {
@@ -1537,6 +1541,9 @@ impl eframe::App for CtnextApp {
         // a native window of its own: it must answer also while the main window is closed
         self.plugins_window(&ctx, now);
         self.agent_calls(&ctx, now);
+        // (here, not in ui(): an agent can change the profiles while the window is hidden,
+        // and ui() does not run then; that change could not be undone otherwise)
+        self.history.settle(&self.cfg.profiles, now);
 
         if self.screenshot.is_none() && self.hide_at_start > 0 {
             // eframe always shows the window after its first frame; put it away
@@ -1683,7 +1690,6 @@ impl eframe::App for CtnextApp {
                 self.undo(now);
             }
         }
-        self.history.settle(&self.cfg.profiles, now);
         // a clock on the console: keep the picture in the window current too
         let tick = self.engine.live.lk().clock_tick();
         if let Some(every) = tick {

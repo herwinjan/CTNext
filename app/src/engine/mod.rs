@@ -365,6 +365,16 @@ fn face_color(own: [u8; 3], face: &crate::plugins::Face, cover: bool) -> [u8; 3]
 }
 
 impl Live {
+    /// A line for the window's log from outside the worker (a plug-in). The worker
+    /// trims the log on its rounds, which can be an hour apart without a console: so a
+    /// plug-in that only writes lines can't make it grow meanwhile, it is trimmed here too.
+    pub fn add_log(&mut self, line: String) {
+        self.logs.push(line);
+        if self.logs.len() > 2 * worker::MAX_LOGS {
+            self.logs.drain(..worker::MAX_LOGS);
+        }
+    }
+
     /// What a touch key shows now, in words: its plug-in state (for the tap log).
     fn key_state(&self, k: usize) -> String {
         let Some(f) = crate::plugins::face(&format!("k{k}")) else { return "—".into() };
@@ -606,8 +616,9 @@ impl Live {
         }
         self.profiles = profiles;
         self.profile = shown.min(self.profiles.len() - 1);
-        self.page = page;
-        let page = self.page.min(self.prof().pages.len() - 1);
+        // (within the pages it has: the window clamps first now, a new caller might not)
+        self.page = page.min(self.prof().pages.len().saturating_sub(1));
+        let page = self.page;
         if self.prof().name != before {
             self.knob_page = self.prof().default_knobs(page);
             self.show_wheel_page(self.prof().default_wheel(page));

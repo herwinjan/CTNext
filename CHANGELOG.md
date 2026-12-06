@@ -2,6 +2,28 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.46 — December 2026
+
+A bug-fix version: nothing new to learn, CTnext is sturdier. Found in an outside review
+of the code; most of it you would never see.
+
+- Renaming a page while the list changes (a page removed, another profile chosen) could
+  stop CTnext or give the name to the wrong page; it now renames only what you were
+  renaming.
+- What an AI agent changed while CTnext's window was closed can be undone with ⌘Z too.
+- After you refuse an AI agent's request to set up something that starts a program,
+  CTnext does not ask again for that agent for half a minute.
+- A Raycast link that already has a "?" works with arguments.
+- Plug-ins: a message of exactly the largest allowed size is taken, long lists from
+  Bang & Olufsen and Music Assistant stay within it, a plug-in that cannot start says so
+  and is tried again, and its messages no longer pile up in the window without end.
+- Macros inside macros from a settings file are kept shallow, and very large ones stop at
+  the limit instead of being written out first.
+- Files CTnext reads (Raycast extensions, Lightroom's export presets, an imported
+  original profile) are read with a size limit; a damaged or cut-off one is skipped.
+- Smaller fixes in the plug-ins window, the icon for DaVinci Resolve in the list of
+  apps, and a rare mix-up right after importing an original profile.
+
 ## 0.45 — December 2026
 
 - Final Cut Pro 13: the colour board, curves and wheels, and an effect or transition on a

@@ -38,6 +38,16 @@ fn parts_of(original: &crate::lp5::Original) -> Vec<(String, Source)> {
     original.parts.iter().map(|p| (p.kind.clone(), Source { mode: p.mode.clone(), name: p.name.clone(), raw: std::sync::Arc::new(p.raw.clone()) })).collect()
 }
 
+/// The largest stored original read: its parts (at most 50 MB, see `lp5`) and its
+/// pictures (at most 40 MB, written as numbers: up to four bytes each). A larger file
+/// was not written by CTnext; read cut short, it is broken JSON and reads as none.
+const MAX_STORED: u64 = 256_000_000;
+
+/// The stored original, if there is one that reads.
+fn read_original() -> Option<crate::lp5::Original> {
+    crate::catalog::read_at_most(&original_path(), MAX_STORED).as_deref().and_then(read_stored)
+}
+
 /// The imported original as stored (also the format of earlier versions).
 fn read_stored(text: &str) -> Option<crate::lp5::Original> {
     if let Ok(o) = serde_json::from_str::<crate::lp5::Original>(text) {
@@ -71,11 +81,13 @@ fn all_parts() -> Parts {
     let original = if cfg!(test) {
         std::fs::read_to_string("data/example-profile.json").ok().and_then(|t| crate::lp5::from_profile_info(&t).ok())
     } else {
-        std::fs::read_to_string(original_path()).ok().as_deref().and_then(read_stored)
+        read_original()
     };
     let parts: Parts = std::sync::Arc::new(original.map(|o| parts_of(&o)).unwrap_or_default());
-    *SOURCE.write().unwrap_or_else(|p| p.into_inner()) = Some(parts.clone());
-    parts
+    // Another thread may have set the parts meanwhile (an import, set_original): those
+    // are newer than this file read, and stay.
+    let mut source = SOURCE.write().unwrap_or_else(|p| p.into_inner());
+    source.get_or_insert(parts).clone()
 }
 
 /// Whether an original profile was imported.
@@ -85,7 +97,7 @@ pub fn has_original() -> bool {
 
 /// The imported original, for the window that shows it.
 pub fn original() -> Option<crate::lp5::Original> {
-    std::fs::read_to_string(original_path()).ok().as_deref().and_then(read_stored)
+    read_original()
 }
 
 /// Keeps `original` as the one to import from (written whole, then swapped in).
@@ -1114,6 +1126,21 @@ pub fn enhance(profile: &mut Profile) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The kept original is read back whole; damaged or cut short (a full disk, a file
+    /// cut at `MAX_STORED`) it reads as none, never as a crash (rule 18).
+    #[test]
+    fn a_damaged_or_cut_off_stored_original_reads_as_none() {
+        let text = std::fs::read_to_string("data/example-profile.json").expect("example profile");
+        let original = crate::lp5::from_profile_info(&text).expect("example reads");
+        let stored = serde_json::to_string(&original).expect("stored");
+        assert!(read_stored(&stored).is_some());
+        for cut in (0..stored.len()).step_by(97).filter(|&c| stored.is_char_boundary(c)) {
+            assert!(read_stored(&stored[..cut]).is_none(), "cut at {cut} read as a profile");
+        }
+        assert!(read_stored("\u{0}\u{ff}{[[[").is_none());
+    }
+
     #[test]
     fn migrates_crop_and_artwork_preserving_customizations() {
         let mut p = Profile::general();
