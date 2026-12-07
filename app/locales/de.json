@@ -1452,5 +1452,15 @@
  "The knobs have pages of their own, switched apart from the keys": "Die Drehregler haben eigene Seiten, getrennt von den Tasten umschaltbar",
  "Automatic: {p0}": "Automatisch: {p0}",
  "Use": "Übernehmen",
- "Puts the automatic text in the field, to change it": "Setzt den automatischen Text ins Feld, um ihn zu ändern"
+ "Puts the automatic text in the field, to change it": "Setzt den automatischen Text ins Feld, um ihn zu ändern",
+ "Try: the app did not come to the front within 3 seconds, so nothing was pressed.": "Ausprobieren: Die App kam nicht innerhalb von 3 Sekunden nach vorne, daher wurde nichts gedrückt.",
+ "Duplicate": "Duplizieren",
+ "Export…": "Exportieren…",
+ "New Empty Profile": "Neues leeres Profil",
+ "The only profile cannot be deleted": "Das einzige Profil kann nicht gelöscht werden",
+ "⌘Z undoes it": "⌘Z macht es rückgängig",
+ "New page after this one": "Neue Seite danach",
+ "A profile keeps at least one page": "Ein Profil behält mindestens eine Seite",
+ "New page in this workspace": "Neue Seite in diesem Arbeitsbereich",
+ "New knob page after this one": "Neue Drehreglerseite danach"
 }

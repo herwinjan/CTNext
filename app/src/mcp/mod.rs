@@ -349,8 +349,7 @@ pub fn call(profiles: &[Profile], shown: (usize, usize), console: Model, plugins
                 return Err("A profile for Lightroom Classic is made in CTnext itself: ask the owner to click + next to the profiles and choose Lightroom Classic. After that you can change it here.".into());
             }
             // CTnext's own start for a profile: page buttons, Fn and keyboard mode in place
-            let mut new = Profile::general();
-            new.pages = vec![Page::empty("Page 1", PALETTE[0])];
+            let mut new = Profile::empty();
             new.app = app.clone();
             // "Go to profile" goes by name, so names are unique
             new.name = crate::config::unique_name(profiles, &wanted, None);

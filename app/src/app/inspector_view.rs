@@ -181,7 +181,7 @@ impl CtnextApp {
         if !crate::actions::bring_to_front(&app) {
             return self.log(t!("Try needs that app to be running: open it first."));
         }
-        let tx = self.engine.tx.clone();
+        let (tx, live) = (self.engine.tx.clone(), self.engine.live.clone());
         std::thread::spawn(move || {
             for _ in 0..60 {
                 if crate::actions::app_in_front(&app) {
@@ -192,6 +192,8 @@ impl CtnextApp {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            // (said, not silently dropped: the press seemed to do nothing otherwise)
+            live.lk().add_log(t!("Try: the app did not come to the front within 3 seconds, so nothing was pressed.").into());
         });
     }
 

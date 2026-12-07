@@ -730,7 +730,10 @@ impl Inspector {
                     common.setTarget(Some(tgt));
                     common.setAction(Some(sel!(changed:)));
                 }
-                add!(t!("Keys:"), hstack(mtm, &[self.text_field(&crate::config::shortcut_signs(keys), Field::Keys, 140.0, "⇧⌘Z").v(), rec.v(), common.v()]));
+                // (narrow enough to fit the panel: a wider row widens the tab, and the panel
+                // jumps when switching tabs; the menu itself shows its lines in full)
+                common.widthAnchor().constraintEqualToConstant(112.0).setActive(true);
+                add!(t!("Keys:"), hstack(mtm, &[self.text_field(&crate::config::shortcut_signs(keys), Field::Keys, 104.0, "⇧⌘Z").v(), rec.v(), common.v()]));
             }
             Action::Text { text } => add!(t!("Text:"), self.text_field(text, Field::Text, w, "").v()),
             Action::OpenUrl { url } => add!(t!("Address:"), self.text_field(url, Field::Url, w, "https://…").v()),

@@ -295,10 +295,18 @@ pub(super) const STDERR_PER_SECOND: u32 = 20;
 pub(super) fn read_stderr(h: &Host, id: String, generation: u64, err: impl Read) {
     let mut r = BufReader::new(err);
     let mut second = (Instant::now(), 0u32);
+    let mut tail = false;
     while let Some(line) = read_line(&mut r) {
         // (a line that is too long is read and dropped, 2 MB at a time at most: it never
-        // holds the plug-ins, so the count below, which guards that, needn't see it)
-        let Ok(line) = line else { continue };
+        // holds the plug-ins, so the count below, which guards that, needn't see it; the
+        // first piece that fits after it is its end, no line of its own, and goes too)
+        let Ok(line) = line else {
+            tail = true;
+            continue;
+        };
+        if std::mem::take(&mut tail) {
+            continue;
+        }
         if line.trim().is_empty() {
             continue;
         }

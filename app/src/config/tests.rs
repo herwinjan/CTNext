@@ -1015,3 +1015,25 @@ fn a_macro_that_types_key_by_key_or_clicks_is_asked_about_and_one_with_shortcuts
     // one key on its own is a key, not typing
     assert!(!sc("t").needs_review());
 }
+
+/// "Empty profile" starts from nothing: one page, no key or knob that does something,
+/// and no button that goes to a page it does not have (issue #6: it was a copy of the
+/// general profile, with all its keys).
+#[test]
+fn an_empty_profile_has_nothing_on_its_keys_and_no_link_to_a_missing_page() {
+    let p = Profile::empty();
+    assert_eq!(p.pages.len(), 1);
+    let page = &p.pages[0];
+    assert!(page.keys.iter().all(|k| k.action == Action::None && k.label.is_empty()), "{:?}", page.keys);
+    assert!(page.knobs.iter().all(|k| k.left == Action::None && k.right == Action::None && k.press == Action::None));
+    let mut beyond = Vec::new();
+    let mut p = p;
+    p.for_each_action_mut(&mut |a| {
+        if let Action::GotoPage { page } = a
+            && *page >= 1
+        {
+            beyond.push(*page);
+        }
+    });
+    assert!(beyond.is_empty(), "links to pages it does not have: {beyond:?}");
+}

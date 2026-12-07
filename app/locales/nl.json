@@ -1452,5 +1452,15 @@
  "The knobs have pages of their own, switched apart from the keys": "De draaiknoppen hebben eigen pagina's, los van de toetsen te wisselen",
  "Automatic: {p0}": "Automatisch: {p0}",
  "Use": "Overnemen",
- "Puts the automatic text in the field, to change it": "Zet de automatische tekst in het vak, om hem aan te passen"
+ "Puts the automatic text in the field, to change it": "Zet de automatische tekst in het vak, om hem aan te passen",
+ "Try: the app did not come to the front within 3 seconds, so nothing was pressed.": "Probeer: de app kwam niet binnen 3 seconden naar voren, dus er is niets ingedrukt.",
+ "Duplicate": "Dupliceren",
+ "Export…": "Exporteren…",
+ "New Empty Profile": "Nieuw leeg profiel",
+ "The only profile cannot be deleted": "Het enige profiel kan niet weg",
+ "⌘Z undoes it": "⌘Z maakt het ongedaan",
+ "New page after this one": "Nieuwe pagina hierna",
+ "A profile keeps at least one page": "Een profiel houdt minstens één pagina",
+ "New page in this workspace": "Nieuwe pagina in deze werkruimte",
+ "New knob page after this one": "Nieuwe draaiknoppagina hierna"
 }

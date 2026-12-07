@@ -27,6 +27,16 @@ of the code; most of it you would never see.
   before CTnext, not in CTnext's own window; a profile can be renamed from its
   right-click menu; the JSON reader is updated after a security advisory.
 - 0.46.2: Finder is in the list of apps (to open it, or to make a profile for it).
+- 0.46.3: when Try cannot bring the app to the front, the log says that nothing was
+  pressed (before, nothing seemed to happen).
+- 0.46.4: a profile's right-click menu can also duplicate, export and delete it, and
+  make a new empty profile.
+- 0.46.5: right-click menus for pages (new page after it, delete), workspace headings
+  (rename, new page in it) and the knob page chooser (rename, duplicate, new, delete).
+- 0.46.6: the edit panel no longer grows and shrinks when switching between Action,
+  Appearance and More (it is a little wider, and every tab fits it in each language).
+- 0.46.7: "Empty profile" makes a profile with one empty page (it was a copy of the
+  general profile, #6); the round and square buttons keep their standard work.
 
 ## 0.45 — December 2026
 

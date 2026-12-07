@@ -783,7 +783,10 @@ define_class!(
 );
 
 /// How wide the Inspector is, at the side of the main window (points).
-pub const WIDTH: f64 = 440.0;
+pub const WIDTH: f64 = 480.0;
+
+/// The width a tab has inside it (the margins of `pad_full` off).
+pub(super) const ROOM: f64 = WIDTH - 32.0;
 
 impl Target {
     fn new(mtm: MainThreadMarker, ivars: Ivars) -> Retained<Self> {

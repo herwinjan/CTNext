@@ -46,6 +46,25 @@ pub(super) fn apply_rename(profiles: &mut [Profile], shown: usize, profile: bool
     }
 }
 
+/// What a knob page's buttons and menu can ask for.
+#[derive(Clone, Copy, PartialEq)]
+enum KnobDo {
+    New,
+    Duplicate,
+    Rename,
+    Delete,
+}
+
+/// The profile shown after profile `removed` is deleted: the same one (a place up when
+/// it was below it), or None when it was the one deleted.
+pub(super) fn shown_after_removal(shown: usize, removed: usize) -> Option<usize> {
+    match shown.cmp(&removed) {
+        std::cmp::Ordering::Less => Some(shown),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(shown - 1),
+    }
+}
+
 impl CtnextApp {
     /// The window's title strip (the title bar and the toolbar are one, as in Finder):
     /// room for the window buttons, the name, the status; drag it to move the window.
@@ -175,6 +194,10 @@ impl CtnextApp {
         let mut rename_done = None;
         let mut profile_rows: Vec<(usize, Rect)> = Vec::new();
         let mut rename_cancel = false;
+        let mut new_profile = None;
+        let mut remove_profile: Option<usize> = None;
+        let mut export_profile = None;
+        let several = self.cfg.profiles.len() > 1;
         for i in 0..self.cfg.profiles.len() {
             let (name, app) = (self.cfg.profiles[i].name.clone(), self.cfg.profiles[i].app.clone());
             if let Some((true, j, text, was)) = &mut self.renaming
@@ -204,10 +227,36 @@ impl CtnextApp {
                 pick = Some(i);
             }
             // (a double-click is not something people find: the same as a menu item)
+            // (and what the + and − buttons do, for this profile)
             r.context_menu(|ui| {
                 if ui.button(t!("Rename")).clicked() {
                     self.renaming = Some((true, i, name.clone(), name.clone()));
                     self.rename_focus = true;
+                    ui.close();
+                }
+                if ui.button(t!("Duplicate")).clicked() {
+                    let mut p = self.cfg.profiles[i].clone();
+                    p.name = t!("{p0} (copy)", p0 = p.name);
+                    new_profile = Some(p);
+                    ui.close();
+                }
+                if ui.button(t!("Export…")).clicked() {
+                    export_profile = Some(i);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(t!("New Empty Profile")).clicked() {
+                    new_profile = Some(self.empty_profile());
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(several, egui::Button::new(t!("Delete")))
+                    .on_disabled_hover_text(t!("The only profile cannot be deleted"))
+                    .on_hover_text(t!("⌘Z undoes it"))
+                    .clicked()
+                {
+                    remove_profile = Some(i);
                     ui.close();
                 }
             });
@@ -223,15 +272,10 @@ impl CtnextApp {
             self.fresh = None;
             self.set_profile(i);
         }
-        let mut new_profile = None;
-        let mut remove_profile = false;
         ui.horizontal(|ui| {
             ui.menu_button(egui::RichText::new("+").size(16.0), |ui| {
                 if ui.button(t!("Empty profile")).clicked() {
-                    let mut p = Profile::general();
-                    p.name = t!("Profile {p0}", p0 = self.cfg.profiles.len() + 1);
-                    p.app = String::new();
-                    new_profile = Some(p);
+                    new_profile = Some(self.empty_profile());
                     ui.close();
                 }
                 if ui.button(t!("Copy of this profile")).clicked() {
@@ -256,7 +300,7 @@ impl CtnextApp {
                 .on_hover_text(t!("Delete this profile (⌘Z undoes it)"))
                 .clicked()
             {
-                remove_profile = true;
+                remove_profile = Some(self.profile);
             }
         });
         if let Some(mut p) = new_profile {
@@ -273,13 +317,29 @@ impl CtnextApp {
             self.set_profile(n);
             self.changed(now);
         }
-        if remove_profile {
-            self.cfg.profiles.remove(self.profile);
-            self.profile = 0;
-            self.page = 0;
+        // (never the only one: the console always needs a profile)
+        if let Some(i) = remove_profile.filter(|&i| i < self.cfg.profiles.len() && self.cfg.profiles.len() > 1) {
+            self.cfg.profiles.remove(i);
+            let shown = shown_after_removal(self.profile, i);
+            if shown != Some(self.profile) {
+                self.page = if shown.is_none() { 0 } else { self.page };
+                self.profile = shown.unwrap_or(0);
+            }
             self.changed(now);
         }
+        if let Some(i) = export_profile.filter(|&i| i < self.cfg.profiles.len()) {
+            // (export works on the profile shown: show that one first)
+            self.set_profile(i);
+            self.export_profile();
+        }
         (rename_done, rename_cancel)
+    }
+
+    /// A new profile with nothing on it, for all apps.
+    fn empty_profile(&self) -> Profile {
+        let mut p = Profile::empty();
+        p.name = t!("Profile {p0}", p0 = self.cfg.profiles.len() + 1);
+        p
     }
 
     /// What this profile is for (its app, its Lightroom link, its overview).
@@ -382,6 +442,11 @@ impl CtnextApp {
         let workspaces = self.prof().workspaces();
         let mut set_group: Option<(usize, String)> = None;
         let mut group_done: Option<(String, String)> = None;
+        // a new page after this one (in its workspace), or this one deleted
+        let mut new_after: Option<usize> = None;
+        let mut delete_page: Option<usize> = None;
+        let mut new_in_group: Option<String> = None;
+        let room = n_pages < crate::config::MAX_PAGES;
         egui::ScrollArea::vertical().id_salt("touch-pages").max_height(320.0).show(ui, |ui| {
             for i in 0..n_pages {
                 let p = &self.cfg.profiles[self.profile].pages[i];
@@ -389,7 +454,7 @@ impl CtnextApp {
                 let group = p.group.clone();
                 let starts = i == 0 || self.cfg.profiles[self.profile].pages[i - 1].group != group;
                 if !workspaces.is_empty() && starts {
-                    group_done = group_done.take().or_else(|| self.workspace_heading(ui, &group, i));
+                    group_done = group_done.take().or_else(|| self.workspace_heading(ui, &group, i, room, &mut new_in_group));
                 }
                 if let Some((false, j, text, was)) = &mut self.renaming
                     && *j == i
@@ -454,6 +519,24 @@ impl CtnextApp {
                         }
                         ui.label(egui::RichText::new(t!("Swiping and next/previous page stay within a workspace.")).small().color(Color32::GRAY));
                     });
+                    ui.separator();
+                    if ui
+                        .add_enabled(room, egui::Button::new(t!("New page after this one")))
+                        .on_disabled_hover_text(t!("At most {p0} pages", p0 = crate::config::MAX_PAGES))
+                        .clicked()
+                    {
+                        new_after = Some(i);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(n_pages > 1, egui::Button::new(t!("Delete")))
+                        .on_hover_text(t!("⌘Z undoes it"))
+                        .on_disabled_hover_text(t!("A profile keeps at least one page"))
+                        .clicked()
+                    {
+                        delete_page = Some(i);
+                        ui.close();
+                    }
                 });
             }
         });
@@ -487,9 +570,25 @@ impl CtnextApp {
             Some((i, false)) => self.paste_page(i, now),
             None => {}
         }
+        // a new page in a workspace goes after its last page (so swiping reaches it)
+        if let Some(g) = new_in_group {
+            new_after = self.prof().pages.iter().rposition(|p| p.group == g);
+        }
+        if let Some(i) = new_after.filter(|&i| room && i < n_pages) {
+            let mut p = Page::empty(&t!("Page {p0}", p0 = n_pages + 1), PALETTE[n_pages % PALETTE.len()]);
+            p.group = self.prof().pages[i].group.clone();
+            self.prof_mut().insert_page(i + 1, p);
+            self.set_page(i + 1);
+            self.changed(now);
+        }
+        if let Some(i) = delete_page.filter(|&i| i < n_pages && n_pages > 1) {
+            self.prof_mut().remove_page(i);
+            // (the page shown stays shown; deleted, the one before it)
+            self.page = shown_after_removal(self.page, i).unwrap_or(i.saturating_sub(1));
+            self.changed(now);
+        }
         ui.horizontal(|ui| {
             // (at most MAX_PAGES: a profile with more could be exported but not imported again)
-            let room = n_pages < crate::config::MAX_PAGES;
             if ui
                 .add_enabled(room, egui::Button::new(egui::RichText::new("+").size(16.0)))
                 .on_hover_text(t!("New page"))
@@ -547,7 +646,8 @@ impl CtnextApp {
 
     /// The heading above the pages of a workspace (the first page `at`); double-click it
     /// to give the workspace another name. Gives back (old, new) when that is done.
-    fn workspace_heading(&mut self, ui: &mut egui::Ui, group: &str, at: usize) -> Option<(String, String)> {
+    /// Its right-click menu renames it too, or asks for a new page in it (`new_in`).
+    fn workspace_heading(&mut self, ui: &mut egui::Ui, group: &str, at: usize, room: bool, new_in: &mut Option<String>) -> Option<(String, String)> {
         if let Some((old, text, i)) = &mut self.group_renaming
             && old == group
             && *i == at
@@ -571,6 +671,21 @@ impl CtnextApp {
                 self.group_renaming = Some((group.to_string(), group.to_string(), at));
                 self.rename_focus = true;
             }
+            r.context_menu(|ui| {
+                if ui.button(t!("Rename")).clicked() {
+                    self.group_renaming = Some((group.to_string(), group.to_string(), at));
+                    self.rename_focus = true;
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(room, egui::Button::new(t!("New page in this workspace")))
+                    .on_disabled_hover_text(t!("At most {p0} pages", p0 = crate::config::MAX_PAGES))
+                    .clicked()
+                {
+                    *new_in = Some(group.to_string());
+                    ui.close();
+                }
+            });
         }
         None
     }
@@ -609,14 +724,39 @@ impl CtnextApp {
         } else {
             let mut bank = self.knob_bank();
             let before = bank;
-            egui::ComboBox::from_id_salt("encoder-page-select").width(ui.available_width()).selected_text(&self.prof().knob_pages()[bank].name).show_ui(
-                ui,
-                |ui| {
+            let chooser = egui::ComboBox::from_id_salt("encoder-page-select")
+                .width(ui.available_width())
+                .selected_text(&self.prof().knob_pages()[bank].name)
+                .show_ui(ui, |ui| {
                     for (i, page) in self.prof().knob_pages().iter().enumerate() {
                         ui.selectable_value(&mut bank, i, &page.name);
                     }
-                },
-            );
+                });
+            // right-click on it: what the buttons below do, for the knob page shown
+            let mut asked = None;
+            let n = self.prof().knob_pages.len();
+            chooser.response.context_menu(|ui| {
+                let room = n < crate::config::MAX_PAGES;
+                let full = t!("At most {p0} knob pages", p0 = crate::config::MAX_PAGES);
+                for (what, label, on) in [
+                    (KnobDo::Rename, t!("Rename"), true),
+                    (KnobDo::Duplicate, t!("Duplicate"), room),
+                    (KnobDo::New, t!("New knob page after this one"), room),
+                    (KnobDo::Delete, t!("Delete"), n > 1),
+                ] {
+                    if what == KnobDo::Delete {
+                        ui.separator();
+                    }
+                    let why = if what == KnobDo::Delete { t!("A profile keeps at least one knob page") } else { full.as_str() };
+                    if ui.add_enabled(on, egui::Button::new(label)).on_disabled_hover_text(why).clicked() {
+                        asked = Some(what);
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(what) = asked {
+                self.knob_do(before, what, now);
+            }
             if bank != before {
                 self.knob_renaming = None;
                 self.run_action(Action::GotoKnobPage { page: bank }, now);
@@ -648,7 +788,7 @@ impl CtnextApp {
         // (at most MAX_PAGES: a profile with more could be exported but not imported again)
         let room = n < crate::config::MAX_PAGES;
         let full = t!("At most {p0} knob pages", p0 = crate::config::MAX_PAGES);
-        let mut made = None;
+        let mut asked = None;
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(room, egui::Button::new(egui::RichText::new("+").size(16.0)))
@@ -656,10 +796,7 @@ impl CtnextApp {
                 .on_disabled_hover_text(&full)
                 .clicked()
             {
-                let mut page = Page::empty(&t!("Knobs {p0}", p0 = n + 1), PALETTE[0]);
-                // (in the group of the knob page you are on, so swiping reaches it)
-                page.group = self.prof().knob_pages.get(bank).map(|p| p.group.clone()).unwrap_or_default();
-                made = self.prof_mut().insert_knob_page(bank + 1, page);
+                asked = Some(KnobDo::New);
             }
             if ui
                 .add_enabled(room, egui::Button::new(egui::RichText::new("⧉").size(15.0)))
@@ -667,12 +804,11 @@ impl CtnextApp {
                 .on_disabled_hover_text(&full)
                 .clicked()
             {
-                made = self.prof_mut().duplicate_knob_page(bank);
+                asked = Some(KnobDo::Duplicate);
             }
             // (in words: the window's font has no pencil sign)
             if ui.button(t!("Rename")).on_hover_text(t!("Rename this knob page")).clicked() {
-                self.knob_renaming = self.prof().knob_pages.get(bank).map(|p| p.name.clone());
-                self.rename_focus = true;
+                asked = Some(KnobDo::Rename);
             }
             if ui
                 .add_enabled(n > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
@@ -680,12 +816,41 @@ impl CtnextApp {
                 .on_disabled_hover_text(t!("A profile keeps at least one knob page"))
                 .clicked()
             {
-                self.prof_mut().remove_knob_page(bank);
-                self.knob_renaming = None;
-                self.changed(now);
-                self.run_action(Action::GotoKnobPage { page: bank.saturating_sub(1) }, now);
+                asked = Some(KnobDo::Delete);
             }
         });
+        if let Some(what) = asked {
+            self.knob_do(bank, what, now);
+        }
+    }
+
+    /// Does to knob page `bank` what its buttons or its menu asked.
+    fn knob_do(&mut self, bank: usize, what: KnobDo, now: f64) {
+        let n = self.prof().knob_pages.len();
+        let made = match what {
+            KnobDo::New => {
+                let mut page = Page::empty(&t!("Knobs {p0}", p0 = n + 1), PALETTE[0]);
+                // (in the group of the knob page you are on, so swiping reaches it)
+                page.group = self.prof().knob_pages.get(bank).map(|p| p.group.clone()).unwrap_or_default();
+                self.prof_mut().insert_knob_page(bank + 1, page)
+            }
+            KnobDo::Duplicate => self.prof_mut().duplicate_knob_page(bank),
+            KnobDo::Rename => {
+                self.knob_renaming = self.prof().knob_pages.get(bank).map(|p| p.name.clone());
+                self.rename_focus = true;
+                None
+            }
+            KnobDo::Delete => {
+                // (never the last one: remove_knob_page keeps it too)
+                if n > 1 {
+                    self.prof_mut().remove_knob_page(bank);
+                    self.knob_renaming = None;
+                    self.changed(now);
+                    self.run_action(Action::GotoKnobPage { page: bank.saturating_sub(1) }, now);
+                }
+                None
+            }
+        };
         if let Some(at) = made {
             self.knob_renaming = None;
             self.changed(now);
@@ -1119,6 +1284,15 @@ impl CtnextApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deleting another profile from its menu keeps the window on the profile shown,
+    /// also when that one moves up a place; only deleting the one shown leaves it.
+    #[test]
+    fn deleting_another_profile_keeps_the_one_shown() {
+        assert_eq!(shown_after_removal(2, 0), Some(1));
+        assert_eq!(shown_after_removal(0, 2), Some(0));
+        assert_eq!(shown_after_removal(1, 1), None);
+    }
 
     #[test]
     fn a_rename_lands_only_on_what_was_being_renamed() {

@@ -689,6 +689,23 @@ impl Profile {
         }
     }
 
+    /// A profile to start from nothing: one page whose keys and knobs do nothing. The
+    /// round and square buttons keep their standard work (the first round one goes to
+    /// the page, Home, Fn, keyboard mode), or the console could not be used with it.
+    pub fn empty() -> Profile {
+        let mut p = Profile::general();
+        let page = Page::empty(&t!("Page {p0}", p0 = 1), PALETTE[0]);
+        // (the round buttons of the general profile go to its three pages: gone here)
+        for (i, k) in p.round.iter_mut().enumerate() {
+            k.label = if i == 0 { page.name.clone() } else { String::new() };
+            k.action = if i == 0 { Action::GotoPage { page: 0 } } else { Action::None };
+        }
+        p.pages = vec![page];
+        p.app = String::new();
+        p.normalise();
+        p
+    }
+
     /// Once, for profiles made before keyboard mode: the keyboard button, Fn+Home and
     /// Fn+Enter as on the original console, and the old example keys on 1-8 cleared
     /// (1-3 keep choosing pages, named after them). Your own settings stay.

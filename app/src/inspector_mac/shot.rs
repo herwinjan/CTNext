@@ -65,6 +65,18 @@ pub fn inspector_shot(prefix: &str) {
     let mut w = Inspector::new(mtm, Arc::new(Mutex::new(Vec::new())), || {});
     w.refresh(Some(shown.clone()));
     w.window.setContentSize(NSSize::new(WIDTH, 760.0));
+    // Every tab fits the panel's width: one wider makes macOS widen the panel, and the
+    // panel is put back against the main window: it jumps between the tabs.
+    let mut wide: Vec<String> = Vec::new();
+    let fits = |w: &Inspector, what: &str, wide: &mut Vec<String>| {
+        for (tab, p) in w.target.ivars().pages.borrow().iter().enumerate() {
+            let need = p.fittingSize().width;
+            if need > ROOM + 0.5 {
+                wide.push(format!("{what} tab {tab}: {need} > {ROOM}"));
+            }
+        }
+    };
+    fits(&w, "touch key", &mut wide);
     w.window.orderFrontRegardless();
     match w.save_picture(&format!("{prefix}.png")) {
         Ok(()) => println!("{prefix}.png"),
@@ -114,6 +126,7 @@ pub fn inspector_shot(prefix: &str) {
         k.key = "demo-knob".into();
         k.hint = Some((String::new(), "● Shift+Z".into()));
         w.refresh(Some(k));
+        fits(&w, "knob", &mut wide);
         let path = format!("{prefix}-knob.png");
         if w.save_picture(&path).is_ok() {
             println!("{path}");
@@ -172,6 +185,7 @@ pub fn inspector_shot(prefix: &str) {
             w.target.ivars().tab.set(tab);
             k.key = format!("demo-{name}");
             w.refresh(Some(k.clone()));
+            fits(&w, name, &mut wide);
             let path = format!("{prefix}-{name}.png");
             if w.save_picture(&path).is_ok() {
                 println!("{path}");
@@ -186,6 +200,7 @@ pub fn inspector_shot(prefix: &str) {
         w.target.ivars().tab.set(1);
         k.key = "demo-wheel-colour".into();
         w.refresh(Some(k.clone()));
+        fits(&w, "colour wheel", &mut wide);
         let path = format!("{prefix}-wheel-colour.png");
         if w.save_picture(&path).is_ok() {
             println!("{path}");
@@ -251,6 +266,7 @@ pub fn inspector_shot(prefix: &str) {
         s2.act = Some(info);
         s2.key = format!("demo-{name}");
         w.refresh(Some(s2));
+        fits(&w, name, &mut wide);
         let path = format!("{prefix}-{name}.png");
         match w.save_picture(&path) {
             Ok(()) => println!("{path}"),
@@ -334,6 +350,10 @@ pub fn inspector_shot(prefix: &str) {
         if !open_before || !recording_before || open_after || recording_after {
             wrong.push("another control closes the sheet and stops recording");
         }
+    }
+    println!("tabs wider than the panel: {wide:?}");
+    if !wide.is_empty() {
+        wrong.push("every tab fits the panel's width");
     }
     if !wrong.is_empty() {
         eprintln!("SELF-CHECK FAILED: {}", wrong.join("; "));

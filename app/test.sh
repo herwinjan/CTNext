@@ -11,7 +11,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 # the edit window checks itself (what it does while you type or switch); it opens for a moment
 cargo build --locked
 shots=$(mktemp -d)
-target/debug/ctnext --inspector-shot "$shots/inspector" >/dev/null
+# (in each language: longer words must fit the panel too)
+for lang in en nl de; do CTNEXT_LANG=$lang target/debug/ctnext --inspector-shot "$shots/inspector-$lang" >/dev/null; done
 rm -rf "$shots"
 python3 -I check_licenses.py
 # known security problems in the libraries of Cargo.lock (needs the network for the list)
