@@ -281,6 +281,33 @@ pub struct Renderer {
     tiles: std::cell::Cell<bool>,
 }
 
+/// How bad a meter's value is (0 fine, 1 watch it, 2 bad): what the reading says, else
+/// by how full it is (`high_is_bad`) or how empty (a battery).
+fn severity_of(m: &crate::meters::Reading, high_is_bad: bool) -> u8 {
+    if let Some(s) = m.severity {
+        return s;
+    }
+    let level = if high_is_bad { m.fraction } else { 1.0 - m.fraction };
+    if level > 0.9 {
+        2
+    } else if level > 0.7 {
+        1
+    } else {
+        0
+    }
+}
+
+/// A meter's bar across a key at height `y`: green, orange or red by `severity`.
+fn meter_bar(c: &mut Canvas, y: f32, fraction: f32, severity: u8) {
+    let color = match severity {
+        0 => [70, 200, 110],
+        1 => [240, 160, 40],
+        _ => [235, 70, 60],
+    };
+    c.rounded_rect(10.0, y, 80.0, y + 7.0, 3.5, [60, 60, 66]);
+    c.rounded_rect(10.0, y, 10.0 + 70.0 * fraction.clamp(0.0, 1.0), y + 7.0, 3.5, color);
+}
+
 /// Two letters for a key without a picture: the first letters of the first two
 /// words ("Nieuw tabblad" → NT), else the first two of the word ("Spotlight" → SP).
 pub fn initials(label: &str) -> String {
@@ -1005,11 +1032,58 @@ impl Renderer {
 
     /// A touch key that shows the time ("time"), the date ("date"), the moon ("moon")
     /// or a small clock ("clock").
+    /// A stopwatch key: its time large, its name under it (or "stopwatch"); a dot while
+    /// it runs.
+    pub fn key_timer(&self, label: &str, time: &str, running: bool, color: [u8; 3]) -> Canvas {
+        let mut c = Canvas::new(90, 90, [0, 0, 0]);
+        c.rounded_rect(2.0, 2.0, 88.0, 88.0, 10.0, darken(color, 0.25));
+        let size = if time.len() > 5 { 20.0 } else { 28.0 };
+        self.text_in_box(&mut c, time, 3.0, 16.0, 84.0, 36.0, size, if running { [250, 250, 250] } else { [170, 170, 180] });
+        let name = if label.trim().is_empty() { t!("stopwatch") } else { label };
+        self.text_in_box(&mut c, name, 3.0, 58.0, 84.0, 20.0, 13.0, [180, 180, 190]);
+        if running {
+            c.disc(78.0, 12.0, 4.0, [80, 220, 120]);
+        }
+        c
+    }
+
     pub fn key_info(&self, what: &str, color: [u8; 3], t: &crate::util::clock::Local) -> Canvas {
         let mut c = Canvas::new(90, 90, [0, 0, 0]);
         c.rounded_rect(2.0, 2.0, 88.0, 88.0, 10.0, darken(color, 0.25));
         let white = [250, 250, 250];
         let grey = [180, 180, 190];
+        // the processor and the graphics chip together: two rows, each with its bar
+        if what == "cpu_gpu" {
+            for (row, (name, part)) in [(t!("CPU"), "cpu"), (t!("GPU"), "gpu")].into_iter().enumerate() {
+                let y = 8.0 + row as f32 * 40.0;
+                let m = crate::meters::reading(part);
+                let value = m.as_ref().map(|m| m.text.clone()).unwrap_or_else(|| "—".into());
+                self.text_in_box(&mut c, name, 6.0, y, 36.0, 20.0, 13.0, grey);
+                self.text_in_box(&mut c, &value, 40.0, y, 46.0, 20.0, 17.0, white);
+                meter_bar(&mut c, y + 24.0, m.as_ref().map_or(0.0, |m| m.fraction), m.as_ref().map(|m| severity_of(m, true)).unwrap_or(0));
+            }
+            return c;
+        }
+        if let Some((name, high_is_bad)) = match what {
+            "cpu" => Some((t!("processor"), true)),
+            "gpu" => Some((t!("graphics"), true)),
+            "memory" => Some((t!("memory"), true)),
+            "battery" => Some((t!("battery"), false)),
+            _ => None,
+        } {
+            self.text_in_box(&mut c, name, 4.0, 6.0, 82.0, 16.0, 13.0, grey);
+            let Some(m) = crate::meters::reading(what) else {
+                self.text_in_box(&mut c, t!("none"), 4.0, 30.0, 82.0, 30.0, 20.0, grey);
+                return c;
+            };
+            let (top, size) = if m.detail.is_empty() { (26.0, 26.0) } else { (21.0, 24.0) };
+            self.text_in_box(&mut c, &m.text, 4.0, top, 82.0, 30.0, size, white);
+            if !m.detail.is_empty() {
+                self.text_in_box(&mut c, &m.detail, 2.0, 51.0, 86.0, 15.0, 10.0, grey);
+            }
+            meter_bar(&mut c, 70.0, m.fraction, severity_of(&m, high_is_bad));
+            return c;
+        }
         match what {
             "seconds" => {
                 self.text_in_box(&mut c, &t.time_with_seconds(), 3.0, 16.0, 84.0, 36.0, 24.0, white);

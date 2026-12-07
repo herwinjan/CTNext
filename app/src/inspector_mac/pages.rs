@@ -651,10 +651,16 @@ impl Inspector {
             m.setAutoenablesItems(false);
         }
         for (i, (p, _)) in lines.iter().enumerate() {
-            if (*p == Pick::Header || (in_step && *p == Pick::Kind(19)))
-                && let Some(item) = menu.itemAtIndex(i as isize)
-            {
+            let Some(item) = menu.itemAtIndex(i as isize) else { continue };
+            if *p == Pick::Header || (in_step && *p == Pick::Kind(19)) {
                 item.setEnabled(false);
+            }
+            // (shows on a touch key's screen: nothing to see on a knob, a button or in a macro)
+            // (a knob shows the clock or a meter beside it, on the side screen)
+            let beside_knob = info.knob && !in_step && *p == Pick::Kind(Action::Info { what: String::new() }.kind_index());
+            if (info.not_a_key || in_step) && !beside_knob && matches!(p, Pick::Kind(k) if crate::config::TOUCH_KEY_ONLY.contains(k)) {
+                item.setEnabled(false);
+                item.setToolTip(Some(&ns(t!("Only on a touch key: it shows on the key's screen"))));
             }
         }
         menu
@@ -679,6 +685,8 @@ impl Inspector {
                 Some(t!("With dragging you move a healing spot, for example: turn the wheel and the mouse button stays held until you stop."))
             }
             Action::Info { .. } => Some(t!("The key keeps showing this up to date (touch keys only).")),
+            Action::PlaySound { .. } => Some(t!("A sound file (as .mp3, .m4a, .wav or .aiff). Pressed again while it plays, it stops.")),
+            Action::Timer => Some(t!("A tap starts or pauses it; holding the key a moment sets it back to zero (touch keys only).")),
             Action::Lightroom { parameter, .. } if parameter.starts_with("QuickDevelop~") => {
                 Some(t!("Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do."))
             }
@@ -737,6 +745,36 @@ impl Inspector {
             }
             Action::Text { text } => add!(t!("Text:"), self.text_field(text, Field::Text, w, "").v()),
             Action::OpenUrl { url } => add!(t!("Address:"), self.text_field(url, Field::Url, w, "https://…").v()),
+            Action::AudioOutput { device } => {
+                // "next" first, then the outputs there are now (and the chosen one, also when
+                // it is not connected now)
+                let mut values = vec![String::new()];
+                let mut labels = vec![t!("The next one (round)").to_string()];
+                for n in crate::audio_mac::output_names() {
+                    values.push(n.clone());
+                    labels.push(n);
+                }
+                if !values.contains(device) {
+                    values.push(device.clone());
+                    labels.push(t!("{p0} (not connected)", p0 = device));
+                }
+                let chosen = values.iter().position(|v| v == device);
+                add!(t!("Output:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Output, values), w));
+            }
+            Action::PlaySound { path } => {
+                let tgt: &AnyObject = &self.target;
+                // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+                let choose = unsafe { NSButton::buttonWithTitle_target_action(&ns(t!("Choose…")), Some(tgt), Some(sel!(changed:)), mtm) };
+                choose.setTag(self.target.slot(Slot::ChooseFile(self.path.get())));
+                add!(t!("Sound:"), hstack(mtm, &[self.text_field(path, Field::Path, 180.0, "~/…").v(), choose.v()]));
+            }
+            Action::OpenFile { path } => {
+                let tgt: &AnyObject = &self.target;
+                // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+                let choose = unsafe { NSButton::buttonWithTitle_target_action(&ns(t!("Choose…")), Some(tgt), Some(sel!(changed:)), mtm) };
+                choose.setTag(self.target.slot(Slot::ChooseFile(self.path.get())));
+                add!(t!("File:"), hstack(mtm, &[self.text_field(path, Field::Path, 180.0, "~/…").v(), choose.v()]));
+            }
             Action::Shell { command } => add!(t!("Command:"), self.text_field(command, Field::Command, w, "").v()),
             Action::OpenApp { name, front_only } => {
                 let names: Vec<String> = info.apps.iter().map(|(n, _)| n.clone()).collect();
@@ -791,12 +829,25 @@ impl Inspector {
                         (crate::config::SYSTEM.iter().map(|(v, l)| (v.to_string(), crate::i18n::tr(l).to_string())).collect(), ChooseField::System)
                     }
                     Action::HoldKey { .. } => (crate::actions::HOLD_KEYS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(), ChooseField::Hold),
-                    _ => (crate::config::INFO.iter().map(|(v, l)| (v.to_string(), crate::i18n::tr(l).to_string())).collect(), ChooseField::Info),
+                    // (processor and graphics together is the processor with its checkbox below)
+                    _ => (
+                        crate::config::INFO.iter().filter(|(v, _)| *v != "cpu_gpu").map(|(v, l)| (v.to_string(), crate::i18n::tr(l).to_string())).collect(),
+                        ChooseField::Info,
+                    ),
                 };
                 let values: Vec<String> = list.iter().map(|(v, _)| v.clone()).collect();
                 let labels: Vec<String> = list.iter().map(|(_, l)| l.clone()).collect();
-                let chosen = values.iter().position(|v| v == command);
+                let shown = if command == "cpu_gpu" { "cpu" } else { command.as_str() };
+                let chosen = values.iter().position(|v| v == shown);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(which, values), w));
+                if matches!(a, Action::Info { what } if what == "cpu" || what == "cpu_gpu") {
+                    let tgt: &AnyObject = &self.target;
+                    // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+                    let b = unsafe { NSButton::checkboxWithTitle_target_action(&ns(t!("Also the graphics load (GPU)")), Some(tgt), Some(sel!(changed:)), mtm) };
+                    b.setTag(self.field(Field::WithGpu));
+                    b.setState(if command == "cpu_gpu" { 1 } else { 0 });
+                    rows.push(vec![empty(mtm), b.v()]);
+                }
             }
             Action::Click { button, with } => {
                 let values: Vec<String> = crate::config::CLICKS.iter().map(|(v, _)| v.to_string()).collect();

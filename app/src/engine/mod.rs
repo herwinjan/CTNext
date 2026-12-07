@@ -32,6 +32,9 @@ pub struct Live {
     /// Keys with two states that are in their second now: (profile, page, key). Kept
     /// while CTnext runs (not saved: a restart starts every key in its first state).
     pub toggled: BTreeSet<(usize, usize, usize)>,
+    /// The stopwatches of keys with a Timer action: (profile, page, key). Kept while
+    /// CTnext runs, as `toggled`.
+    pub timers: HashMap<(usize, usize, usize), Stopwatch>,
     /// The Mac is locked or asleep: the console is dark (see `sleep_mac`).
     pub asleep: bool,
     /// Where each profile was when it was left (by name): key page, knob page, wheel
@@ -275,6 +278,34 @@ fn clipboard_label(name: &str, peek: &crate::pasteboard_mac::Peek) -> String {
 
 /// The text under a knob's name on the side screen: your own, else (with the hints on)
 /// what CTnext says it does. Your own shows also with the hints off: you typed it.
+/// What an info knob shows (one of its three actions is "Info on the key"), if it is one.
+fn knob_info(k: &KnobBinding) -> Option<&str> {
+    [&k.press, &k.left, &k.right].into_iter().find_map(|a| if let Action::Info { what } = a { Some(what.as_str()) } else { None })
+}
+
+/// An info knob's value in its corner of the side screen: two short lines at most.
+fn info_line(what: &str) -> String {
+    let short = |m: Option<crate::meters::Reading>| m.map(|m| m.text).unwrap_or_else(|| "—".into());
+    match what {
+        "cpu_gpu" => format!("CPU {}\nGPU {}", short(crate::meters::reading("cpu")), short(crate::meters::reading("gpu"))),
+        w if crate::config::is_meter(w) => match crate::meters::reading(w) {
+            Some(m) if m.detail.is_empty() => m.text,
+            Some(m) => format!("{}\n{}", m.text, m.detail),
+            None => t!("none").into(),
+        },
+        _ => {
+            let t = crate::util::clock::Local::now();
+            match what {
+                "seconds" => t.time_with_seconds(),
+                "date" => t.date_short(),
+                "week" => format!("{} {}", t!("week"), t.iso_week()),
+                "moon" => crate::util::clock::moon_next_lines(&t).0,
+                _ => t.time(),
+            }
+        }
+    }
+}
+
 fn knob_text(k: &KnobBinding, show_hints: bool) -> String {
     match k.hint.trim() {
         "" if show_hints => knob_hint(k),
@@ -362,6 +393,52 @@ fn face_color(own: [u8; 3], face: &crate::plugins::Face, cover: bool) -> [u8; 3]
     }
     let color = face.tone.map_or(own, crate::plugins::Tone::color);
     if face.on == Some(false) && !cover { render::darken(color, 0.4) } else { color }
+}
+
+/// A key's stopwatch: the time gathered before, and since when it runs (None: paused).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stopwatch {
+    pub banked: Duration,
+    pub since: Option<Instant>,
+}
+
+/// Holding a stopwatch key at least this long sets it back to zero (a tap: start or pause).
+pub const TIMER_RESET_HOLD: Duration = Duration::from_millis(700);
+
+impl Stopwatch {
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.banked + self.since.map(|s| now.saturating_duration_since(s)).unwrap_or_default()
+    }
+
+    /// A press of `held` long: a tap starts or pauses it, a hold sets it back to zero
+    /// (and stopped).
+    pub fn press(&mut self, held: Duration, now: Instant) {
+        if held >= TIMER_RESET_HOLD {
+            *self = Stopwatch::default();
+        } else if self.since.is_some() {
+            *self = Stopwatch { banked: self.elapsed(now), since: None };
+        } else {
+            self.since = Some(now);
+        }
+    }
+
+    /// "4:07", "1:02:03" (over an hour), "0:00" at rest.
+    pub fn text(&self, now: Instant) -> String {
+        let s = self.elapsed(now).as_secs();
+        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+        if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+    }
+}
+
+/// The profile to go to when the app of profile `shown` no longer runs: the first one
+/// for all apps. None: stay (a profile for all apps, its app still running, or no
+/// profile for all apps to go to).
+pub(crate) fn after_closed_app(profiles: &[Profile], shown: usize, running: impl Fn(&str) -> bool) -> Option<usize> {
+    let app = profiles.get(shown)?.app.trim();
+    if app.is_empty() || running(app) {
+        return None;
+    }
+    profiles.iter().position(|p| p.app.trim().is_empty()).filter(|&t| t != shown)
 }
 
 impl Live {
@@ -493,6 +570,7 @@ impl Live {
             show_hints: false,
             letter_tiles: false,
             toggled: BTreeSet::new(),
+            timers: HashMap::new(),
             asleep: false,
             left_at: HashMap::new(),
         }
@@ -667,16 +745,23 @@ impl Live {
     /// Picks the profile that belongs to the app in front.
     pub fn follow_front(&mut self, front: &actions::FrontApp) -> bool {
         let n = front.name.to_lowercase();
-        if !self.follow || n.contains("ctnext") || n.contains("paneel") {
+        if !self.follow {
             return false;
         }
-        // a helper popping up for a moment keeps the profile as it is
+        // CTnext itself, or a helper popping up for a moment, keeps the profile as it
+        // is; unless its app was closed (quitting Safari brings back the window behind
+        // it, often CTnext's): then the profile for all apps
         let path = front.path.to_lowercase();
-        if self.ignored_apps.iter().any(|a| {
-            let a = a.trim().to_lowercase();
-            !a.is_empty() && (n == a || path.ends_with(&format!("/{a}.app")))
-        }) {
-            return false;
+        if n.contains("ctnext")
+            || n.contains("paneel")
+            || self.ignored_apps.iter().any(|a| {
+                let a = a.trim().to_lowercase();
+                !a.is_empty() && (n == a || path.ends_with(&format!("/{a}.app")))
+            })
+        {
+            let Some(t) = after_closed_app(&self.profiles, self.profile, actions::app_is_running) else { return false };
+            self.why = t!("{app} was closed", app = crate::catalog::app_display(&self.prof().app));
+            return self.set_profile(t);
         }
         let own = self.profiles.iter().position(|p| actions::app_matches(&p.app, front));
         let target = own.or_else(|| self.profiles.iter().position(|p| p.app.trim().is_empty()));
@@ -805,6 +890,27 @@ impl Live {
         if let Action::Info { what } = &k.action {
             return r.key_info(what, k.color, &crate::util::clock::Local::now());
         }
+        // a sound output key: lit while its output is the one in use (the others dimmed);
+        // "the next one" says which one is in use now
+        if let Action::AudioOutput { device } = &k.action {
+            let now = crate::audio_mac::current_output();
+            r.set_tiles(false);
+            if device.is_empty() {
+                let label = if k.label.is_empty() { k.action.describe() } else { k.label.clone() };
+                let label = match now {
+                    Some(n) => format!("{label}\n{n}"),
+                    None => label,
+                };
+                return r.key_styled(&label, color, pressed, &k.icon, k.icon_tint, &look);
+            }
+            look.on = Some(now.as_deref() == Some(device.as_str()));
+            let label = if k.label.is_empty() { k.action.describe() } else { k.label.clone() };
+            return r.key_styled(&label, color, pressed, &k.icon, k.icon_tint, &look);
+        }
+        if k.action == Action::Timer {
+            let w = self.timers.get(&(self.profile, self.page, i)).copied().unwrap_or_default();
+            return r.key_timer(&k.label, &w.text(Instant::now()), w.since.is_some(), k.color);
+        }
         if k.action == Action::Clipboard {
             r.set_tiles(false);
             return r.key_styled(&clipboard_label(&k.label, &crate::pasteboard_mac::peek()), color, pressed, &k.icon, k.icon_tint, &look);
@@ -854,6 +960,11 @@ impl Live {
         k
     }
 
+    /// A press of `held` long on stopwatch key `i` of this page.
+    pub fn press_timer(&mut self, i: usize, held: Duration, now: Instant) {
+        self.timers.entry((self.profile, self.page, i)).or_default().press(held, now);
+    }
+
     /// A press on touch key `i`: what it does now. A key with two states does what the
     /// state shown does and switches to the other.
     pub fn press_key(&mut self, i: usize) -> Action {
@@ -878,10 +989,30 @@ impl Live {
         // (a clipboard key: looked at each second; only a change is sent to the console)
         // (what each key shows now: a key with two states may be in its second)
         let shown: Vec<Action> = (0..self.cur_page().keys.len()).map(|i| self.key_shown(i).action).collect();
-        if shown.iter().any(|a| matches!(a, Action::Info { what } if what == "seconds") || *a == Action::Clipboard) {
+        let timing = (0..shown.len()).any(|i| shown[i] == Action::Timer && self.timers.get(&(self.profile, self.page, i)).is_some_and(|w| w.since.is_some()));
+        if timing || shown.iter().any(|a| matches!(a, Action::Info { what } if what == "seconds") || *a == Action::Clipboard) {
             return Some(Duration::from_secs(1));
         }
-        let keys = shown.iter().any(|a| matches!(a, Action::Info { .. }));
+        // (and the knobs that show the clock or a meter of the Mac beside them)
+        let infos: Vec<&str> = shown
+            .iter()
+            .filter_map(|a| if let Action::Info { what } = a { Some(what.as_str()) } else { None })
+            .chain(self.knob_page().knobs.iter().filter_map(knob_info))
+            .collect();
+        if infos.contains(&"seconds") {
+            return Some(Duration::from_secs(1));
+        }
+        // (a sound output key: its light follows the output in use, also when it is
+        // changed elsewhere, in Sound settings say)
+        if shown.iter().any(|a| matches!(a, Action::AudioOutput { .. })) {
+            return Some(Duration::from_secs(2));
+        }
+        // (the Mac's meters: looked at every two seconds; the battery is read less often)
+        if infos.iter().any(|w| crate::config::is_meter(w)) {
+            return Some(Duration::from_secs(2));
+        }
+        let keys = !infos.is_empty();
+        // (a paused stopwatch shows a time that does not change: no tick needed)
         (keys || wheel == Some(WheelLayout::Info)).then(|| Duration::from_secs(60))
     }
 
@@ -949,9 +1080,18 @@ impl Live {
         (0..12).filter(|&i| keys.iter().any(|&k| k < 12 && owners[k] == owners[i])).collect()
     }
 
+    /// The side screens with a knob that shows the clock or a meter (left, right).
+    pub fn info_strips(&self) -> [bool; 2] {
+        let k = &self.knob_page().knobs;
+        let any = |r: std::ops::Range<usize>| r.into_iter().any(|i| k.get(i).is_some_and(|k| knob_info(k).is_some()));
+        [any(0..3), any(3..6)]
+    }
+
     /// Indices of the keys on this page that show the time or the clipboard.
     pub fn info_keys(&self) -> Vec<usize> {
-        (0..self.cur_page().keys.len()).filter(|&i| self.key_shown(i).action.shows_live()).collect()
+        (0..self.cur_page().keys.len())
+            .filter(|&i| self.key_shown(i).action.shows_live() || matches!(self.key_shown(i).action, Action::AudioOutput { .. }))
+            .collect()
     }
 
     /// Where ghost touches came lately (a quirk of the console's wheel screen: always
@@ -986,6 +1126,10 @@ impl Live {
         let hints: [String; 3] = std::array::from_fn(|i| {
             // a plug-in's value (the volume, say) comes before the hint
             let face = crate::plugins::face(&format!("n{}", base + i)).filter(|f| !f.text.is_empty() || f.problem.is_some());
+            // an info knob: its value (the clock, a meter of the Mac) in place of the hint
+            if let Some(what) = knob_info(&k[base + i]) {
+                return info_line(what);
+            }
             match face {
                 Some(f) if f.problem.is_some() => render::PROBLEM.to_string(),
                 Some(f) => f.text,

@@ -242,6 +242,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
             let l = live.lk();
             fx.wheel = l.cur_wheel_page().is_some_and(|w| matches!(w.layout, crate::config::WheelLayout::Clock | crate::config::WheelLayout::Info));
             fx.keys.extend(l.info_keys());
+            fx.strips = l.info_strips();
         }
         {
             let mut l = live.lk();

@@ -261,6 +261,7 @@ fn symbol(id: &str) -> &'static str {
         "home-assistant" => "house",
         "music-assistant" => "music.note",
         "ai-agents" => "sparkles",
+        "obs" => "record.circle",
         _ => "puzzlepiece.extension",
     }
 }

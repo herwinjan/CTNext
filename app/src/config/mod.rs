@@ -13,6 +13,20 @@ pub use store::*;
 #[cfg(test)]
 mod tests;
 
+/// The last part of a path ("Windows 11.vmwarevm"), for a short description.
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path.trim_end_matches('/')).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
+}
+
+/// An info key that is a meter of the Mac (not the clock, date or moon).
+pub fn is_meter(what: &str) -> bool {
+    matches!(what, "cpu" | "cpu_gpu" | "gpu" | "memory" | "battery")
+}
+
+/// The kinds of action that only work on a touch key: they show something on its screen
+/// (the clock and meters, the clipboard, the stopwatch). Elsewhere they are greyed out.
+pub const TOUCH_KEY_ONLY: [usize; 3] = [26, 36, 39];
+
 /// (for a flag that is left out of the settings file while off)
 fn is_false(b: &bool) -> bool {
     !*b
@@ -156,6 +170,24 @@ pub enum Action {
         #[serde(default)]
         with: String,
     },
+    /// Opens a file or folder as a double-click in Finder would (a document in its app,
+    /// a virtual machine in VMware Fusion, a folder in Finder). "~/" is the home folder.
+    OpenFile {
+        path: String,
+    },
+    /// Plays sound through output `device` (its name, as Sound settings shows it) from
+    /// now on; empty: the next output (round).
+    AudioOutput {
+        device: String,
+    },
+    /// Plays a sound file ("~/" is the home folder); pressed again while it plays, it
+    /// stops.
+    PlaySound {
+        path: String,
+    },
+    /// A stopwatch on a touch key: a tap starts or pauses it, holding the key a moment
+    /// sets it back to zero. Its time is not saved (a restart starts at zero).
+    Timer,
     /// A key that shows the start of what is on the Mac's clipboard, and pastes it (⌘V)
     /// when pressed. What an app marks as secret (a password) is not shown.
     Clipboard,
@@ -201,8 +233,20 @@ pub const MEDIA: [(&str, &str); 5] =
     [("playpause", "Play/pause"), ("pause", "Pause everything"), ("play", "Play"), ("next", "Next track"), ("previous", "Previous track")];
 
 /// What an info key can show.
-pub const INFO: &[(&str, &str)] =
-    &[("time", "time"), ("seconds", "time with seconds"), ("date", "date"), ("week", "week number"), ("moon", "moon phase"), ("clock", "clock")];
+pub const INFO: &[(&str, &str)] = &[
+    ("time", "time"),
+    ("seconds", "time with seconds"),
+    ("date", "date"),
+    ("week", "week number"),
+    ("moon", "moon phase"),
+    ("clock", "clock"),
+    ("cpu", "the Mac's processor load"),
+    // (the processor with the graphics chip under it: "Also the graphics load" on "cpu")
+    ("cpu_gpu", "the Mac's processor and graphics load"),
+    ("gpu", "the Mac's graphics load"),
+    ("memory", "the Mac's memory in use"),
+    ("battery", "the Mac's battery"),
+];
 
 /// Where item `i` of a list ends up when the item at `from` moves to `to`.
 pub fn moved_index(i: usize, from: usize, to: usize) -> usize {
@@ -325,7 +369,15 @@ impl Action {
     /// Starts a program, app, script or link: such actions from someone else's
     /// settings only come in after the person saw them and said yes.
     pub fn starts_programs(&self) -> bool {
-        matches!(self, Action::Shell { .. } | Action::RaycastScript { .. } | Action::OpenUrl { .. } | Action::Raycast { .. } | Action::OpenApp { .. })
+        matches!(
+            self,
+            Action::Shell { .. }
+                | Action::RaycastScript { .. }
+                | Action::OpenUrl { .. }
+                | Action::Raycast { .. }
+                | Action::OpenApp { .. }
+                | Action::OpenFile { .. }
+        )
     }
 
     /// A key press that types a character: one key (a letter, a digit, a sign), with
@@ -371,6 +423,7 @@ impl Action {
                 )
             }
             Action::OpenUrl { url } => t!("Link: {url}", url = url),
+            Action::OpenFile { path } => t!("Open file: {p0}", p0 = path),
             Action::OpenApp { name, .. } => t!("Open app: {name}", name = name),
             Action::Text { text } => t!("Type: {text}", text = format!("{text:?}")),
             // the plug-in, the action and every value it gets (a service's JSON too)
@@ -442,7 +495,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 38] = [
+    pub const KINDS: [&'static str; 42] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -469,7 +522,7 @@ impl Action {
         "Go to wheel page",
         "Hold key (Alt, Cmd…)",
         "Move / drag the mouse",
-        "Show clock, date or moon",
+        "Info on the key (clock, date, meters…)",
         "Keyboard mode",
         "Go to main profile",
         "Volume to a fixed level",
@@ -481,6 +534,10 @@ impl Action {
         "DaVinci Resolve control",
         "Clipboard: show and paste",
         "Mouse click",
+        "Open file or folder",
+        "Stopwatch",
+        "Sound output",
+        "Play a sound",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -523,6 +580,10 @@ impl Action {
             Action::Resolve { .. } => 35,
             Action::Clipboard => 36,
             Action::Click { .. } => 37,
+            Action::OpenFile { .. } => 38,
+            Action::Timer => 39,
+            Action::AudioOutput { .. } => 40,
+            Action::PlaySound { .. } => 41,
         }
     }
 
@@ -565,6 +626,10 @@ impl Action {
             35 => Action::Resolve { control: "contrast".into(), step: 1 },
             36 => Action::Clipboard,
             37 => Action::Click { button: "left".into(), with: String::new() },
+            38 => Action::OpenFile { path: String::new() },
+            39 => Action::Timer,
+            40 => Action::AudioOutput { device: String::new() },
+            41 => Action::PlaySound { path: String::new() },
             _ => Action::None,
         }
     }
@@ -572,7 +637,7 @@ impl Action {
     /// A key that keeps its picture up to date by itself (time, date, clipboard): never
     /// part of a block, drawn anew on the clock's tick.
     pub fn shows_live(&self) -> bool {
-        matches!(self, Action::Info { .. } | Action::Clipboard)
+        matches!(self, Action::Info { .. } | Action::Clipboard | Action::Timer)
     }
 
     pub fn describe(&self) -> String {
@@ -607,6 +672,7 @@ impl Action {
             Action::Text { text } => t!("Type \"{text}\"", text = text),
             Action::OpenApp { name, .. } => t!("Open {p0}", p0 = crate::catalog::app_display(name)),
             Action::OpenUrl { url } => t!("Open {url}", url = url),
+            Action::OpenFile { path } => t!("Open {p0}", p0 = file_name(path)),
             Action::Shell { command } => format!("$ {command}"),
             Action::Volume { step } => t!("Volume {step}", step = format!("{step:+}")),
             Action::Mute => "Sound on/off".into(),
@@ -660,6 +726,10 @@ impl Action {
             Action::GotoProfile { name } => t!("Profile {name}", name = name),
             Action::Back => t!("Back").into(),
             Action::Clipboard => t!("Clipboard").into(),
+            Action::Timer => t!("Stopwatch").into(),
+            Action::AudioOutput { device } if device.is_empty() => t!("Next sound output").into(),
+            Action::AudioOutput { device } => t!("Sound to {p0}", p0 = device),
+            Action::PlaySound { path } => t!("Play {p0}", p0 = file_name(path)),
             Action::Click { button, with } => {
                 let b = CLICKS.iter().find(|(v, _)| v == button).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| button.clone());
                 let w = crate::actions::HOLD_KEYS.iter().find(|(v, _)| v == with).map(|(_, n)| n.to_string());

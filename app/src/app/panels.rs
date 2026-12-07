@@ -46,6 +46,35 @@ pub(super) fn apply_rename(profiles: &mut [Profile], shown: usize, profile: bool
     }
 }
 
+/// A plug-in as `needs_attention` looks at it.
+pub(super) struct PluginState {
+    pub id: String,
+    pub name: String,
+    pub allowed: bool,
+    pub changed: bool,
+    pub problem: Option<String>,
+}
+
+/// The plug-ins the profiles use (`used`) that cannot do their work now, with why: one
+/// that stopped with a problem, one whose files changed (to be allowed again), one that
+/// is switched off. A plug-in no profile uses never asks for attention.
+pub(super) fn needs_attention(plugins: &[PluginState], used: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
+    plugins
+        .iter()
+        .filter(|p| used.contains(&p.id))
+        .filter_map(|p| {
+            let why = if p.changed {
+                t!("its files changed: allow it again").to_string()
+            } else if !p.allowed {
+                t!("it is switched off").to_string()
+            } else {
+                p.problem.clone()?
+            };
+            Some((p.name.clone(), why))
+        })
+        .collect()
+}
+
 /// What a knob page's buttons and menu can ask for.
 #[derive(Clone, Copy, PartialEq)]
 enum KnobDo {
@@ -96,6 +125,31 @@ impl CtnextApp {
                 ui.label(egui::RichText::new(text).color(Color32::from_gray(200)));
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 4.5, dot);
+                // a plug-in the profiles use that can't do its work now: said here, with the way to it
+                if now - self.plugin_attention.0 >= 1.0 {
+                    let used: std::collections::BTreeSet<String> = self.cfg.profiles.iter().flat_map(|p| p.plugins_used()).collect();
+                    let infos: Vec<PluginState> = crate::plugins::list()
+                        .iter()
+                        .map(|i| PluginState {
+                            id: i.manifest.id.clone(),
+                            name: i.manifest.tr(&i.manifest.name).to_string(),
+                            allowed: i.allowed,
+                            changed: i.changed,
+                            problem: i.problem.clone(),
+                        })
+                        .collect();
+                    self.plugin_attention = (now, needs_attention(&infos, &used));
+                }
+                if let Some((name, _)) = self.plugin_attention.1.first() {
+                    ui.add_space(12.0);
+                    let n = self.plugin_attention.1.len();
+                    let text =
+                        if n == 1 { t!("⚠ {p0} needs attention…", p0 = name) } else { t!("⚠ {p0} plug-ins need attention…", p0 = n.to_string()) };
+                    let tip = self.plugin_attention.1.iter().map(|(n, w)| format!("{n}: {w}")).collect::<Vec<_>>().join("\n");
+                    if ui.small_button(egui::RichText::new(text).color(Color32::from_rgb(240, 170, 60))).on_hover_text(tip).clicked() {
+                        self.plugins.open = true;
+                    }
+                }
                 // a newer CTnext is out: said here, with the way to it
                 if let Some(v) = self.newer_version() {
                     ui.add_space(12.0);
@@ -1287,6 +1341,29 @@ mod tests {
 
     /// Deleting another profile from its menu keeps the window on the profile shown,
     /// also when that one moves up a place; only deleting the one shown leaves it.
+    /// Only a plug-in a profile uses asks for attention, and only when it can't work now
+    /// (a problem, files changed, switched off); a working one, or one nobody uses, not.
+    #[test]
+    fn a_used_plugin_that_cannot_work_asks_for_attention() {
+        let p = |id: &str, allowed: bool, changed: bool, problem: Option<&str>| PluginState {
+            id: id.into(),
+            name: id.to_uppercase(),
+            allowed,
+            changed,
+            problem: problem.map(String::from),
+        };
+        let plugins = [
+            p("works", true, false, None),
+            p("broken", true, false, Some("it stopped taking messages")),
+            p("updated", false, true, None),
+            p("off", false, false, None),
+            p("unused", true, false, Some("no answer")),
+        ];
+        let used: std::collections::BTreeSet<String> = ["works", "broken", "updated", "off"].map(String::from).into();
+        let names: Vec<String> = needs_attention(&plugins, &used).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["BROKEN", "UPDATED", "OFF"]);
+    }
+
     #[test]
     fn deleting_another_profile_keeps_the_one_shown() {
         assert_eq!(shown_after_removal(2, 0), Some(1));

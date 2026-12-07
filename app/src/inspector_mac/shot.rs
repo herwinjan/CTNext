@@ -247,6 +247,7 @@ pub fn inspector_shot(prefix: &str) {
     let samples = [
         ("shortcut", Action::Shortcut { keys: "cmd+v".into() }),
         ("page", Action::GotoPage { page: 1 }),
+        ("open-file", Action::OpenFile { path: "~/Virtual Machines.localized/Windows 11.vmwarevm".into() }),
         ("macro", mac),
         ("final-cut", final_cut("highlights_saturation", 1)),
         ("final-cut-add", final_cut("add_wheels", 0)),

@@ -2,6 +2,47 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.47 — December 2026
+
+- New actions: a stopwatch on a touch key; switching the sound output (the key of the
+  output in use is lit) and playing a sound file; opening a file or folder (a document,
+  a folder, a virtual machine), picked with Choose…; "Open app" can only bring a running
+  app to the front, without a new window.
+- Meters of the Mac on a touch key or beside a knob: processor and graphics (GPU) load,
+  memory with its pressure, the battery (charging or not, plugged in or not).
+- A plug-in for OBS Studio: record, stream, scenes, mute an audio source, virtual
+  camera, replay buffer; the keys show what is going on.
+- The console after sleep (#8): the log says when the Mac slept, woke, was locked or
+  unlocked; while the console is dark CTnext checks every few seconds whether macOS still
+  has a reason for it, and lights it again when not (it never keeps the Mac awake).
+- A plug-in the profiles use that cannot work now is shown at the top of the window.
+- A Control-click opens the menus as a right-click does; actions that only show on a
+  touch key's screen are greyed out elsewhere; after quitting the app of the profile
+  shown, the console goes back to the profile for all apps.
+- The steps are in the lines 0.46.9 to 0.46.20 below.
+- 0.46.9: a Control-click opens the menus in CTnext's window, as a right-click does.
+- 0.46.10: a new action, "Open file or folder": opens it as a double-click in Finder
+  does (a document, a folder, a virtual machine in VMware Fusion); Choose… picks it.
+- 0.46.11: when the app of the profile shown is quit and CTnext's own window comes to
+  the front, the console goes back to the profile for all apps (it stayed).
+- 0.46.12: a new action, "Stopwatch": a touch key with a running time; tap to start or
+  pause, hold to set it back to zero.
+- 0.46.13: a touch key can show the Mac's processor load, memory in use or battery, with
+  a bar (in "Info on the key").
+- 0.46.14: new actions "Sound output" (switch to an output, or the next one) and "Play a
+  sound" (a sound file; pressed again, it stops).
+- 0.46.15: a plug-in that the profiles use but that cannot work now (stopped, changed,
+  switched off) is shown at the top of the window, with the way to the plug-ins.
+- 0.46.16: a new plug-in for OBS Studio (through its built-in WebSocket server): record,
+  stream, scenes, mute an audio source, virtual camera, save the replay buffer; the keys
+  show what is going on.
+- 0.46.17: Try starts or pauses a stopwatch key; actions that only show on a touch key's
+  screen are greyed out for knobs, buttons, the wheel and macro steps.
+- 0.46.19: meters say more (battery charging or not and plugged in or not, memory
+  pressure), a graphics (GPU) meter, processor and GPU on one key, and the clock and
+  meters can show beside a knob.
+- 0.46.20: a sound output key is lit while its output is in use (the others dimmed).
+
 ## 0.46 — December 2026
 
 A bug-fix version: nothing new to learn, CTnext is sturdier. Found in an outside review

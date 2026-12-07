@@ -1037,3 +1037,14 @@ fn an_empty_profile_has_nothing_on_its_keys_and_no_link_to_a_missing_page() {
     });
     assert!(beyond.is_empty(), "links to pages it does not have: {beyond:?}");
 }
+
+/// The actions greyed out off a touch key are exactly those that show on a key's own
+/// screen (a renumbering of the kinds would grey out the wrong ones).
+#[test]
+fn the_touch_key_only_actions_are_the_ones_that_show_on_the_key() {
+    for k in crate::config::TOUCH_KEY_ONLY {
+        assert!(Action::from_kind(k).shows_live(), "{}", Action::KINDS[k]);
+    }
+    let live = (0..Action::KINDS.len()).filter(|&k| Action::from_kind(k).shows_live()).count();
+    assert_eq!(live, crate::config::TOUCH_KEY_ONLY.len());
+}

@@ -3,13 +3,15 @@
 A plug-in adds actions to CTnext: for a device in your home, a program, a web service.
 In CTnext you choose **Plug-in** as the action of a key, button or knob, and then the plug-in's action.
 
-Three come with CTnext and are good examples:
+These come with CTnext and are good examples:
 - `bang-olufsen/`: B&O devices in the home network (found with Bonjour, no login).
 - `home-assistant/`: one or more Home Assistant servers, with an access token (connections).
 - `music-assistant/`: one or more Music Assistant servers; covers as pictures over a block of keys.
 - `ai-agents/`: a signal when an AI coding agent (Claude Code, Codex) is done or waits for you. It uses
   no network: the agents leave their signals as small files in its data folder. It shows the two
   permissions `buzz` and `background`.
+- `obs/`: one or more OBS Studio's, through its WebSocket server (obs-websocket 5) with a password;
+  recording, streaming and scenes on keys.
 
 `../plugin-kit/` has the parts they share: talking with CTnext, a small HTTP client, Bonjour, and making
 pictures (JPEG or PNG) into what CTnext takes.

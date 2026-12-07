@@ -433,7 +433,7 @@ fn pictures_only_on_its_own_keys() {
 
 #[test]
 fn the_built_in_plugins_are_valid() {
-    for dir in ["plugins/bang-olufsen", "plugins/home-assistant", "plugins/music-assistant", "plugins/ai-agents"] {
+    for dir in ["plugins/bang-olufsen", "plugins/home-assistant", "plugins/music-assistant", "plugins/ai-agents", "plugins/obs"] {
         let m = Manifest::read(Path::new(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
         // the one that only reads its own folder needs no network
         assert_eq!(m.network(), dir != "plugins/ai-agents");

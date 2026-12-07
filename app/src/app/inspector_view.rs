@@ -177,6 +177,13 @@ impl CtnextApp {
     /// in front before CTnext, the same way (see `try_in`).
     fn try_action(&mut self, a: Action, now: f64) {
         self.log(t!("Test: {p0}", p0 = a.describe()));
+        // a stopwatch is the key's own: Try taps it (start or pause), as on the console
+        if a == Action::Timer
+            && let Some(Control::Key(i)) = self.selected
+        {
+            self.engine.live.lk().press_timer(i as usize, std::time::Duration::ZERO, std::time::Instant::now());
+            return self.engine.send(EngineIn::Redraw);
+        }
         let Some(app) = crate::actions::try_in(&a, self.other_app.as_ref()) else { return self.run_action(a, now) };
         if !crate::actions::bring_to_front(&app) {
             return self.log(t!("Try needs that app to be running: open it first."));
@@ -452,6 +459,8 @@ impl CtnextApp {
             lightroom: Vec::new(),
             rc_scripts: self.catalog.rc_scripts.iter().map(|c| (c.path.clone(), c.title.clone(), format!("{} · {}", c.title, c.package))).collect(),
             quick: super::editors::QUICK_KEYS.iter().map(|(l, k)| (crate::i18n::tr(l).to_string(), k.to_string())).collect(),
+            not_a_key: !matches!(self.selected, Some(Control::Key(_))),
+            knob: matches!(self.selected, Some(Control::Knob(_))),
         };
         info.lists = crate::inspector_mac::lists_state(&info);
         info

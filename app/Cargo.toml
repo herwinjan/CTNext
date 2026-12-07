@@ -1,11 +1,11 @@
 [package]
 name = "ctnext"
-version = "0.46.8"
+version = "0.47.0"
 edition = "2024"
 license = "MIT"
 
 [workspace]
-members = [".", "plugins/bang-olufsen", "plugins/home-assistant", "plugins/music-assistant", "plugins/ai-agents", "plugin-kit"]
+members = [".", "plugins/bang-olufsen", "plugins/home-assistant", "plugins/music-assistant", "plugins/ai-agents", "plugins/obs", "plugin-kit"]
 
 [lints]
 workspace = true
@@ -26,6 +26,8 @@ unreachable = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
+# the Mac's processor and memory for the meter keys (only the "system" part)
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 base64 = "0.23.1"
 # the HTTPS of macOS itself, as the plug-ins use it (for the look for a new version)
 ctnext-plugin-kit = { path = "plugin-kit" }
@@ -50,6 +52,6 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 core-graphics = { version = "0.25.0", features = ["highsierra"] }
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSAppearance", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton", "NSButtonCell", "NSCell", "NSActionCell", "NSTextField", "NSTextFieldCell", "NSSlider", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSGridView", "NSStackView", "NSTabView", "NSTabViewItem", "NSTabViewController", "NSViewController", "NSImage", "NSDockTile", "NSFont", "NSColor", "NSLayoutAnchor", "NSLayoutConstraint", "NSUserInterfaceLayout", "NSText", "NSToolbar", "NSGraphics", "NSBitmapImageRep", "NSImageRep", "NSGraphicsContext", "NSAlert", "NSPanel", "NSEvent", "NSSegmentedControl", "NSColorWell", "NSImageView", "NSColorSpace", "NSSecureTextField", "NSComboBox", "NSSearchField", "NSScrollView", "NSClipView", "NSTextView", "NSBox", "NSPasteboard", "block2", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSAppearance", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSWindow", "NSView", "NSControl", "NSButton", "NSButtonCell", "NSCell", "NSActionCell", "NSTextField", "NSTextFieldCell", "NSSlider", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSGridView", "NSStackView", "NSTabView", "NSTabViewItem", "NSTabViewController", "NSViewController", "NSImage", "NSDockTile", "NSFont", "NSColor", "NSLayoutAnchor", "NSLayoutConstraint", "NSUserInterfaceLayout", "NSText", "NSToolbar", "NSGraphics", "NSBitmapImageRep", "NSImageRep", "NSGraphicsContext", "NSAlert", "NSPanel", "NSEvent", "NSSegmentedControl", "NSColorWell", "NSImageView", "NSColorSpace", "NSSecureTextField", "NSComboBox", "NSSearchField", "NSScrollView", "NSClipView", "NSTextView", "NSBox", "NSPasteboard", "NSOpenPanel", "NSSavePanel", "block2", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", features = ["NSURL", "NSProcessInfo", "NSString", "NSObject", "NSArray", "NSGeometry", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSDistributedNotificationCenter", "NSBundle", "NSRange", "block2", "objc2-core-foundation"] }
 winit = "0.30"

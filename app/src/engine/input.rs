@@ -278,9 +278,15 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
                 live.used(Control::Key(k as u8));
                 fx.keys.insert(k);
                 let a = live.press_key(k);
-                live.log_tap(k, &a, live.touch_began.get(&id).map(|b| now.saturating_duration_since(*b)), id, now);
+                let held = live.touch_began.get(&id).map(|b| now.saturating_duration_since(*b));
+                live.log_tap(k, &a, held, id, now);
                 fx.buzz |= a != Action::None;
-                apply(live, a, fx);
+                if a == Action::Timer {
+                    // (the stopwatch of this key: a tap or a hold, see `Stopwatch::press`)
+                    live.press_timer(k, held.unwrap_or_default(), now);
+                } else {
+                    apply(live, a, fx);
+                }
             }
         }
         live.touch_began.remove(&id);

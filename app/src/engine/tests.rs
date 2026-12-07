@@ -1410,3 +1410,70 @@ fn a_plugin_that_only_writes_lines_cannot_grow_the_log_without_end() {
     assert!(l.logs.len() < 1000, "{}", l.logs.len());
     assert_eq!(l.logs.last().map(String::as_str), Some("line 99999"));
 }
+
+/// Safari quit, CTnext (or a helper) comes to the front: the console leaves the Safari
+/// profile for the one for all apps. While Safari runs, or on a profile for all apps,
+/// it stays where it is.
+#[test]
+fn closing_the_app_of_the_profile_goes_back_to_the_one_for_all_apps() {
+    let mut general = Profile::general();
+    general.name = "General".into();
+    let mut safari = Profile::general();
+    safari.name = "Safari".into();
+    safari.app = "Safari".into();
+    let profiles = [safari, general];
+    assert_eq!(after_closed_app(&profiles, 0, |_| false), Some(1), "Safari closed");
+    assert_eq!(after_closed_app(&profiles, 0, |_| true), None, "Safari still runs");
+    assert_eq!(after_closed_app(&profiles, 1, |_| false), None, "already the one for all apps");
+    assert_eq!(after_closed_app(&profiles[..1], 0, |_| false), None, "nowhere to go");
+}
+
+/// A stopwatch key: a tap starts it, the next tap pauses it with the time kept, a tap
+/// after that goes on from there, and holding the key sets it back to zero.
+#[test]
+fn a_stopwatch_starts_pauses_goes_on_and_is_reset_by_a_hold() {
+    let t0 = Instant::now();
+    let tap = Duration::from_millis(100);
+    let mut w = Stopwatch::default();
+    assert_eq!(w.text(t0), "0:00");
+    w.press(tap, t0);
+    assert_eq!(w.text(t0 + Duration::from_secs(65)), "1:05", "running");
+    w.press(tap, t0 + Duration::from_secs(65));
+    assert_eq!(w.text(t0 + Duration::from_secs(500)), "1:05", "paused: the time stays");
+    w.press(tap, t0 + Duration::from_secs(500));
+    assert_eq!(w.text(t0 + Duration::from_secs(500 + 3600)), "1:01:05", "on from where it was");
+    w.press(TIMER_RESET_HOLD, t0 + Duration::from_secs(5000));
+    assert_eq!(w, Stopwatch::default(), "a hold: zero, stopped");
+}
+
+/// A knob that shows a meter of the Mac beside it: its side screen is drawn again on
+/// the meters' tick (every two seconds), the other side screen not.
+#[test]
+fn a_meter_beside_a_knob_redraws_its_side_screen_on_the_meters_tick() {
+    let mut p = crate::config::Profile::general();
+    for page in &mut p.pages {
+        for k in &mut page.keys {
+            k.action = Action::None;
+        }
+    }
+    p.pages[0].knobs[4].press = Action::Info { what: "memory".into() };
+    let l = Live::new(vec![p], 8, false, false);
+    assert_eq!(l.info_strips(), [false, true]);
+    assert_eq!(l.clock_tick(), Some(Duration::from_secs(2)));
+}
+
+/// A page with sound output keys is looked at every two seconds, so their light follows
+/// the output in use (also when it is switched in Sound settings).
+#[test]
+fn sound_output_keys_follow_the_output_in_use() {
+    let mut p = crate::config::Profile::general();
+    for page in &mut p.pages {
+        for k in &mut page.keys {
+            k.action = Action::None;
+        }
+    }
+    p.pages[0].keys[3].action = Action::AudioOutput { device: "AirPods".into() };
+    let l = Live::new(vec![p], 8, false, false);
+    assert_eq!(l.clock_tick(), Some(Duration::from_secs(2)));
+    assert!(l.info_keys().contains(&3));
+}

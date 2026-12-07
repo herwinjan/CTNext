@@ -17,6 +17,9 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::OpenApp { name, front_only } if *front_only && bring_forward(name) => Ok(()),
         Action::OpenApp { name, .. } => spawn(open_app_cmd(name)),
         Action::OpenUrl { url } => spawn(open_cmd(url)),
+        Action::OpenFile { path } => spawn(open_cmd(&file_path(path)?)),
+        Action::AudioOutput { device } => crate::audio_mac::switch_output(device).map(|_| ()),
+        Action::PlaySound { path } => play_sound(path),
         Action::Shell { command } => {
             #[cfg(test)]
             if shell_seen::took(command) {
@@ -344,6 +347,48 @@ fn spawn_counted(mut c: Command, started: &'static std::sync::atomic::AtomicUsiz
         started.fetch_sub(1, Ordering::SeqCst);
     }
     Ok(waiter.ok())
+}
+
+/// The sounds playing now, by the path of their file: pressed again, one stops.
+static SOUNDS: std::sync::Mutex<Vec<(String, std::process::Child)>> = std::sync::Mutex::new(Vec::new());
+/// At most so many sounds at once (a key pressed fast many times).
+const MAX_SOUNDS: usize = 8;
+
+/// Plays a sound file with `afplay` (part of macOS); stops it when it is playing still.
+fn play_sound(path: &str) -> Result<(), String> {
+    let full = file_path(path)?;
+    let mut sounds = SOUNDS.lock().unwrap_or_else(|e| e.into_inner());
+    // the ones that ended are let go of (their process is waited for)
+    sounds.retain_mut(|(_, c)| matches!(c.try_wait(), Ok(None)));
+    if let Some(i) = sounds.iter().position(|(p, _)| *p == full) {
+        let (_, mut child) = sounds.remove(i);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    }
+    if sounds.len() >= MAX_SOUNDS {
+        return Err(t!("{p0} sounds are playing already", p0 = MAX_SOUNDS.to_string()));
+    }
+    let child = Command::new("afplay").arg(&full).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    sounds.push((full, child));
+    Ok(())
+}
+
+/// The file an "Open file or folder" action means: "~/" is the home folder; none, or one
+/// that is not there, says so (`open` would only write it in the log).
+pub fn file_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(t!("No file or folder chosen").into());
+    }
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().map(|h| h.join(rest).to_string_lossy().to_string()).unwrap_or_else(|| path.to_string()),
+        None => path.to_string(),
+    };
+    if !std::path::Path::new(&full).exists() {
+        return Err(t!("Not found: {p0}", p0 = full));
+    }
+    Ok(full)
 }
 
 fn open_cmd(target: &str) -> Command {
@@ -1508,6 +1553,18 @@ pub fn app_in_front(prefix: &str) -> bool {
     })
 }
 
+/// Whether an app a profile is for (its setting, see `app_matches`) runs now.
+pub fn app_is_running(app: &str) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications().iter().any(|a| {
+            let path = a.bundleURL().and_then(|u| u.path()).map(|p| p.to_string()).unwrap_or_default();
+            let name = a.localizedName().map(|n| n.to_string()).unwrap_or_default();
+            let bundle = a.bundleIdentifier().map(|b| b.to_string()).unwrap_or_default();
+            app_matches(app, &FrontApp { name, path, bundle })
+        })
+    })
+}
+
 /// Whether a running app is the one an "Open app" action names: by its path when the
 /// action has one, else by its name ("Finder", "Finder.app"), in any case.
 pub fn is_named_app(wanted: &str, path: &str, name: &str) -> bool {
@@ -1644,6 +1701,21 @@ pub(crate) mod shell_seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Open file or folder" opens what is there, and says so when nothing is chosen or
+    /// the file is gone (`open` would only write that in the log).
+    #[test]
+    fn the_file_to_open_is_found_or_said_missing() {
+        let dir = std::env::temp_dir().join(format!("ctnext-open-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Windows 11.vmwarevm");
+        std::fs::create_dir_all(&file).unwrap();
+        let full = file.to_string_lossy().to_string();
+        assert_eq!(file_path(&full).as_deref(), Ok(full.as_str()));
+        assert!(file_path("  ").is_err());
+        assert!(file_path(&format!("{full}-gone")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// "Only bring it to the front" finds the running app the action names: by its path,
     /// or by its name as macOS or the Applications folder gives it, and no other app.

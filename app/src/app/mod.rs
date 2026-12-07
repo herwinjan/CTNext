@@ -187,6 +187,11 @@ pub struct CtnextApp {
     agent_backup_at: Option<f64>,
     /// When the owner last refused what an agent wanted to set (see `agents::may_ask`).
     agent_refused_at: Option<f64>,
+    /// A Control-click is going on: its release is a right-click's too (see `ctrl_click_menus`).
+    ctrl_click: bool,
+    /// The plug-ins the profiles use that need the owner (name, why), and when that was
+    /// last looked at (see `panels::needs_attention`).
+    plugin_attention: (f64, Vec<(String, String)>),
 }
 
 /// CTnext's fixed name for macOS (set in `bundle.sh`).
@@ -430,8 +435,28 @@ impl CtnextApp {
             actions::watch_front_app(move || r());
             // the Mac locked or asleep: the console goes dark with it
             let stx = engine.tx.clone();
-            crate::sleep_mac::watch(move |dark| {
+            let slive = engine.live.clone();
+            crate::sleep_mac::watch(move |dark, what| {
+                // (each step in the log: when the console stays dark, it says why)
+                let state = if dark { t!("console dark") } else { t!("console on") };
+                slive.lk().add_log(t!("Mac: {p0} ({p1})", p0 = crate::i18n::tr(what), p1 = state));
                 let _ = stx.send(EngineIn::Asleep(dark));
+            });
+            // a missed "unlocked" or "woke" kept the console dark: looked at every 3 s while
+            // it is dark (one quick question to macOS; while the Mac sleeps nothing runs)
+            let rtx = engine.tx.clone();
+            let rlive = engine.live.clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    if let Some((dropped, light)) = crate::sleep_mac::recheck() {
+                        let dropped = dropped.into_iter().map(crate::i18n::tr).collect::<Vec<_>>().join(", ");
+                        rlive.lk().add_log(t!("The console was dark for a reason macOS no longer has ({p0}): put right", p0 = dropped));
+                        if light {
+                            let _ = rtx.send(EngineIn::Asleep(false));
+                        }
+                    }
+                }
             });
             std::thread::spawn(move || {
                 loop {
@@ -531,6 +556,8 @@ impl CtnextApp {
             agents_failed: false,
             agent_backup_at: None,
             agent_refused_at: None,
+            ctrl_click: false,
+            plugin_attention: (f64::NEG_INFINITY, Vec::new()),
         };
         app.log(t!("CTnext started"));
         if app.screenshot.is_none() {
@@ -1037,9 +1064,13 @@ impl CtnextApp {
         if let Some((wall0, now0)) = self.clock_check {
             let slept = wall.duration_since(wall0).map(|d| d.as_secs_f64()).unwrap_or(0.0) - (now - now0);
             if slept > 10.0 {
-                // a closed Mac wakes every few minutes all night: only in the log with "Advanced view"
+                // a closed Mac wakes every few minutes all night: in the window only with
+                // "Advanced view", in the log file always
+                let line = t!("The Mac slept {p0} s; reconnecting the console", p0 = format!("{:.0}", slept));
                 if self.cfg.advanced {
-                    self.log(t!("The Mac slept {p0} s; reconnecting the console", p0 = format!("{:.0}", slept)));
+                    self.log(line);
+                } else {
+                    crate::util::logfile::write(&line);
                 }
                 self.drop_device();
                 self.conn = Conn::Offline(t!("Reconnecting after sleep").into());
@@ -1490,7 +1521,32 @@ fn mac_look(ctx: &egui::Context) {
     ctx.set_style_of(egui::Theme::Dark, style);
 }
 
+/// Turns a Control-click (Control alone, as macOS has it) into a right-click: the press,
+/// and its release also when Control was let go first. `held`: one is going on.
+fn ctrl_click_menus(events: &mut [egui::Event], held: &mut bool) {
+    for e in events.iter_mut() {
+        if let egui::Event::PointerButton { button, pressed, modifiers, .. } = e
+            && *button == egui::PointerButton::Primary
+        {
+            if *pressed {
+                *held = modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt && !modifiers.shift;
+            }
+            if *held {
+                *button = egui::PointerButton::Secondary;
+                if !*pressed {
+                    *held = false;
+                }
+            }
+        }
+    }
+}
+
 impl eframe::App for CtnextApp {
+    /// On a Mac a Control-click is a right-click: the window's menus open with it too.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        ctrl_click_menus(&mut raw_input.events, &mut self.ctrl_click);
+    }
+
     /// Quitting another way than through CTnext's own Quit (the Dock's menu, logging out,
     /// shutting down): what waits to be saved is saved, nothing stays held for the Mac
     /// and the plug-ins and the console are let go of, as `quit_now` does.
@@ -1838,6 +1894,27 @@ fn restore_main_alpha() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Control-click opens the menus as a right-click does (a Mac without a right
+    /// button): press and release both, also when Control is let go before the button;
+    /// a plain click and ⌘-click stay clicks.
+    #[test]
+    fn a_control_click_is_a_right_click() {
+        let at = egui::pos2(10.0, 10.0);
+        let ev = |pressed: bool, modifiers: egui::Modifiers| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
+        let buttons = |events: &[egui::Event]| -> Vec<egui::PointerButton> {
+            events.iter().filter_map(|e| if let egui::Event::PointerButton { button, .. } = e { Some(*button) } else { None }).collect()
+        };
+        let mut held = false;
+        let mut ctrl_click = [ev(true, egui::Modifiers::CTRL), ev(false, egui::Modifiers::NONE)];
+        ctrl_click_menus(&mut ctrl_click, &mut held);
+        assert_eq!(buttons(&ctrl_click), [egui::PointerButton::Secondary; 2]);
+        for m in [egui::Modifiers::NONE, egui::Modifiers::MAC_CMD | egui::Modifiers::CTRL] {
+            let mut click = [ev(true, m), ev(false, m)];
+            ctrl_click_menus(&mut click, &mut held);
+            assert_eq!(buttons(&click), [egui::PointerButton::Primary; 2], "{m:?}");
+        }
+    }
 
     #[test]
     fn a_failed_save_keeps_being_tried_after_any_save_path() {

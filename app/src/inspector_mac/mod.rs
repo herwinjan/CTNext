@@ -164,6 +164,11 @@ pub struct ActionInfo {
     pub rc_scripts: Vec<(String, String, String)>,
     /// Shortcuts used everywhere: (name, keys).
     pub quick: Vec<(String, String)>,
+    /// Not a touch key (a knob, a button, the wheel): actions that show something on a
+    /// key's screen are greyed out (see `config::TOUCH_KEY_ONLY`).
+    pub not_a_key: bool,
+    /// A knob: "Info on the key" shows beside it, on the side screen.
+    pub knob: bool,
     /// Before an action's settings: its area or slider, with its name (which → item,
     /// heading, name).
     pub names: BTreeMap<usize, (usize, String, String)>,
@@ -250,6 +255,8 @@ enum Slot {
     Field(Loc, Field),
     /// Record a shortcut.
     Record(Loc),
+    /// "Choose…" for the file or folder of an "Open file or folder" action.
+    ChooseFile(Loc),
     /// Add, move or remove a step of an action's macro.
     Step(usize, StepOp),
     /// An area's or slider's name (which item).
@@ -372,6 +379,8 @@ pub enum Field {
     Keys,
     Text,
     Url,
+    /// The file or folder of "Open file or folder".
+    Path,
     Command,
     /// An app: the paths in the list's order.
     App(Vec<String>),
@@ -384,6 +393,8 @@ pub enum Field {
     Drag,
     /// "Open app": only bring it to the front.
     FrontOnly,
+    /// The processor meter: the graphics load too.
+    WithGpu,
     /// A shortcut used everywhere, picked from a list: the keys.
     QuickKeys(Vec<String>),
     /// Lightroom: the slider or command (values in the list's order).
@@ -406,6 +417,8 @@ pub enum IntField {
 
 #[derive(Clone, Copy, Debug)]
 pub enum ChooseField {
+    /// A sound output (its name; empty: the next one).
+    Output,
     Page,
     KnobPage,
     WheelPage,
@@ -462,6 +475,15 @@ fn plugin_lists_state(info: &ActionInfo, a: &Action) -> String {
 
 /// The action with one setting changed (`text`: what a field says; `index`: what a list
 /// has chosen, -1 for none).
+/// A path with the home folder as "~/" (so a profile works for someone else too).
+fn home_short(path: &str) -> String {
+    let Some(home) = dirs::home_dir().map(|h| h.to_string_lossy().to_string()) else { return path.to_string() };
+    match path.strip_prefix(&home) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
 fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> Option<Action> {
     let mut a = a.clone();
     let int = || text.trim().parse::<i64>().ok();
@@ -471,6 +493,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         (Field::Text, Action::Text { text: t }) => *t = text.to_string(),
         (Field::Text, Action::FinalCutApply { name, .. }) => *name = text.trim().chars().take(crate::finalcut::MAX_NAME).collect(),
         (Field::Url, Action::OpenUrl { url }) => *url = text.trim().to_string(),
+        (Field::Path, Action::OpenFile { path } | Action::PlaySound { path }) => *path = text.trim().to_string(),
         (Field::Command, Action::Shell { command }) => *command = text.to_string(),
         (Field::App(paths), Action::OpenApp { name, .. }) => *name = pick(paths).unwrap_or_else(|| text.trim().to_string()),
         (Field::Int(IntField::Ms), Action::Wait { ms }) => *ms = crate::config::wait_ms(text)?,
@@ -497,6 +520,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
                 (ChooseField::System, Action::System { function }) => *function = v,
                 (ChooseField::Hold, Action::HoldKey { key }) => *key = v,
                 (ChooseField::Info, Action::Info { what }) => *what = v,
+                (ChooseField::Output, Action::AudioOutput { device }) => *device = v,
                 (ChooseField::Click, Action::Click { button, .. }) => *button = v,
                 (ChooseField::ClickWith, Action::Click { with, .. }) => *with = v,
                 (ChooseField::FinalCut, Action::FinalCut { control, .. }) => *control = v,
@@ -539,6 +563,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         }
         (Field::Drag, Action::Mouse { drag, .. }) => *drag = on,
         (Field::FrontOnly, Action::OpenApp { front_only, .. }) => *front_only = on,
+        (Field::WithGpu, Action::Info { what }) => *what = if on { "cpu_gpu" } else { "cpu" }.into(),
         (Field::QuickKeys(keys), Action::Shortcut { keys: k }) => *k = pick(keys)?,
         (Field::LrParam(values), Action::Lightroom { parameter, direction }) => {
             *parameter = pick(values)?;
@@ -595,6 +620,9 @@ define_class!(
     impl Target {
         #[unsafe(method(changed:))]
         fn changed(&self, sender: &NSControl) {
+            // (the file panel opens after the slots are let go: the window may be built
+            // anew while it is open)
+            let mut choose: Option<Loc> = None;
             let edit = {
                 let slots = self.ivars().slots.borrow();
                 let index = || crate::controls_mac::chosen(sender);
@@ -646,6 +674,10 @@ define_class!(
                         self.record(sender, *loc);
                         None
                     }
+                    Some(Slot::ChooseFile(loc)) => {
+                        choose = Some(*loc);
+                        None
+                    }
                     Some(Slot::Search(loc, f, labels)) => {
                         self.open_search(sender, *loc, f.clone(), labels.clone());
                         None
@@ -688,6 +720,7 @@ define_class!(
                     None => None,
                 }
             };
+            let edit = edit.or_else(|| choose.and_then(|loc| self.choose_file(loc)));
             if let Some(e) = edit {
                 // a symbol picked: its sheet closes
                 if let Edit::Action(which, a) = &e {
@@ -821,6 +854,25 @@ impl Target {
     }
 
     /// Records a shortcut: the next key pressed (with Cmd, Shift…) becomes it; Esc stops.
+    /// The file or folder picked in macOS's open panel, as the action's new path (the
+    /// home folder as "~/"); None when cancelled.
+    fn choose_file(&self, (which, path): Loc) -> Option<Edit> {
+        let mtm = MainThreadMarker::from(self);
+        let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
+        panel.setCanChooseFiles(true);
+        panel.setCanChooseDirectories(true);
+        panel.setAllowsMultipleSelection(false);
+        // (a package, such as a virtual machine or an app, is one thing to pick)
+        panel.setTreatsFilePackagesAsDirectories(false);
+        if panel.runModal() != objc2_app_kit::NSModalResponseOK {
+            return None;
+        }
+        let chosen = panel.URL()?.path()?.to_string();
+        let text = home_short(&chosen);
+        let top = self.ivars().action.borrow().get(&which).cloned().unwrap_or_default();
+        step_of(&top, path).and_then(|a| changed_action(a, &Field::Path, &text, 0, false)).map(|n| Edit::Action(which, with_step(&top, path, n)))
+    }
+
     fn record(&self, sender: &NSControl, (which, path): Loc) {
         // a second click: stop
         if let Some((monitor, b)) = self.ivars().recording.borrow_mut().take() {

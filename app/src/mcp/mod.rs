@@ -627,6 +627,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         | Action::KeyboardMode
         | Action::MainProfile
         | Action::Back
+        | Action::Timer
         | Action::Clipboard => {}
         Action::Lightroom { parameter, direction } => {
             let slider = crate::lightroom::PARAMETERS.iter().any(|(p, _)| p == parameter);
@@ -665,6 +666,17 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             }
         }
         Action::Shell { command } => text(command, "command")?,
+        Action::AudioOutput { device } => {
+            if !device.is_empty() {
+                text(device, "sound output")?;
+            }
+        }
+        Action::PlaySound { path } | Action::OpenFile { path } => {
+            text(path, "path")?;
+            if !(path.starts_with('/') || path.starts_with("~/")) {
+                return Err("A path starts with / or ~/ (the home folder).".into());
+            }
+        }
         Action::Volume { step: s } => step(*s, 100, "step")?,
         Action::Brightness { step: s } => step(*s, 10, "step")?,
         Action::Scroll { dx, dy } | Action::Mouse { dx, dy, .. } => {

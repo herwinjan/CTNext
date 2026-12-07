@@ -2,6 +2,7 @@
 mod i18n;
 mod actions;
 mod app;
+mod audio_mac;
 mod captureone;
 mod catalog;
 mod config;
@@ -21,6 +22,7 @@ mod lrc_layout;
 mod macros;
 mod mcp;
 mod menubar;
+mod meters;
 mod original_import;
 mod pasteboard_mac;
 mod plugins;
@@ -131,6 +133,25 @@ fn main() -> eframe::Result<()> {
         keyboard_mac::refresh(0.0);
         let named = args.iter().position(|a| a == "--keyboard-check").and_then(|p| args.get(p + 1));
         print!("{}", actions::keyboard_check(named.map(String::as_str)));
+        return Ok(());
+    }
+    // `ctnext --audio-check`: the Mac's sound outputs and the one used (only read), and
+    // what the meter keys would show now.
+    if args.iter().any(|a| a == "--audio-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        for n in audio_mac::output_names() {
+            println!("output: {n}");
+        }
+        for what in ["cpu", "gpu", "memory", "battery"] {
+            println!("{what}: {:?}", meters::reading(what));
+        }
+        return Ok(());
+    }
+    // `ctnext --sleep-check`: whether the Mac is locked and its screens asleep, as macOS
+    // says it now (only read)
+    if args.iter().any(|a| a == "--sleep-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        print!("{}", sleep_mac::check());
         return Ok(());
     }
     // `ctnext --update-check`: asks GitHub once for the newest version and says what

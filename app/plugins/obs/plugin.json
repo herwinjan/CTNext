@@ -1,0 +1,197 @@
+{
+  "id": "obs",
+  "name": "OBS Studio",
+  "version": "1.0.0",
+  "author": "CTnext",
+  "description": "Starts and stops recording, streaming and the virtual camera, switches scenes and mutes audio inputs in OBS Studio. The keys show what is running and for how long. Needs OBS 28 or later with its WebSocket server on (Tools → WebSocket Server Settings).",
+  "program": "obs",
+  "protocol": 1,
+  "permissions": [
+    "network"
+  ],
+  "connections": {
+    "name": "OBS",
+    "fields": [
+      {
+        "id": "address",
+        "name": "Address (ws://localhost:4455)",
+        "type": "text",
+        "default": "ws://localhost:4455"
+      },
+      {
+        "id": "password",
+        "name": "Server password (empty when OBS asks for none)",
+        "type": "secret"
+      }
+    ]
+  },
+  "page_settings": [
+    {
+      "id": "connection",
+      "name": "OBS",
+      "choices": "@connections"
+    }
+  ],
+  "actions": [
+    {
+      "id": "record",
+      "name": "Recording",
+      "shows": true,
+      "description": "Starts, stops or pauses recording. The key shows whether OBS records, and for how long.",
+      "params": [
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            { "value": "toggle", "label": "Start/stop" },
+            { "value": "start", "label": "Start" },
+            { "value": "stop", "label": "Stop" },
+            { "value": "pause", "label": "Pause/resume" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stream",
+      "name": "Streaming",
+      "shows": true,
+      "description": "Starts or stops streaming. The key shows whether OBS is live, and for how long.",
+      "params": [
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            { "value": "toggle", "label": "Start/stop" },
+            { "value": "start", "label": "Start" },
+            { "value": "stop", "label": "Stop" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scene",
+      "name": "Switch scene",
+      "shows": true,
+      "description": "Makes a scene the one on air. The key lights up while it is.",
+      "params": [
+        {
+          "id": "scene",
+          "name": "Scene",
+          "type": "choice",
+          "choices": "scenes"
+        }
+      ]
+    },
+    {
+      "id": "mute",
+      "name": "Mute an audio input",
+      "shows": true,
+      "description": "Mutes or unmutes a microphone or other sound source. The key lights up while it can be heard.",
+      "params": [
+        {
+          "id": "input",
+          "name": "Audio input",
+          "type": "choice",
+          "choices": "inputs"
+        },
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            { "value": "toggle", "label": "Mute/unmute" },
+            { "value": "mute", "label": "Mute" },
+            { "value": "unmute", "label": "Unmute" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "virtualcam",
+      "name": "Virtual camera",
+      "shows": true,
+      "description": "Starts or stops OBS's virtual camera, for video calls. The key shows whether it is on.",
+      "params": [
+        {
+          "id": "mode",
+          "name": "What",
+          "type": "choice",
+          "default": "toggle",
+          "options": [
+            { "value": "toggle", "label": "Start/stop" },
+            { "value": "start", "label": "Start" },
+            { "value": "stop", "label": "Stop" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "name": "Save replay",
+      "description": "Saves the last moments from the replay buffer (it must be running in OBS)."
+    }
+  ],
+  "translations": {
+    "nl": {
+      "Starts and stops recording, streaming and the virtual camera, switches scenes and mutes audio inputs in OBS Studio. The keys show what is running and for how long. Needs OBS 28 or later with its WebSocket server on (Tools → WebSocket Server Settings).": "Start en stopt opnemen, streamen en de virtuele camera, wisselt van scène en dempt geluidsingangen in OBS Studio. De toetsen tonen wat er loopt en hoe lang al. Nodig: OBS 28 of nieuwer met de WebSocket-server aan (in OBS: Tools → WebSocket Server Settings).",
+      "OBS": "OBS",
+      "Address (ws://localhost:4455)": "Adres (ws://localhost:4455)",
+      "Server password (empty when OBS asks for none)": "Serverwachtwoord (leeg als OBS er geen vraagt)",
+      "Recording": "Opnemen",
+      "Starts, stops or pauses recording. The key shows whether OBS records, and for how long.": "Start, stopt of pauzeert de opname. De toets toont of OBS opneemt, en hoe lang al.",
+      "What": "Wat",
+      "Start/stop": "Start/stop",
+      "Start": "Start",
+      "Stop": "Stop",
+      "Pause/resume": "Pauze/verder",
+      "Streaming": "Streamen",
+      "Starts or stops streaming. The key shows whether OBS is live, and for how long.": "Start of stopt het streamen. De toets toont of OBS live is, en hoe lang al.",
+      "Switch scene": "Scène wisselen",
+      "Makes a scene the one on air. The key lights up while it is.": "Zet een scène in de uitzending. De toets licht op zolang die erin staat.",
+      "Scene": "Scène",
+      "Mute an audio input": "Geluidsingang dempen",
+      "Mutes or unmutes a microphone or other sound source. The key lights up while it can be heard.": "Dempt een microfoon of andere geluidsbron, of zet hem weer aan. De toets licht op zolang hij te horen is.",
+      "Audio input": "Geluidsingang",
+      "Mute/unmute": "Dempen/geluid aan",
+      "Mute": "Dempen",
+      "Unmute": "Geluid aan",
+      "Virtual camera": "Virtuele camera",
+      "Starts or stops OBS's virtual camera, for video calls. The key shows whether it is on.": "Start of stopt de virtuele camera van OBS, voor videogesprekken. De toets toont of hij aan staat.",
+      "Save replay": "Herhaling bewaren",
+      "Saves the last moments from the replay buffer (it must be running in OBS).": "Bewaart de laatste momenten uit de herhalingsbuffer (die moet in OBS aan staan)."
+    },
+    "de": {
+      "Starts and stops recording, streaming and the virtual camera, switches scenes and mutes audio inputs in OBS Studio. The keys show what is running and for how long. Needs OBS 28 or later with its WebSocket server on (Tools → WebSocket Server Settings).": "Startet und stoppt Aufnahme, Stream und virtuelle Kamera, wechselt Szenen und schaltet Audioeingänge stumm in OBS Studio. Die Tasten zeigen, was läuft und seit wann. Braucht OBS 28 oder neuer mit eingeschaltetem WebSocket-Server (in OBS: Tools → WebSocket Server Settings).",
+      "OBS": "OBS",
+      "Address (ws://localhost:4455)": "Adresse (ws://localhost:4455)",
+      "Server password (empty when OBS asks for none)": "Server-Passwort (leer, wenn OBS keines verlangt)",
+      "Recording": "Aufnahme",
+      "Starts, stops or pauses recording. The key shows whether OBS records, and for how long.": "Startet, stoppt oder pausiert die Aufnahme. Die Taste zeigt, ob OBS aufnimmt, und seit wann.",
+      "What": "Was",
+      "Start/stop": "Start/Stopp",
+      "Start": "Start",
+      "Stop": "Stopp",
+      "Pause/resume": "Pause/weiter",
+      "Streaming": "Stream",
+      "Starts or stops streaming. The key shows whether OBS is live, and for how long.": "Startet oder stoppt den Stream. Die Taste zeigt, ob OBS live ist, und seit wann.",
+      "Switch scene": "Szene wechseln",
+      "Makes a scene the one on air. The key lights up while it is.": "Schaltet eine Szene auf Sendung. Die Taste leuchtet, solange sie es ist.",
+      "Scene": "Szene",
+      "Mute an audio input": "Audioeingang stummschalten",
+      "Mutes or unmutes a microphone or other sound source. The key lights up while it can be heard.": "Schaltet ein Mikrofon oder eine andere Tonquelle stumm oder wieder ein. Die Taste leuchtet, solange sie zu hören ist.",
+      "Audio input": "Audioeingang",
+      "Mute/unmute": "Stumm/ein",
+      "Mute": "Stumm",
+      "Unmute": "Ein",
+      "Virtual camera": "Virtuelle Kamera",
+      "Starts or stops OBS's virtual camera, for video calls. The key shows whether it is on.": "Startet oder stoppt die virtuelle Kamera von OBS, für Videoanrufe. Die Taste zeigt, ob sie an ist.",
+      "Save replay": "Wiederholung speichern",
+      "Saves the last moments from the replay buffer (it must be running in OBS).": "Speichert die letzten Momente aus dem Wiederholungspuffer (er muss in OBS laufen)."
+    }
+  }
+}
