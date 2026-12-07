@@ -96,7 +96,11 @@ impl crate::macros::World for MacroWorld {
     }
     fn computer(&mut self, a: &Action) -> Result<(), String> {
         // the next steps count on the app being there: wait for macOS's answer
-        if let Action::OpenApp { name } = a {
+        if let Action::OpenApp { name, front_only } = a {
+            // (brought forward it is there at once; the next steps wait for the front app)
+            if *front_only && actions::bring_forward(name) {
+                return Ok(());
+            }
             return actions::open_app_and_wait(name, Duration::from_secs(10));
         }
         let a = if self.lightroom { crate::lightroom::route(a, crate::lightroom::running_version()) } else { a.clone() };

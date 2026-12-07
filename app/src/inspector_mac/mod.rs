@@ -382,6 +382,8 @@ pub enum Field {
     /// A plug-in's setting: its id and the values in the list's order (none: typed).
     PluginParam(String, Vec<String>, Vec<String>),
     Drag,
+    /// "Open app": only bring it to the front.
+    FrontOnly,
     /// A shortcut used everywhere, picked from a list: the keys.
     QuickKeys(Vec<String>),
     /// Lightroom: the slider or command (values in the list's order).
@@ -470,7 +472,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         (Field::Text, Action::FinalCutApply { name, .. }) => *name = text.trim().chars().take(crate::finalcut::MAX_NAME).collect(),
         (Field::Url, Action::OpenUrl { url }) => *url = text.trim().to_string(),
         (Field::Command, Action::Shell { command }) => *command = text.to_string(),
-        (Field::App(paths), Action::OpenApp { name }) => *name = pick(paths).unwrap_or_else(|| text.trim().to_string()),
+        (Field::App(paths), Action::OpenApp { name, .. }) => *name = pick(paths).unwrap_or_else(|| text.trim().to_string()),
         (Field::Int(IntField::Ms), Action::Wait { ms }) => *ms = crate::config::wait_ms(text)?,
         (Field::Int(which), _) => {
             let v = int()?;
@@ -536,6 +538,7 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
             }
         }
         (Field::Drag, Action::Mouse { drag, .. }) => *drag = on,
+        (Field::FrontOnly, Action::OpenApp { front_only, .. }) => *front_only = on,
         (Field::QuickKeys(keys), Action::Shortcut { keys: k }) => *k = pick(keys)?,
         (Field::LrParam(values), Action::Lightroom { parameter, direction }) => {
             *parameter = pick(values)?;

@@ -1462,5 +1462,7 @@
  "New page after this one": "Nieuwe pagina hierna",
  "A profile keeps at least one page": "Een profiel houdt minstens één pagina",
  "New page in this workspace": "Nieuwe pagina in deze werkruimte",
- "New knob page after this one": "Nieuwe draaiknoppagina hierna"
+ "New knob page after this one": "Nieuwe draaiknoppagina hierna",
+ "Only bring it to the front": "Alleen naar voren halen",
+ "When the app runs: no new window (as Finder opens one when it has none). When it does not run, it is opened.": "Als de app draait: geen nieuw venster (zoals Finder er een opent als hij er geen heeft). Draait hij niet, dan wordt hij geopend."
 }

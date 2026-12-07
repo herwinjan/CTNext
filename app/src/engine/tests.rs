@@ -616,7 +616,7 @@ fn a_macro_stops_when_open_app_really_fails() {
     let (me, sent) = mpsc::channel();
     let mut w = MacroWorld::new(live, me, false, crate::macros::stop_version(), None, 0);
     // the step after it is a console step: had it run, it would have been sent
-    let steps = [Action::OpenApp { name: "CTnext test app that does not exist 7f3a".into() }, Action::GotoPage { page: 1 }];
+    let steps = [Action::OpenApp { name: "CTnext test app that does not exist 7f3a".into(), front_only: false }, Action::GotoPage { page: 1 }];
     assert_eq!(crate::macros::run(&steps, &mut w), crate::macros::End::OpenFailed);
     assert!(sent.try_recv().is_err(), "the step after a failed Open app ran");
 }

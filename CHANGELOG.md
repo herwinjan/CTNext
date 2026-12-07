@@ -37,6 +37,8 @@ of the code; most of it you would never see.
   Appearance and More (it is a little wider, and every tab fits it in each language).
 - 0.46.7: "Empty profile" makes a profile with one empty page (it was a copy of the
   general profile, #6); the round and square buttons keep their standard work.
+- 0.46.8: "Open app" can only bring a running app to the front, without the new window
+  opening it gives when it has none (Finder).
 
 ## 0.45 — December 2026
 

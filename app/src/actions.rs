@@ -13,7 +13,9 @@ pub fn run(action: &Action) -> Result<(), String> {
         // what the clipboard key shows: pasted as ⌘V would
         Action::Clipboard => shortcut("cmd+v"),
         Action::Text { text } => type_text(text),
-        Action::OpenApp { name } => spawn(open_app_cmd(name)),
+        // (front only: brought forward when it runs; when that can't be done, opened)
+        Action::OpenApp { name, front_only } if *front_only && bring_forward(name) => Ok(()),
+        Action::OpenApp { name, .. } => spawn(open_app_cmd(name)),
         Action::OpenUrl { url } => spawn(open_cmd(url)),
         Action::Shell { command } => {
             #[cfg(test)]
@@ -1506,6 +1508,31 @@ pub fn app_in_front(prefix: &str) -> bool {
     })
 }
 
+/// Whether a running app is the one an "Open app" action names: by its path when the
+/// action has one, else by its name ("Finder", "Finder.app"), in any case.
+pub fn is_named_app(wanted: &str, path: &str, name: &str) -> bool {
+    let wanted = wanted.trim();
+    if wanted.starts_with('/') {
+        return path.trim_end_matches('/') == wanted.trim_end_matches('/');
+    }
+    let wanted = wanted.trim_end_matches(".app");
+    !wanted.is_empty() && (name.eq_ignore_ascii_case(wanted) || crate::catalog::app_display(path).eq_ignore_ascii_case(wanted))
+}
+
+/// Brings the running app an "Open app" action names to the front, without the new
+/// window that opening it would make; false when it does not run (or macOS refused).
+pub fn bring_forward(wanted: &str) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        let apps = objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications();
+        let found = apps.iter().find(|a| {
+            let path = a.bundleURL().and_then(|u| u.path()).map(|p| p.to_string()).unwrap_or_default();
+            let name = a.localizedName().map(|n| n.to_string()).unwrap_or_default();
+            is_named_app(wanted, &path, &name)
+        });
+        found.is_some_and(|a| a.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty()))
+    })
+}
+
 /// Brings that app to the front; false when it does not run.
 pub fn bring_to_front(prefix: &str) -> bool {
     let Some(app) = running_app(prefix) else { return false };
@@ -1618,6 +1645,30 @@ pub(crate) mod shell_seen {
 mod tests {
     use super::*;
 
+    /// "Only bring it to the front" finds the running app the action names: by its path,
+    /// or by its name as macOS or the Applications folder gives it, and no other app.
+    #[test]
+    fn the_app_to_bring_forward_is_the_one_named() {
+        let finder = "/System/Library/CoreServices/Finder.app";
+        assert!(is_named_app(finder, finder, "Finder"));
+        assert!(is_named_app("Finder", finder, "Finder"));
+        assert!(is_named_app("finder.app", finder, "Finder"));
+        assert!(!is_named_app("/Applications/Safari.app", finder, "Finder"));
+        assert!(!is_named_app("Find", finder, "Finder"));
+        assert!(!is_named_app("", finder, "Finder"));
+    }
+
+    /// The flag is off in settings from before it, and left out of the file while off
+    /// (older CTnext versions read such a file too).
+    #[test]
+    fn open_app_front_only_is_off_unless_set() {
+        let old: Action = serde_json::from_str(r#"{"type":"OpenApp","name":"Finder"}"#).unwrap();
+        assert_eq!(old, Action::OpenApp { name: "Finder".into(), front_only: false });
+        assert!(!serde_json::to_string(&old).unwrap().contains("front_only"));
+        let on = Action::OpenApp { name: "Finder".into(), front_only: true };
+        assert_eq!(serde_json::from_str::<Action>(&serde_json::to_string(&on).unwrap()).unwrap(), on);
+    }
+
     /// Try from CTnext's window sends a shortcut to the app that was in front before
     /// CTnext (where it means something), but leaves an action without keys alone, and
     /// an app the action needs (Final Cut Pro) comes first.
@@ -1626,7 +1677,7 @@ mod tests {
         let finder = FrontApp { name: "Finder".into(), path: String::new(), bundle: "com.apple.Finder".into() };
         let shortcut = Action::Shortcut { keys: "cmd+k".into() };
         assert_eq!(try_in(&shortcut, Some(&finder)).as_deref(), Some("com.apple.finder"));
-        let open_then_keys = Action::Sequence { steps: vec![Action::OpenApp { name: "Finder".into() }, shortcut.clone()] };
+        let open_then_keys = Action::Sequence { steps: vec![Action::OpenApp { name: "Finder".into(), front_only: false }, shortcut.clone()] };
         assert_eq!(try_in(&open_then_keys, Some(&finder)).as_deref(), Some("com.apple.finder"));
         assert_eq!(try_in(&Action::Mute, Some(&finder)), None);
         assert_eq!(try_in(&shortcut, None), None);

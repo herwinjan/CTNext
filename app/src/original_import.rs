@@ -616,7 +616,7 @@ impl Source<'_> {
             ("$DefaultMac___Brightness", Some(d)) => Some(Action::System { function: if d > 0 { "brightness_up" } else { "brightness_down" }.into() }),
             ("$DefaultMac___VolumeMute", None) => Some(Action::Mute),
             ("$DefaultMac___MediaPlayPause", None) => Some(Action::Media { command: "playpause".into() }),
-            ("$DefaultMac___Finder", None) => Some(Action::OpenApp { name: "Finder".into() }),
+            ("$DefaultMac___Finder", None) => Some(Action::OpenApp { name: "Finder".into(), front_only: false }),
             // The original profile puts a "reset" on the press of its nudge dials, but its
             // plug-in has no reset for those: nudging has nothing to go back to. An empty
             // press says that; an amber one would ask for a shortcut that cannot exist.

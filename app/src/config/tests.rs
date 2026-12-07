@@ -584,7 +584,7 @@ fn outside_automation_is_shown_in_full_and_can_be_left_out() {
     // opening Terminal and typing into it is judged as one whole
     let typed = Action::Sequence {
         steps: vec![
-            Action::OpenApp { name: "Terminal".into() },
+            Action::OpenApp { name: "Terminal".into(), front_only: false },
             Action::Wait { ms: 500 },
             Action::Text { text: "rm -r x".into() },
             Action::Shortcut { keys: "return".into() },

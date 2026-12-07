@@ -240,7 +240,7 @@ pub fn run(steps: &[Action], w: &mut dyn World) -> End {
                 let result = w.computer(s);
                 match (s, result) {
                     // only an app that was really opened may get the keys from now on
-                    (Action::OpenApp { name }, Ok(())) => {
+                    (Action::OpenApp { name, .. }, Ok(())) => {
                         target = Target::Next(name.clone());
                         w.left_app();
                     }
@@ -350,7 +350,7 @@ mod tests {
     fn a_later_app_switch_does_not_free_the_keys_before_it() {
         // Wait → Delete → Open Safari, while Finder came forward during the wait
         let mut w = Fake { front: vec![Some("Lightroom"), Some("Finder")], ..Default::default() };
-        let steps = [Action::Wait { ms: 500 }, key("delete"), Action::OpenApp { name: "Safari".into() }];
+        let steps = [Action::Wait { ms: 500 }, key("delete"), Action::OpenApp { name: "Safari".into(), front_only: false }];
         assert_eq!(run(&steps, &mut w), End::OtherApp);
         assert!(!did_key(&w, "delete"));
         // and changing the console's profile frees nothing either
@@ -379,16 +379,16 @@ mod tests {
     #[test]
     fn a_macro_that_opens_an_app_types_in_that_app_only() {
         let mut w = Fake { front: vec![Some("Finder"), Some("Safari")], ..Default::default() };
-        let steps = [Action::OpenApp { name: "Safari".into() }, Action::Wait { ms: 500 }, key("cmd+t")];
+        let steps = [Action::OpenApp { name: "Safari".into(), front_only: false }, Action::Wait { ms: 500 }, key("cmd+t")];
         assert_eq!(run(&steps, &mut w), End::Done);
         assert!(did_key(&w, "cmd+t") && w.left);
         // the opened app never comes forward: no keys into the old one
         let mut w = Fake { front: vec![Some("Finder")], ..Default::default() };
-        assert_eq!(run(&[Action::OpenApp { name: "Safari".into() }, key("cmd+t")], &mut w), End::OtherApp);
+        assert_eq!(run(&[Action::OpenApp { name: "Safari".into(), front_only: false }, key("cmd+t")], &mut w), End::OtherApp);
         assert!(!did_key(&w, "cmd+t"));
         // after Safari came forward, the keys stay with Safari
         let mut w = Fake { front: vec![Some("Finder"), Some("Safari"), Some("Safari"), Some("Mail")], ..Default::default() };
-        let steps = [Action::OpenApp { name: "Safari".into() }, Action::Wait { ms: 100 }, key("a"), Action::Wait { ms: 300 }, key("b")];
+        let steps = [Action::OpenApp { name: "Safari".into(), front_only: false }, Action::Wait { ms: 100 }, key("a"), Action::Wait { ms: 300 }, key("b")];
         assert_eq!(run(&steps, &mut w), End::OtherApp);
         assert!(did_key(&w, "a") && !did_key(&w, "b"));
     }
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn a_failed_open_app_ends_the_macro() {
         let mut w = Fake { front: vec![Some("Finder")], fails: vec!["Open"], ..Default::default() };
-        assert_eq!(run(&[Action::OpenApp { name: "Safari".into() }, key("cmd+t")], &mut w), End::OpenFailed);
+        assert_eq!(run(&[Action::OpenApp { name: "Safari".into(), front_only: false }, key("cmd+t")], &mut w), End::OpenFailed);
         assert!(!did_key(&w, "cmd+t") && !w.left);
     }
 

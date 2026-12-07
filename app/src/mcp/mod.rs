@@ -657,7 +657,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
                 return Err("The text has a control character in it.".into());
             }
         }
-        Action::OpenApp { name } => text(name, "app name")?,
+        Action::OpenApp { name, .. } => text(name, "app name")?,
         Action::OpenUrl { url } => {
             text(url, "link")?;
             if !(url.starts_with("https://") || url.starts_with("http://")) {

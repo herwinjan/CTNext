@@ -38,7 +38,10 @@ fn settings_change_the_action() {
     assert_eq!(wait("veel"), None);
     assert_eq!(set(&Action::GotoPage { page: 0 }, Field::Choose(ChooseField::Page, vec!["0".into(), "1".into()]), "", 1), Some(Action::GotoPage { page: 1 }));
     let apps = vec!["/Applications/Safari.app".to_string()];
-    assert_eq!(set(&Action::OpenApp { name: String::new() }, Field::App(apps.clone()), "Safari", 0), Some(Action::OpenApp { name: apps[0].clone() }));
+    assert_eq!(
+        set(&Action::OpenApp { name: String::new(), front_only: false }, Field::App(apps.clone()), "Safari", 0),
+        Some(Action::OpenApp { name: apps[0].clone(), front_only: false })
+    );
     // a field of another kind: nothing
     assert_eq!(set(&Action::Text { text: "x".into() }, Field::Keys, "cmd+c", -1), None);
     // a long list: typed by its value (an id) or its label

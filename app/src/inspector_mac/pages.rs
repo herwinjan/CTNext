@@ -738,11 +738,18 @@ impl Inspector {
             Action::Text { text } => add!(t!("Text:"), self.text_field(text, Field::Text, w, "").v()),
             Action::OpenUrl { url } => add!(t!("Address:"), self.text_field(url, Field::Url, w, "https://…").v()),
             Action::Shell { command } => add!(t!("Command:"), self.text_field(command, Field::Command, w, "").v()),
-            Action::OpenApp { name } => {
+            Action::OpenApp { name, front_only } => {
                 let names: Vec<String> = info.apps.iter().map(|(n, _)| n.clone()).collect();
                 let paths: Vec<String> = info.apps.iter().map(|(_, p)| p.clone()).collect();
                 let chosen = paths.iter().position(|p| p == name).or_else(|| names.iter().position(|n| n == name));
                 add!(t!("App:"), self.list_field(&names, chosen, Field::App(paths), w));
+                let tgt: &AnyObject = &self.target;
+                // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+                let b = unsafe { NSButton::checkboxWithTitle_target_action(&ns(t!("Only bring it to the front")), Some(tgt), Some(sel!(changed:)), mtm) };
+                b.setTag(self.field(Field::FrontOnly));
+                b.setState(if *front_only { 1 } else { 0 });
+                b.setToolTip(Some(&ns(t!("When the app runs: no new window (as Finder opens one when it has none). When it does not run, it is opened."))));
+                rows.push(vec![empty(mtm), b.v()]);
             }
             Action::Volume { step } | Action::Brightness { step } => add!(t!("Step:"), numbers(IntField::Step, *step as i64, "")),
             Action::SetVolume { level } => add!(t!("Level (0–100):"), numbers(IntField::Level, *level as i64, "")),

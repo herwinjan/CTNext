@@ -13,6 +13,11 @@ pub use store::*;
 #[cfg(test)]
 mod tests;
 
+/// (for a flag that is left out of the settings file while off)
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(tag = "type")]
 pub enum Action {
@@ -32,6 +37,10 @@ pub enum Action {
     },
     OpenApp {
         name: String,
+        /// Only bring it to the front when it runs: no new window, as clicking it in the
+        /// Dock would open when it has none (Finder). Not running: opened as usual.
+        #[serde(default, skip_serializing_if = "is_false")]
+        front_only: bool,
     },
     OpenUrl {
         url: String,
@@ -362,7 +371,7 @@ impl Action {
                 )
             }
             Action::OpenUrl { url } => t!("Link: {url}", url = url),
-            Action::OpenApp { name } => t!("Open app: {name}", name = name),
+            Action::OpenApp { name, .. } => t!("Open app: {name}", name = name),
             Action::Text { text } => t!("Type: {text}", text = format!("{text:?}")),
             // the plug-in, the action and every value it gets (a service's JSON too)
             Action::Plugin { plugin, action, params, .. } if !plugin.is_empty() => {
@@ -524,7 +533,7 @@ impl Action {
             15 => Action::Lightroom { parameter: "Exposure2012".into(), direction: 1 },
             1 => Action::Shortcut { keys: "cmd+c".into() },
             2 => Action::Text { text: String::new() },
-            3 => Action::OpenApp { name: "Safari".into() },
+            3 => Action::OpenApp { name: "Safari".into(), front_only: false },
             4 => Action::OpenUrl { url: "https://".into() },
             5 => Action::Shell { command: String::new() },
             6 => Action::Volume { step: 5 },
@@ -596,7 +605,7 @@ impl Action {
             Action::None => "—".into(),
             Action::Shortcut { keys } => t!("Key {keys}", keys = keys),
             Action::Text { text } => t!("Type \"{text}\"", text = text),
-            Action::OpenApp { name } => t!("Open {p0}", p0 = crate::catalog::app_display(name)),
+            Action::OpenApp { name, .. } => t!("Open {p0}", p0 = crate::catalog::app_display(name)),
             Action::OpenUrl { url } => t!("Open {url}", url = url),
             Action::Shell { command } => format!("$ {command}"),
             Action::Volume { step } => t!("Volume {step}", step = format!("{step:+}")),
