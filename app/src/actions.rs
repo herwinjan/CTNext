@@ -1459,6 +1459,28 @@ pub fn front_needed(a: &Action) -> Option<&'static str> {
     }
 }
 
+/// Whether the action presses keys in the app in front (a shortcut, typed text, a held
+/// key), also as a step of a macro.
+pub fn keys_to_front(a: &Action) -> bool {
+    match a {
+        Action::Shortcut { .. } | Action::Text { .. } | Action::HoldKey { .. } => true,
+        Action::Sequence { steps } => steps.iter().any(keys_to_front),
+        _ => false,
+    }
+}
+
+/// The app Try brings to the front before doing the action (its macOS name, lower
+/// case): the one the action needs, or for keys the app that was in front before
+/// CTnext (from CTnext's window, keys would go to CTnext itself, where a shortcut of
+/// another app does nothing). None: done as it is.
+pub fn try_in(a: &Action, before: Option<&FrontApp>) -> Option<String> {
+    if let Some(app) = front_needed(a) {
+        return Some(app.to_string());
+    }
+    let bundle = before.map(|f| f.bundle.trim()).filter(|b| !b.is_empty())?;
+    keys_to_front(a).then(|| bundle.to_lowercase())
+}
+
 /// The running app whose macOS name starts with `prefix` (lower case).
 fn running_app(prefix: &str) -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
     objc2::rc::autoreleasepool(|_| {
@@ -1595,6 +1617,24 @@ pub(crate) mod shell_seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Try from CTnext's window sends a shortcut to the app that was in front before
+    /// CTnext (where it means something), but leaves an action without keys alone, and
+    /// an app the action needs (Final Cut Pro) comes first.
+    #[test]
+    fn try_sends_keys_to_the_app_that_was_in_front_before_ctnext() {
+        let finder = FrontApp { name: "Finder".into(), path: String::new(), bundle: "com.apple.Finder".into() };
+        let shortcut = Action::Shortcut { keys: "cmd+k".into() };
+        assert_eq!(try_in(&shortcut, Some(&finder)).as_deref(), Some("com.apple.finder"));
+        let open_then_keys = Action::Sequence { steps: vec![Action::OpenApp { name: "Finder".into() }, shortcut.clone()] };
+        assert_eq!(try_in(&open_then_keys, Some(&finder)).as_deref(), Some("com.apple.finder"));
+        assert_eq!(try_in(&Action::Mute, Some(&finder)), None);
+        assert_eq!(try_in(&shortcut, None), None);
+        let unknown = FrontApp { bundle: String::new(), ..finder.clone() };
+        assert_eq!(try_in(&shortcut, Some(&unknown)), None);
+        let fcp = Action::Sequence { steps: vec![shortcut, Action::FinalCutApply { what: "effect".into(), name: "x".into() }] };
+        assert_eq!(try_in(&fcp, Some(&finder)).as_deref(), Some(FINAL_CUT_APP));
+    }
 
     #[test]
     fn volume_steps_in_a_row_become_one_change() {

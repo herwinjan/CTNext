@@ -173,17 +173,18 @@ impl CtnextApp {
 
     /// Try: does the action now. One that works only in an app in front (Final Cut Pro,
     /// DaVinci Resolve) brings that app there first and waits for it (at most 3 s), then
-    /// does it: from this window CTnext itself is in front.
+    /// does it: from this window CTnext itself is in front. Keys go to the app that was
+    /// in front before CTnext, the same way (see `try_in`).
     fn try_action(&mut self, a: Action, now: f64) {
         self.log(t!("Test: {p0}", p0 = a.describe()));
-        let Some(app) = crate::actions::front_needed(&a) else { return self.run_action(a, now) };
-        if !crate::actions::bring_to_front(app) {
+        let Some(app) = crate::actions::try_in(&a, self.other_app.as_ref()) else { return self.run_action(a, now) };
+        if !crate::actions::bring_to_front(&app) {
             return self.log(t!("Try needs that app to be running: open it first."));
         }
         let tx = self.engine.tx.clone();
         std::thread::spawn(move || {
             for _ in 0..60 {
-                if crate::actions::app_in_front(app) {
+                if crate::actions::app_in_front(&app) {
                     // (a moment more: its window takes keys only once it is active)
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     let _ = tx.send(EngineIn::Run(a));

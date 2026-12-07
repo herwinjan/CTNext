@@ -23,6 +23,10 @@ of the code; most of it you would never see.
   original profile) are read with a size limit; a damaged or cut-off one is skipped.
 - Smaller fixes in the plug-ins window, the icon for DaVinci Resolve in the list of
   apps, and a rare mix-up right after importing an original profile.
+- 0.46.1: Try on a shortcut (or typed text) presses it in the app that was in front
+  before CTnext, not in CTnext's own window; a profile can be renamed from its
+  right-click menu; the JSON reader is updated after a security advisory.
+- 0.46.2: Finder is in the list of apps (to open it, or to make a profile for it).
 
 ## 0.45 — December 2026
 

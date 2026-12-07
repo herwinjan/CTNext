@@ -198,11 +198,19 @@ impl CtnextApp {
                 self.dragging = Some((true, i));
             }
             if r.double_clicked() {
-                self.renaming = Some((true, i, name.clone(), name));
+                self.renaming = Some((true, i, name.clone(), name.clone()));
                 self.rename_focus = true;
             } else if r.clicked() {
                 pick = Some(i);
             }
+            // (a double-click is not something people find: the same as a menu item)
+            r.context_menu(|ui| {
+                if ui.button(t!("Rename")).clicked() {
+                    self.renaming = Some((true, i, name.clone(), name.clone()));
+                    self.rename_focus = true;
+                    ui.close();
+                }
+            });
         }
         if let Some((true, from)) = self.dragging
             && let Some((from, to)) = drag_rows(ui, from, &profile_rows)

@@ -14,6 +14,8 @@ fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
+const FINDER: &str = "/System/Library/CoreServices/Finder.app";
+
 /// Apps in ~/Applications, /Applications and the system apps folder
 /// (one level of sub-folders, like Utilities, included).
 pub fn list_apps() -> Vec<AppEntry> {
@@ -22,6 +24,12 @@ pub fn list_apps() -> Vec<AppEntry> {
         vec![(home().join("Applications"), "~/Apps"), (PathBuf::from("/Applications"), "/Apps"), (PathBuf::from("/System/Applications"), t!("System"))];
     for (dir, place) in places {
         scan_apps(&dir, place, 0, &mut out);
+    }
+    // Finder is in none of those folders (it lives among macOS's own services, with
+    // much that is no app to open), yet people open it and make profiles for it.
+    let finder = Path::new(FINDER);
+    if finder.is_dir() {
+        out.push(AppEntry { name: "Finder".into(), path: FINDER.into(), place: t!("System") });
     }
     out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.name == b.name && a.place == b.place);
