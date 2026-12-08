@@ -279,6 +279,8 @@ pub struct Renderer {
     ring: std::cell::Cell<Ring>,
     /// Keys without a picture get a tile with two letters (setting "lettertegels").
     tiles: std::cell::Cell<bool>,
+    /// The key's own letters for its tile (empty: from its name), see `set_letters`.
+    letters: RefCell<String>,
 }
 
 /// How bad a meter's value is (0 fine, 1 watch it, 2 bad): what the reading says, else
@@ -308,10 +310,17 @@ fn meter_bar(c: &mut Canvas, y: f32, fraction: f32, severity: u8) {
     c.rounded_rect(10.0, y, 10.0 + 70.0 * fraction.clamp(0.0, 1.0), y + 7.0, 3.5, color);
 }
 
+/// A key's own letters as its tile shows them: in capitals, at most three, no spaces.
+pub fn tile_letters(own: &str) -> String {
+    own.chars().filter(|c| !c.is_whitespace() && !c.is_control()).take(3).collect::<String>().to_uppercase()
+}
+
 /// Two letters for a key without a picture: the first letters of the first two
 /// words ("Nieuw tabblad" → NT), else the first two of the word ("Spotlight" → SP).
+/// A slash, dash, & or + parts words too ("Schwarz/Weiß" → SW, issue #7).
 pub fn initials(label: &str) -> String {
-    let words: Vec<&str> = label.split_whitespace().filter(|w| w.chars().next().is_some_and(char::is_alphanumeric)).collect();
+    let words: Vec<&str> =
+        label.split(|c: char| c.is_whitespace() || "/-&+".contains(c)).filter(|w| w.chars().next().is_some_and(char::is_alphanumeric)).collect();
     let s: String = match words.as_slice() {
         [] => String::new(),
         [one] => one.chars().filter(|c| c.is_alphanumeric()).take(2).collect(),
@@ -364,13 +373,20 @@ impl Renderer {
                     icons: RefCell::new(HashMap::new()),
                     ring: std::cell::Cell::new(Ring::Rainbow),
                     tiles: std::cell::Cell::new(false),
+                    letters: RefCell::new(String::new()),
                 };
             }
         }
         // egui's own fonts, which are always built in
         let defs = eframe::egui::FontDefinitions::default();
         let font = defs.font_data.get("Ubuntu-Light").into_iter().chain(defs.font_data.values()).find_map(|d| Face::new((*d.font).as_ref().to_vec()));
-        Renderer { font, icons: RefCell::new(HashMap::new()), ring: std::cell::Cell::new(Ring::Rainbow), tiles: std::cell::Cell::new(false) }
+        Renderer {
+            font,
+            icons: RefCell::new(HashMap::new()),
+            ring: std::cell::Cell::new(Ring::Rainbow),
+            tiles: std::cell::Cell::new(false),
+            letters: RefCell::new(String::new()),
+        }
     }
 
     fn line_width(&self, size: f32, text: &str) -> f32 {
@@ -515,6 +531,11 @@ impl Renderer {
         self.tiles.set(on);
     }
 
+    /// The letters the next key drawn chose itself for its tile ("" for its name's).
+    pub fn set_letters(&self, letters: &str) {
+        *self.letters.borrow_mut() = letters.to_string();
+    }
+
     /// The ring around the wheel's screen, as set with `set_ring`.
     fn draw_ring(&self, c: &mut Canvas, rotation: f32) {
         let dot = |c: &mut Canvas, color: [u8; 3]| {
@@ -657,9 +678,12 @@ impl Renderer {
                 self.text_in_box(&mut c, label, 7.0, 54.0, 76.0, 24.0, 14.0, white);
             }
             None => {
-                let letters = initials(label);
+                // its own letters (up to three): a tile also with the tiles switched off,
+                // since you asked for it on this key
+                let own = tile_letters(&self.letters.borrow());
+                let letters = if own.is_empty() { initials(label) } else { own.clone() };
                 // a tile only helps when the name is longer than its letters
-                if self.tiles.get() && letters.chars().count() == 2 && label.chars().count() > 3 {
+                if !own.is_empty() || (self.tiles.get() && letters.chars().count() == 2 && label.chars().count() > 3) {
                     c.rounded_rect(26.0, 11.0, 64.0, 49.0, 8.0, darken(color, 0.6));
                     self.text_in_box(&mut c, &letters, 26.0, 11.0, 38.0, 38.0, 19.0, white);
                     self.text_in_box(&mut c, label, 7.0, 52.0, 76.0, 26.0, 14.0, white);
@@ -1392,5 +1416,37 @@ mod blocks {
             assert_eq!(px(x, 45), [0, 0, 0], "under the bar at {x}");
         }
         assert!((0..c.w).filter(|&x| !under_bar(x)).any(|x| px(x, 45)[2] > px(x, 45)[0]), "the middle line is seen");
+    }
+}
+
+#[cfg(test)]
+mod letters {
+    use super::*;
+
+    /// The letters of a key's tile: a slash, dash, & or + parts words (issue #7), and a
+    /// key's own letters are shown in capitals, at most three, without spaces.
+    #[test]
+    fn a_tile_takes_the_words_apart_and_its_own_letters_as_typed() {
+        assert_eq!(initials("Schwarz/Weiß"), "SW");
+        assert_eq!(initials("Zoom-in"), "ZI");
+        assert_eq!(initials("Copy & paste"), "CP");
+        assert_eq!(initials("Nieuw tabblad"), "NT");
+        assert_eq!(initials("Spotlight"), "SP");
+        assert_eq!(tile_letters(" s w "), "SW");
+        assert_eq!(tile_letters("abcd"), "ABC");
+    }
+
+    /// A key with letters of its own gets its tile even with the letter tiles switched
+    /// off: it looks different from the same key without them.
+    #[test]
+    fn own_letters_give_a_tile_also_with_tiles_off() {
+        let r = Renderer::new();
+        r.set_tiles(false);
+        let look = Look { style: crate::config::KeyStyle::Dark, accent: crate::config::Accent::None, level: None, on: None };
+        let plain = r.key_styled("Schwarz/Weiß", [60, 90, 200], false, "", false, &look);
+        r.set_letters("sw");
+        let tiled = r.key_styled("Schwarz/Weiß", [60, 90, 200], false, "", false, &look);
+        r.set_letters("");
+        assert_ne!(plain.rgba, tiled.rgba);
     }
 }

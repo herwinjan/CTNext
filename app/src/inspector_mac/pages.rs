@@ -356,6 +356,29 @@ impl Inspector {
                 note(mtm, t!("Under the name on the console. Empty: CTnext shows what the knob does (when that is switched on in Settings)."), 300.0).v(),
             ]);
         }
+        // a touch key's letters on its tile (GitHub #7: "Schwarz/Weiß" should be SW)
+        if let Some((own, automatic)) = &s.letters {
+            let field = NSTextField::textFieldWithString(&ns(own), mtm);
+            field.setTag(self.target.slot(Slot::Letters));
+            // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+            unsafe {
+                field.setTarget(Some(tgt));
+                field.setAction(Some(sel!(changed:)));
+            }
+            if let Some(cell) = field.cell() {
+                cell.setSendsActionOnEndEditing(true);
+            }
+            if !automatic.is_empty() {
+                field.setPlaceholderString(Some(&ns(&t!("Automatic: {p0}", p0 = automatic))));
+            }
+            field.widthAnchor().constraintEqualToConstant(150.0).setActive(true);
+            rows.push(vec![label(mtm, t!("Letters:")).v(), field.v()]);
+            tall.push(rows.len());
+            rows.push(vec![
+                empty(mtm),
+                note(mtm, t!("Up to three letters on a tile above the name, for a key without a picture. Empty: from the name (when letter tiles are on in Settings)."), 300.0).v(),
+            ]);
+        }
         if s.kind == Kind::TouchKey {
             let (w, h, maxw, maxh, fit) = s.block;
             let n = |max: u8| (1..=max.max(1)).map(|i| i.to_string()).collect::<Vec<_>>();

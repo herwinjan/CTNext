@@ -39,6 +39,8 @@ pub enum Edit {
     Name(String),
     /// A knob's own text under its name (empty: CTnext's).
     Hint(String),
+    /// A touch key's own letters for its tile (empty: from its name).
+    Letters(String),
     /// A touch key gets a second state (true) or loses it.
     TwoStates(bool),
     /// Which state of a key with two is edited (true: the second).
@@ -226,6 +228,8 @@ pub struct Shown {
     pub styles: Vec<Canvas>,
     /// A knob: its own text under the name, and what CTnext shows there without one.
     pub hint: Option<(String, String)>,
+    /// A touch key: its own letters for its tile, and the automatic ones from its name.
+    pub letters: Option<(String, String)>,
     /// A touch key with two states: whether its second is the one edited.
     pub two_states: Option<bool>,
 }
@@ -243,6 +247,8 @@ enum Slot {
     Name,
     /// A knob's own text under its name.
     Hint,
+    /// A touch key's own letters.
+    Letters,
     /// Which state of a key with two is edited.
     State,
     Well,
@@ -636,6 +642,7 @@ define_class!(
                     }
                     Some(Slot::Name) => Some(Edit::Name(sender.stringValue().to_string())),
                     Some(Slot::Hint) => Some(Edit::Hint(sender.stringValue().to_string())),
+                    Some(Slot::Letters) => Some(Edit::Letters(crate::render::tile_letters(&sender.stringValue().to_string()))),
                     Some(Slot::State) => Some(Edit::ShowState(index() == 1)),
                     Some(Slot::Well) => {
                         crate::controls_mac::color(sender).and_then(|c| rgb(&c)).map(Edit::Color)

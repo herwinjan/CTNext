@@ -1116,6 +1116,34 @@ impl CtnextApp {
     /// File → Shortcut Set for Final Cut Pro: makes a file Final Cut can import, in which
     /// the commands without a key have one, and keeps a copy so CTnext knows those keys.
     /// With a copy kept already, it can also be given up.
+    /// "Use a Premiere Pro Shortcut File…": the amber Premiere commands of every profile
+    /// get the keys that file gives them (Premiere's own shortcuts), and it says how many.
+    pub(super) fn premiere_keys(&mut self, now: f64) {
+        use rfd::{MessageDialog, MessageLevel};
+        let mut dialog = rfd::FileDialog::new().add_filter(t!("Premiere Pro shortcuts"), &["kys"]);
+        if let Some(dir) = crate::premiere::file_here().and_then(|f| f.parent().map(std::path::Path::to_path_buf)) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.pick_file() else { return };
+        let keys = match crate::premiere::read(&path) {
+            Ok(k) => k,
+            Err(e) => {
+                MessageDialog::new().set_level(MessageLevel::Warning).set_title(t!("Premiere Pro shortcuts")).set_description(e).show();
+                return;
+            }
+        };
+        let linked: usize = self.cfg.profiles.iter_mut().map(|p| crate::original_import::relink(p, "PremierePro", &keys)).sum();
+        if linked > 0 {
+            self.changed(now);
+        }
+        let text = t!(
+            "{p0} Premiere Pro command(s) on keys and knobs now press the shortcut this file gives them. Commands that are still amber have no shortcut in this file: give them one in Premiere Pro (Keyboard Shortcuts), then choose this again.",
+            p0 = linked.to_string()
+        );
+        self.log(text.clone());
+        MessageDialog::new().set_level(MessageLevel::Info).set_title(t!("Premiere Pro shortcuts")).set_description(text).show();
+    }
+
     pub(super) fn final_cut_set(&mut self, now: f64) {
         use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
         let title = t!("Shortcut set for Final Cut Pro");

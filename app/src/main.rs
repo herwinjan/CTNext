@@ -27,6 +27,7 @@ mod original_import;
 mod pasteboard_mac;
 mod plugins;
 mod plugins_mac;
+mod premiere;
 mod profile_reader;
 mod protocol;
 mod render;
@@ -75,6 +76,27 @@ fn main() -> eframe::Result<()> {
     if let Some(file) = arg_value(&args, "--import-check") {
         util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
         print!("{}", original_import::check(std::path::Path::new(&file)));
+        return Ok(());
+    }
+    // `ctnext --premiere-check <file.kys> [profile.lp5]`: how many shortcuts the file has,
+    // and with an original Premiere profile how many of its amber commands it would link.
+    // Only reads.
+    if let Some(file) = arg_value(&args, "--premiere-check") {
+        util::logfile::OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        let keys = match premiere::read(std::path::Path::new(&file)) {
+            Ok(k) => k,
+            Err(e) => {
+                println!("{e}");
+                return Ok(());
+            }
+        };
+        println!("shortcuts in the file: {}", keys.len());
+        let lp5 = args.iter().position(|a| a == "--premiere-check").and_then(|p| args.get(p + 2));
+        if let Some(original) = lp5.and_then(|f| lp5::read(std::path::Path::new(f)).ok()) {
+            let without = original_import::profile_from(&original, &|_, _| None);
+            let with = original_import::profile_from(&original, &|raw, d| original_import::app_shortcut("PremierePro", &keys, raw, d));
+            println!("amber without the file: {}, with it: {} (linked: {})", without.open, with.open, without.open.saturating_sub(with.open));
+        }
         return Ok(());
     }
     // `ctnext --resolve-check`: what CTnext sees of the colour controls of the running

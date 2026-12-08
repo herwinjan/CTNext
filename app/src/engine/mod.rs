@@ -947,7 +947,10 @@ impl Live {
             r.text_in_box(&mut c, &k.action.describe(), 7.0, 16.0, 76.0, 58.0, 13.0, [150, 150, 160]);
             return c;
         }
-        r.key_styled(&k.label, color, pressed, &k.icon, k.icon_tint, &look)
+        r.set_letters(&k.letters);
+        let c = r.key_styled(&k.label, color, pressed, &k.icon, k.icon_tint, &look);
+        r.set_letters("");
+        c
     }
 
     /// Touch key `i` of this page as it is shown now: a key with two states in its

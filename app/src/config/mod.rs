@@ -783,6 +783,9 @@ pub struct KeyBinding {
     /// picture and action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second: Option<KeyState>,
+    /// The letters on its tile when it has no picture (empty: from its name; up to three).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub letters: String,
 }
 
 /// The second state of a key with two (see `KeyBinding::second`).

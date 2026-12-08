@@ -133,6 +133,10 @@ impl CtnextApp {
                 }
                 true
             }
+            (Some(Part::Key(k)), Edit::Letters(l)) => {
+                k.letters = l;
+                true
+            }
             (Some(Part::Key(k)), Edit::Action(3, a)) => {
                 k.fn_action = a;
                 true
@@ -283,6 +287,7 @@ impl CtnextApp {
                     preview: Some(preview),
                     styles,
                     hint: None,
+                    letters: Some((k.letters.clone(), crate::render::initials(&k.label))),
                     two_states: k.second.is_some().then_some(second),
                 })
             }
@@ -315,6 +320,7 @@ impl CtnextApp {
                     preview: Some(lamp),
                     styles: Vec::new(),
                     hint: None,
+                    letters: None,
                     two_states: None,
                 })
             }
@@ -343,6 +349,7 @@ impl CtnextApp {
                     preview: Some(plain(&k.label, k.color, &k.icon, k.icon_tint)),
                     styles: Vec::new(),
                     hint: Some((k.hint.clone(), crate::engine::knob_hint(k))),
+                    letters: None,
                     two_states: None,
                 })
             }
@@ -404,6 +411,7 @@ impl CtnextApp {
                     preview: Some(preview),
                     styles: Vec::new(),
                     hint: None,
+                    letters: None,
                     two_states: None,
                 })
             }
@@ -896,6 +904,7 @@ impl CtnextApp {
                 }
                 match e {
                     Edit::Name(n) => k.label = n,
+                    Edit::Letters(l) => k.letters = l,
                     Edit::Style(s) => k.style = s,
                     Edit::Accent(a) => k.accent = a,
                     Edit::Color(c) => {

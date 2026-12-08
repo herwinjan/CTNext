@@ -1625,11 +1625,12 @@ pub fn final_cut_shortcut(keys: &BTreeMap<String, String>, raw: &str, direction:
 }
 
 /// The keys of the commands of the app an original profile is for, as found on this
-/// Mac: Final Cut Pro's and Capture One's. Empty for any other app.
+/// Mac: Final Cut Pro's, Capture One's and Premiere Pro's (its newest shortcut file). Empty for any other app.
 pub fn app_keys(plugin: &str, apps: &[String]) -> BTreeMap<String, String> {
     match plugin {
         "FinalCutPro" => final_cut_keys(apps, &crate::finalcut_set::kept_here()),
         "CaptureOne" => crate::captureone::keys_in(&crate::captureone::folder_here()),
+        "PremierePro" => crate::premiere::keys_here(),
         _ => BTreeMap::new(),
     }
 }
@@ -1638,6 +1639,7 @@ pub fn app_keys(plugin: &str, apps: &[String]) -> BTreeMap<String, String> {
 pub fn app_shortcut(plugin: &str, keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
     match plugin {
         "CaptureOne" => crate::captureone::shortcut(keys, raw, direction),
+        "PremierePro" => crate::premiere::shortcut(keys, raw),
         _ => final_cut_shortcut(keys, raw, direction),
     }
 }

@@ -23,6 +23,12 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - 0.47.1: the console comes on as soon as the screens wake or the Mac is unlocked (some
   Macs say "woke" much later, #8); a sound output without a volume of its own is said in
   plain words.
+- 0.47.2: Premiere Pro commands of an imported profile press your own Premiere
+  shortcuts, read from Premiere's shortcut file (.kys); File → "Use a Premiere Pro
+  Shortcut File…" does it again with a file you choose (#2).
+- 0.47.3: the letters on a key's tile take a slash, dash, & or + as a break between
+  words ("Schwarz/Weiß" → SW), and a key can have letters of its own (Appearance →
+  Letters) (#7).
 - 0.46.9: a Control-click opens the menus in CTnext's window, as a right-click does.
 - 0.46.10: a new action, "Open file or folder": opens it as a double-click in Finder
   does (a document, a folder, a virtual machine in VMware Fusion); Choose… picks it.

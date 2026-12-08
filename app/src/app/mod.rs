@@ -664,6 +664,7 @@ impl CtnextApp {
                 Cmd::ImportOriginal => self.import_original(now),
                 Cmd::AddBasics => self.add_basics(now),
                 Cmd::FinalCutSet => self.final_cut_set(now),
+                Cmd::PremiereKeys => self.premiere_keys(now),
                 Cmd::Backups => self.backups = Some(crate::config::backup::list()),
                 Cmd::Rescan => {
                     self.catalog = Catalog::load();

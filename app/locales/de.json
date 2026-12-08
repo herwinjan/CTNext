@@ -1525,5 +1525,11 @@
  "locked": "gesperrt",
  "unlocked": "entsperrt",
  "asleep": "schläft",
- "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Lautstärke: dieser Tonausgang hat keine eigene Lautstärke (etwa ein Audio-Interface oder ein Bildschirm); stelle die Lautstärke am Gerät selbst ein"
+ "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Lautstärke: dieser Tonausgang hat keine eigene Lautstärke (etwa ein Audio-Interface oder ein Bildschirm); stelle die Lautstärke am Gerät selbst ein",
+ "Use a Premiere Pro Shortcut File…": "Premiere Pro-Tastaturbefehlsdatei verwenden…",
+ "This is not a Premiere Pro shortcut file (.kys)": "Dies ist keine Tastaturbefehlsdatei von Premiere Pro (.kys)",
+ "Premiere Pro shortcuts": "Tastaturbefehle von Premiere Pro",
+ "{p0} Premiere Pro command(s) on keys and knobs now press the shortcut this file gives them. Commands that are still amber have no shortcut in this file: give them one in Premiere Pro (Keyboard Shortcuts), then choose this again.": "{p0} Premiere Pro-Befehl(e) auf Tasten und Drehreglern drücken jetzt den Tastaturbefehl aus dieser Datei. Befehle, die noch bernsteinfarben sind, haben in dieser Datei keinen: gib ihnen in Premiere Pro einen (Tastaturbefehle) und wähle dies danach erneut.",
+ "Letters:": "Buchstaben:",
+ "Up to three letters on a tile above the name, for a key without a picture. Empty: from the name (when letter tiles are on in Settings).": "Bis zu drei Buchstaben auf einer Kachel über dem Namen, für eine Taste ohne Bild. Leer: aus dem Namen (wenn Buchstabenkacheln in den Einstellungen an sind)."
 }

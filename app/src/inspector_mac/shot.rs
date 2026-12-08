@@ -57,6 +57,7 @@ pub fn inspector_shot(prefix: &str) {
         preview: Some(key(KeyStyle::Dark)),
         styles: KeyStyle::ALL.iter().map(|s| key(*s)).collect(),
         hint: None,
+        letters: Some((String::new(), "PL".into())),
         two_states: None,
     };
     // the plug-ins that come with CTnext, for the picture of a plug-in action (nothing on

@@ -1525,5 +1525,11 @@
  "locked": "vergrendeld",
  "unlocked": "ontgrendeld",
  "asleep": "slaapt",
- "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Volume: deze geluidsuitgang heeft geen eigen volume (een audio-interface of een beeldscherm, bijvoorbeeld); stel het volume op het apparaat zelf in"
+ "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Volume: deze geluidsuitgang heeft geen eigen volume (een audio-interface of een beeldscherm, bijvoorbeeld); stel het volume op het apparaat zelf in",
+ "Use a Premiere Pro Shortcut File…": "Premiere Pro-sneltoetsbestand gebruiken…",
+ "This is not a Premiere Pro shortcut file (.kys)": "Dit is geen sneltoetsbestand van Premiere Pro (.kys)",
+ "Premiere Pro shortcuts": "Sneltoetsen van Premiere Pro",
+ "{p0} Premiere Pro command(s) on keys and knobs now press the shortcut this file gives them. Commands that are still amber have no shortcut in this file: give them one in Premiere Pro (Keyboard Shortcuts), then choose this again.": "{p0} Premiere Pro-opdracht(en) op toetsen en draaiknoppen drukken nu de sneltoets die dit bestand ze geeft. Opdrachten die nog amber zijn, hebben in dit bestand geen sneltoets: geef ze er een in Premiere Pro (Sneltoetsen) en kies dit daarna opnieuw.",
+ "Letters:": "Letters:",
+ "Up to three letters on a tile above the name, for a key without a picture. Empty: from the name (when letter tiles are on in Settings).": "Hoogstens drie letters op een tegel boven de naam, voor een toets zonder plaatje. Leeg: uit de naam (als lettertegels in Instellingen aan staan)."
 }
