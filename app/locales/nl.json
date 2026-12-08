@@ -1524,5 +1524,6 @@
  "Mac woke up": "Mac is wakker",
  "locked": "vergrendeld",
  "unlocked": "ontgrendeld",
- "asleep": "slaapt"
+ "asleep": "slaapt",
+ "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Volume: deze geluidsuitgang heeft geen eigen volume (een audio-interface of een beeldscherm, bijvoorbeeld); stel het volume op het apparaat zelf in"
 }

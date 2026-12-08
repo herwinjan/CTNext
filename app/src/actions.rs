@@ -459,6 +459,15 @@ mod sound {
         TX.get_or_init(|| {
             let (tx, rx) = channel::<Op>();
             let _ = std::thread::Builder::new().name("ctnext-volume".into()).spawn(move || {
+                // (the same problem once a minute in the log, not once per click of a knob)
+                let mut last: Option<(String, std::time::Instant)> = None;
+                let mut say = |line: String| {
+                    if last.as_ref().is_some_and(|(l, at)| *l == line && at.elapsed() < std::time::Duration::from_secs(60)) {
+                        return;
+                    }
+                    crate::util::logfile::write(&line);
+                    last = Some((line, std::time::Instant::now()));
+                };
                 while let Ok(first) = rx.recv() {
                     let mut ops = vec![first];
                     ops.extend(rx.try_iter());
@@ -470,8 +479,8 @@ mod sound {
                             Op::Mute => "set volume output muted (not (output muted of (get volume settings)))".into(),
                         };
                         match std::process::Command::new("osascript").args(["-e", &script]).output() {
-                            Ok(o) if !o.status.success() => crate::util::logfile::write(&format!("Volume: {}", String::from_utf8_lossy(&o.stderr).trim())),
-                            Err(e) => crate::util::logfile::write(&format!("Volume: {e}")),
+                            Ok(o) if !o.status.success() => say(problem(&String::from_utf8_lossy(&o.stderr))),
+                            Err(e) => say(format!("Volume: {e}")),
                             _ => {}
                         }
                     }
@@ -481,6 +490,15 @@ mod sound {
         })
         .send(op)
         .map_err(|_| t!("volume control does not work right now").to_string())
+    }
+
+    /// What macOS's answer means, in words: a sound output without a volume of its own (an
+    /// audio interface, a display over HDMI) answers "missing value".
+    pub fn problem(stderr: &str) -> String {
+        if stderr.contains("missing value") {
+            return t!("Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself").into();
+        }
+        format!("Volume: {}", stderr.trim())
     }
 
     /// Steps next to each other become one; the order of everything stays.
@@ -1757,6 +1775,15 @@ mod tests {
         assert_eq!(try_in(&shortcut, Some(&unknown)), None);
         let fcp = Action::Sequence { steps: vec![shortcut, Action::FinalCutApply { what: "effect".into(), name: "x".into() }] };
         assert_eq!(try_in(&fcp, Some(&finder)).as_deref(), Some(FINAL_CUT_APP));
+    }
+
+    /// A sound output without a volume of its own is said in words, not as AppleScript's
+    /// "missing value" error; another error is passed on as it is.
+    #[test]
+    fn a_sound_output_without_a_volume_is_said_in_words() {
+        let missing = "70:71: execution error: Can’t make missing value into type number. (-1700)";
+        assert!(!sound::problem(missing).contains("-1700"));
+        assert!(sound::problem("some other error").contains("some other error"));
     }
 
     #[test]

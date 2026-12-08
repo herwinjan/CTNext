@@ -17,7 +17,10 @@ const MAC_ASLEEP: u8 = 4;
 /// The reasons are counted apart: unlocking while the screens still sleep keeps it dark.
 fn note(reason: u8, on: bool) -> bool {
     CHANGED_AT.store(unix_now(), Ordering::SeqCst);
-    let now = if on { REASONS.fetch_or(reason, Ordering::SeqCst) | reason } else { REASONS.fetch_and(!reason, Ordering::SeqCst) & !reason };
+    // The screens waking or the Mac unlocked means the Mac is awake: some Macs say "woke"
+    // up to half a minute later than that (issue #8), and the console stayed dark meanwhile.
+    let gone = if !on && reason != MAC_ASLEEP { reason | MAC_ASLEEP } else { reason };
+    let now = if on { REASONS.fetch_or(reason, Ordering::SeqCst) | reason } else { REASONS.fetch_and(!gone, Ordering::SeqCst) & !gone };
     now != 0
 }
 
@@ -150,6 +153,9 @@ pub fn watch(dark: impl Fn(bool, &'static str) + Send + Sync + 'static) {
 mod tests {
     use super::*;
 
+    /// (the tests below share the reasons: one at a time)
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// While the console is dark, a reason macOS no longer has goes (the Mac runs, so it
     /// is not asleep; unlocked; screens on), but only after the reasons stood a while
     /// (macOS says it will sleep a moment before it does), and a reason that is there
@@ -167,6 +173,7 @@ mod tests {
 
     #[test]
     fn the_console_lights_up_only_when_every_reason_to_be_dark_is_gone() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
         REASONS.store(0, Ordering::SeqCst);
         assert!(note(LOCKED, true));
         assert!(note(SCREENS_ASLEEP, true));
@@ -175,5 +182,20 @@ mod tests {
         assert!(!note(SCREENS_ASLEEP, false));
         // waking without having slept changes nothing
         assert!(!note(MAC_ASLEEP, false));
+    }
+
+    /// The order a Mac told it in issue #8: asleep, screens off, locked; then on a key
+    /// press screens on and unlocked at once, and "woke" only 25 s later. The console
+    /// lights up with the screen, not with the late "woke".
+    #[test]
+    fn the_console_lights_up_with_the_screen_not_with_a_late_wake() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+        REASONS.store(0, Ordering::SeqCst);
+        assert!(note(SCREENS_ASLEEP, true));
+        assert!(note(MAC_ASLEEP, true));
+        assert!(note(LOCKED, true));
+        assert!(note(SCREENS_ASLEEP, false), "still locked");
+        assert!(!note(LOCKED, false), "screens on and unlocked: the Mac is awake");
+        assert!(!note(MAC_ASLEEP, false), "the late \"woke\" changes nothing");
     }
 }

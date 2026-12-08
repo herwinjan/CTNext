@@ -1524,5 +1524,6 @@
  "Mac woke up": "Mac ist aufgewacht",
  "locked": "gesperrt",
  "unlocked": "entsperrt",
- "asleep": "schläft"
+ "asleep": "schläft",
+ "Volume: this sound output has no volume of its own (an audio interface or a display, say); set the volume on the device itself": "Lautstärke: dieser Tonausgang hat keine eigene Lautstärke (etwa ein Audio-Interface oder ein Bildschirm); stelle die Lautstärke am Gerät selbst ein"
 }

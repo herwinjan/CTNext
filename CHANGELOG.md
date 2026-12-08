@@ -20,6 +20,9 @@ A summary per version. Small fixes are grouped under the version they belong to.
   touch key's screen are greyed out elsewhere; after quitting the app of the profile
   shown, the console goes back to the profile for all apps.
 - The steps are in the lines 0.46.9 to 0.46.20 below.
+- 0.47.1: the console comes on as soon as the screens wake or the Mac is unlocked (some
+  Macs say "woke" much later, #8); a sound output without a volume of its own is said in
+  plain words.
 - 0.46.9: a Control-click opens the menus in CTnext's window, as a right-click does.
 - 0.46.10: a new action, "Open file or folder": opens it as a double-click in Finder
   does (a document, a folder, a virtual machine in VMware Fusion); Choose… picks it.
