@@ -46,6 +46,15 @@ pub(super) fn apply_rename(profiles: &mut [Profile], shown: usize, profile: bool
     }
 }
 
+/// The name of the profile just made (see `back_to_fresh`) after profile `was` got the
+/// name `now`.
+pub(super) fn fresh_after_rename(fresh: Option<String>, was: &str, now: &str) -> Option<String> {
+    match fresh {
+        Some(f) if f == was => Some(now.to_string()),
+        other => other,
+    }
+}
+
 /// A plug-in as `needs_attention` looks at it.
 pub(super) struct PluginState {
     pub id: String,
@@ -691,6 +700,11 @@ impl CtnextApp {
         }
         if let Some((profile, i, text, was)) = rename_done {
             if apply_rename(&mut self.cfg.profiles, self.profile, profile, i, &text, &was) {
+                // the profile just made keeps being the one the window comes back to under
+                // its new name (#3: renamed before its app was chosen, it was lost)
+                if profile && let Some(p) = self.cfg.profiles.get(i) {
+                    self.fresh = fresh_after_rename(self.fresh.take(), &was, &p.name);
+                }
                 self.changed(now);
             }
             self.renaming = None;
@@ -1420,5 +1434,15 @@ mod tests {
         assert_eq!(profiles[1].name, "Second");
         assert!(apply_rename(&mut profiles, 0, true, 1, "Renamed", "Second"));
         assert_eq!(profiles[1].name, "Renamed");
+    }
+
+    /// The profile just made is still the one the window comes back to after it was
+    /// renamed (issue #3: rename it, open its app, back in CTnext it was the general
+    /// profile that showed); renaming another profile changes nothing.
+    #[test]
+    fn the_profile_just_made_is_followed_through_a_rename() {
+        assert_eq!(fresh_after_rename(Some("Empty profile".into()), "Empty profile", "Ninox").as_deref(), Some("Ninox"));
+        assert_eq!(fresh_after_rename(Some("Empty profile".into()), "Safari", "Web").as_deref(), Some("Empty profile"));
+        assert_eq!(fresh_after_rename(None, "Safari", "Web"), None);
     }
 }

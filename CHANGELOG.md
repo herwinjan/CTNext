@@ -16,6 +16,9 @@ A summary per version. Small fixes are grouped under the version they belong to.
   pictures, and it lights up again only once macOS confirms a moment later that the
   screen is on and unlocked (some Macs say "screens awake" while they go to sleep, and
   lighting the console then kept the Mac from sleeping).
+- 0.48.2: a new profile that is renamed before its app is chosen is still the one the
+  window comes back to (#3); before, "Use the active app" could then set the app on the
+  profile for all apps.
 
 ## 0.47 — December 2026
 
