@@ -389,6 +389,17 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
             continue;
         };
         let l = live.lk();
+        // while the Mac sleeps, goes to sleep or is locked the console is dark and quiet:
+        // only the brightness and lamps go off. Pictures (a clock, a meter) wait until it
+        // lights up again, which draws everything anew: sending them kept the USB busy
+        // while the Mac went to sleep, and a missed answer then reconnected (issue #8).
+        if l.asleep {
+            if fx.all {
+                send_lamps(d, &l, &mut shown);
+            }
+            wheel_pending = false;
+            continue;
+        }
         if (fx.buzz && l.vibrate) || fx.signal {
             d.send(DeviceCmd::Vibrate(PRESS_BUZZ));
         }

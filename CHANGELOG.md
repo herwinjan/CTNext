@@ -12,6 +12,10 @@ A summary per version. Small fixes are grouped under the version they belong to.
   press does the state shown and goes to the next.
 - Knobs can have their own actions while a console Fn button is held (Fn + turn left,
   right, press); while Fn is held, the knob's screen shows them.
+- 0.48.1: the console after sleep (#8): while the console is dark CTnext sends it no
+  pictures, and it lights up again only once macOS confirms a moment later that the
+  screen is on and unlocked (some Macs say "screens awake" while they go to sleep, and
+  lighting the console then kept the Mac from sleeping).
 
 ## 0.47 — December 2026
 

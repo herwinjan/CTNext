@@ -1547,5 +1547,7 @@
  "While you hold Fn, the console can show a page of this profile: your meters, say. Let go, and you are back.": "Solange du Fn hältst, kann die Konsole eine Seite dieses Profils zeigen: etwa deine Anzeigen. Lässt du los, bist du zurück.",
  "Page meanwhile:": "Seite solange:",
  "The Mac's Fn key, page {p0} meanwhile": "Fn-Taste des Mac, solange Seite {p0}",
- "Page {p0} while held": "Seite {p0}, solange gedrückt"
+ "Page {p0} while held": "Seite {p0}, solange gedrückt",
+ "awake, checked with macOS": "wach, bei macOS nachgefragt",
+ "not awake after all, says macOS": "doch nicht wach, sagt macOS"
 }

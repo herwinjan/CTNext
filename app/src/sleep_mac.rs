@@ -9,6 +9,9 @@ use std::time::Duration;
 static REASONS: AtomicU8 = AtomicU8::new(0);
 /// When the reasons last changed (seconds since 1970), for `recheck`.
 static CHANGED_AT: AtomicU64 = AtomicU64::new(0);
+/// Counts every notification, so a check made a moment later knows whether a newer one
+/// came meanwhile (see `confirm`).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 const LOCKED: u8 = 1;
 const SCREENS_ASLEEP: u8 = 2;
 const MAC_ASLEEP: u8 = 4;
@@ -17,11 +20,40 @@ const MAC_ASLEEP: u8 = 4;
 /// The reasons are counted apart: unlocking while the screens still sleep keeps it dark.
 fn note(reason: u8, on: bool) -> bool {
     CHANGED_AT.store(unix_now(), Ordering::SeqCst);
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     // The screens waking or the Mac unlocked means the Mac is awake: some Macs say "woke"
     // up to half a minute later than that (issue #8), and the console stayed dark meanwhile.
     let gone = if !on && reason != MAC_ASLEEP { reason | MAC_ASLEEP } else { reason };
     let now = if on { REASONS.fetch_or(reason, Ordering::SeqCst) | reason } else { REASONS.fetch_and(!gone, Ordering::SeqCst) & !gone };
     now != 0
+}
+
+/// How long after "screens awake", "unlocked" or "woke" the console waits before it
+/// lights up, and then asks macOS whether that is so. Some Macs say "screens awake" and
+/// "unlocked" in the same second as they start to sleep (issue #8): lighting the console
+/// then kept the USB busy, and the Mac did not go to sleep.
+pub const CONFIRM_AFTER: Duration = Duration::from_millis(1500);
+
+/// What a check a moment after a light-up finds.
+#[derive(Debug, PartialEq)]
+pub enum Confirm {
+    /// Still nothing keeps it dark, and macOS agrees: light it.
+    Light,
+    /// A newer notification came meanwhile (or a reason is back): that one decides.
+    Stale,
+    /// macOS says the screen is locked or asleep after all: these reasons again (the
+    /// recheck lights the console once they are gone).
+    Dark(u8),
+}
+
+/// The check `CONFIRM_AFTER` after a light-up: `newer` a notification came meanwhile,
+/// `reasons` the reasons now, and what macOS says now.
+pub fn confirm(newer: bool, reasons: u8, locked: bool, screens_asleep: bool) -> Confirm {
+    if newer || reasons != 0 {
+        return Confirm::Stale;
+    }
+    let back = if locked { LOCKED } else { 0 } | if screens_asleep { SCREENS_ASLEEP } else { 0 };
+    if back != 0 { Confirm::Dark(back) } else { Confirm::Light }
 }
 
 fn unix_now() -> u64 {
@@ -117,7 +149,32 @@ pub fn watch(dark: impl Fn(bool, &'static str) + Send + Sync + 'static) {
     let dark = Arc::new(dark);
     let on = |reason: u8, begins: bool, what: &'static str| {
         let dark = dark.clone();
-        block2::RcBlock::new(move |_note: NonNull<NSNotification>| dark(note(reason, begins), what))
+        block2::RcBlock::new(move |_note: NonNull<NSNotification>| {
+            if note(reason, begins) {
+                return dark(true, what);
+            }
+            // nothing keeps it dark any more: in a moment, if macOS agrees (see CONFIRM_AFTER)
+            dark(true, what);
+            let generation = GENERATION.load(Ordering::SeqCst);
+            let dark = dark.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(CONFIRM_AFTER);
+                let newer = GENERATION.load(Ordering::SeqCst) != generation;
+                let locked = screen_locked();
+                let asleep = core_graphics::display::CGDisplay::main().is_asleep();
+                match confirm(newer, REASONS.load(Ordering::SeqCst), locked, asleep) {
+                    Confirm::Light => dark(false, "awake, checked with macOS"),
+                    Confirm::Stale => {}
+                    Confirm::Dark(back) => {
+                        // (only if no notification changed them meanwhile)
+                        if REASONS.compare_exchange(0, back, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            CHANGED_AT.store(unix_now(), Ordering::SeqCst);
+                            dark(true, "not awake after all, says macOS");
+                        }
+                    }
+                }
+            });
+        })
     };
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     // SAFETY: these are immutable NSString constants AppKit exports; reading them is sound.
@@ -182,6 +239,18 @@ mod tests {
         assert!(!note(SCREENS_ASLEEP, false));
         // waking without having slept changes nothing
         assert!(!note(MAC_ASLEEP, false));
+    }
+
+    /// A light-up is checked a moment later: a newer notification or a reason that is
+    /// back decides instead; macOS saying the screen is locked or asleep keeps it dark
+    /// (issue #8: "screens awake" and "unlocked" in the same second as going to sleep).
+    #[test]
+    fn a_light_up_counts_only_when_macos_still_agrees_a_moment_later() {
+        assert_eq!(confirm(false, 0, false, false), Confirm::Light);
+        assert_eq!(confirm(true, 0, false, false), Confirm::Stale, "a newer notification decides");
+        assert_eq!(confirm(false, MAC_ASLEEP, false, false), Confirm::Stale, "asleep again");
+        assert_eq!(confirm(false, 0, false, true), Confirm::Dark(SCREENS_ASLEEP), "the screens went off again");
+        assert_eq!(confirm(false, 0, true, false), Confirm::Dark(LOCKED));
     }
 
     /// The order a Mac told it in issue #8: asleep, screens off, locked; then on a key

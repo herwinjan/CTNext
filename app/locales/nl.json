@@ -1547,5 +1547,7 @@
  "While you hold Fn, the console can show a page of this profile: your meters, say. Let go, and you are back.": "Zolang je Fn vasthoudt, kan de console een pagina van dit profiel tonen: je meters, bijvoorbeeld. Laat je los, dan ben je terug.",
  "Page meanwhile:": "Pagina zolang:",
  "The Mac's Fn key, page {p0} meanwhile": "Fn-toets van de Mac, zolang pagina {p0}",
- "Page {p0} while held": "Pagina {p0} zolang ingedrukt"
+ "Page {p0} while held": "Pagina {p0} zolang ingedrukt",
+ "awake, checked with macOS": "wakker, nagevraagd bij macOS",
+ "not awake after all, says macOS": "toch niet wakker, zegt macOS"
 }
