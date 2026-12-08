@@ -19,6 +19,9 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - 0.48.2: a new profile that is renamed before its app is chosen is still the one the
   window comes back to (#3); before, "Use the active app" could then set the app on the
   profile for all apps.
+- 0.48.3, 0.48.4: after the Mac slept, however short (also when macOS only says
+  afterwards that it woke), the console is connected afresh as soon as it lights up,
+  instead of once it stops answering (#8).
 
 ## 0.47 — December 2026
 

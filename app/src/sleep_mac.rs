@@ -2,7 +2,7 @@
 //! screens and lamps go dark too, and come back after (as the original software did).
 #![allow(unsafe_code)] // see AGENTS.md: AppKit and Foundation notifications
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Why the console is dark now: each reason a bit (all gone: light again).
@@ -12,6 +12,25 @@ static CHANGED_AT: AtomicU64 = AtomicU64::new(0);
 /// Counts every notification, so a check made a moment later knows whether a newer one
 /// came meanwhile (see `confirm`).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// macOS said the Mac goes to sleep since the console last lit up.
+static SLEPT: AtomicBool = AtomicBool::new(false);
+/// The console lit up after the Mac slept: the connection is to be made afresh (see
+/// `take_reconnect`).
+static RECONNECT: AtomicBool = AtomicBool::new(false);
+
+/// The console lights up again: after a sleep, however short, the console has often
+/// started afresh while the old connection still looks open, and CTnext only noticed
+/// when about 10 s of pictures went unanswered (issue #8). So then: a new connection.
+fn lit_up() {
+    if SLEPT.swap(false, Ordering::SeqCst) {
+        RECONNECT.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Whether the console's connection is to be made afresh now (once per wake-up).
+pub fn take_reconnect() -> bool {
+    RECONNECT.swap(false, Ordering::SeqCst)
+}
 const LOCKED: u8 = 1;
 const SCREENS_ASLEEP: u8 = 2;
 const MAC_ASLEEP: u8 = 4;
@@ -21,10 +40,23 @@ const MAC_ASLEEP: u8 = 4;
 fn note(reason: u8, on: bool) -> bool {
     CHANGED_AT.store(unix_now(), Ordering::SeqCst);
     GENERATION.fetch_add(1, Ordering::SeqCst);
+    if reason == MAC_ASLEEP && on {
+        SLEPT.store(true, Ordering::SeqCst);
+    }
     // The screens waking or the Mac unlocked means the Mac is awake: some Macs say "woke"
     // up to half a minute later than that (issue #8), and the console stayed dark meanwhile.
     let gone = if !on && reason != MAC_ASLEEP { reason | MAC_ASLEEP } else { reason };
-    let now = if on { REASONS.fetch_or(reason, Ordering::SeqCst) | reason } else { REASONS.fetch_and(!gone, Ordering::SeqCst) & !gone };
+    let before = if on { REASONS.fetch_or(reason, Ordering::SeqCst) } else { REASONS.fetch_and(!gone, Ordering::SeqCst) };
+    let now = if on { before | reason } else { before & !gone };
+    // "woke" means it slept, also when "goes to sleep" was never said (issue #8): with
+    // the console already on, a new connection now; else once it lights up
+    if reason == MAC_ASLEEP && !on {
+        if before == 0 {
+            RECONNECT.store(true, Ordering::SeqCst);
+        } else {
+            SLEPT.store(true, Ordering::SeqCst);
+        }
+    }
     now != 0
 }
 
@@ -98,6 +130,9 @@ pub fn recheck() -> Option<(Vec<&'static str>, bool)> {
     // (only if no notification changed them meanwhile)
     REASONS.compare_exchange(reasons, now, Ordering::SeqCst, Ordering::SeqCst).ok()?;
     CHANGED_AT.store(unix_now(), Ordering::SeqCst);
+    if now == 0 {
+        lit_up();
+    }
     let dropped = reasons & !now;
     let words: Vec<&str> = [(MAC_ASLEEP, "asleep"), (LOCKED, "locked"), (SCREENS_ASLEEP, "screens asleep")]
         .iter()
@@ -163,7 +198,10 @@ pub fn watch(dark: impl Fn(bool, &'static str) + Send + Sync + 'static) {
                 let locked = screen_locked();
                 let asleep = core_graphics::display::CGDisplay::main().is_asleep();
                 match confirm(newer, REASONS.load(Ordering::SeqCst), locked, asleep) {
-                    Confirm::Light => dark(false, "awake, checked with macOS"),
+                    Confirm::Light => {
+                        lit_up();
+                        dark(false, "awake, checked with macOS")
+                    }
                     Confirm::Stale => {}
                     Confirm::Dark(back) => {
                         // (only if no notification changed them meanwhile)
@@ -251,6 +289,36 @@ mod tests {
         assert_eq!(confirm(false, MAC_ASLEEP, false, false), Confirm::Stale, "asleep again");
         assert_eq!(confirm(false, 0, false, true), Confirm::Dark(SCREENS_ASLEEP), "the screens went off again");
         assert_eq!(confirm(false, 0, true, false), Confirm::Dark(LOCKED));
+    }
+
+    /// Lighting up after the Mac slept asks once for a new connection; lighting up after
+    /// only a lock (the console stayed connected) does not.
+    #[test]
+    fn after_a_sleep_the_console_is_connected_afresh_once() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+        REASONS.store(0, Ordering::SeqCst);
+        let _ = take_reconnect();
+        SLEPT.store(false, Ordering::SeqCst);
+        note(LOCKED, true);
+        note(LOCKED, false);
+        lit_up();
+        assert!(!take_reconnect(), "only locked");
+        note(MAC_ASLEEP, true);
+        note(SCREENS_ASLEEP, true);
+        note(SCREENS_ASLEEP, false);
+        lit_up();
+        assert!(take_reconnect(), "slept, however short");
+        assert!(!take_reconnect(), "once");
+        // "woke" without "goes to sleep" before it: with the console on, at once
+        note(MAC_ASLEEP, false);
+        assert!(take_reconnect(), "woke while the console was on");
+        // and while it is still dark (locked): once it lights up
+        note(LOCKED, true);
+        note(MAC_ASLEEP, false);
+        assert!(!take_reconnect());
+        note(LOCKED, false);
+        lit_up();
+        assert!(take_reconnect(), "woke while dark, then lit");
     }
 
     /// The order a Mac told it in issue #8: asleep, screens off, locked; then on a key

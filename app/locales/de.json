@@ -1549,5 +1549,6 @@
  "The Mac's Fn key, page {p0} meanwhile": "Fn-Taste des Mac, solange Seite {p0}",
  "Page {p0} while held": "Seite {p0}, solange gedrückt",
  "awake, checked with macOS": "wach, bei macOS nachgefragt",
- "not awake after all, says macOS": "doch nicht wach, sagt macOS"
+ "not awake after all, says macOS": "doch nicht wach, sagt macOS",
+ "The Mac slept; reconnecting the console": "Der Mac hat geschlafen; die Konsole wird neu verbunden"
 }

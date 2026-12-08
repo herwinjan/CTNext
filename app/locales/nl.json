@@ -1549,5 +1549,6 @@
  "The Mac's Fn key, page {p0} meanwhile": "Fn-toets van de Mac, zolang pagina {p0}",
  "Page {p0} while held": "Pagina {p0} zolang ingedrukt",
  "awake, checked with macOS": "wakker, nagevraagd bij macOS",
- "not awake after all, says macOS": "toch niet wakker, zegt macOS"
+ "not awake after all, says macOS": "toch niet wakker, zegt macOS",
+ "The Mac slept; reconnecting the console": "De Mac heeft geslapen; de console wordt opnieuw verbonden"
 }

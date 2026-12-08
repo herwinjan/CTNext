@@ -1,6 +1,6 @@
 [package]
 name = "ctnext"
-version = "0.48.2"
+version = "0.48.4"
 edition = "2024"
 license = "MIT"
 

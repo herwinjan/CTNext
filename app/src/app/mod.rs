@@ -1064,10 +1064,16 @@ impl CtnextApp {
         let wall = std::time::SystemTime::now();
         if let Some((wall0, now0)) = self.clock_check {
             let slept = wall.duration_since(wall0).map(|d| d.as_secs_f64()).unwrap_or(0.0) - (now - now0);
-            if slept > 10.0 {
+            // (also after a short sleep, once the console lights up again: see sleep_mac)
+            let woke = crate::sleep_mac::take_reconnect();
+            if slept > 10.0 || woke {
                 // a closed Mac wakes every few minutes all night: in the window only with
                 // "Advanced view", in the log file always
-                let line = t!("The Mac slept {p0} s; reconnecting the console", p0 = format!("{:.0}", slept));
+                let line = if slept > 10.0 {
+                    t!("The Mac slept {p0} s; reconnecting the console", p0 = format!("{:.0}", slept))
+                } else {
+                    t!("The Mac slept; reconnecting the console").to_string()
+                };
                 if self.cfg.advanced {
                     self.log(line);
                 } else {
