@@ -27,7 +27,7 @@ fn an_empty_fn_button_gets_the_macs_fn_and_a_page_button_keeps_its_own_page() {
     let mut p = Profile::general();
     assert_eq!(p.standard_fixed(true, 5), None);
     p.square[5].action = Action::Shell { command: String::new() };
-    assert_eq!(p.standard_fixed(true, 5), Some(Action::MacFn));
+    assert_eq!(p.standard_fixed(true, 5), Some(Action::MacFn { page: None }));
     // a page button that jumps to another page keeps its own page
     p.round[0].action = Action::GotoPage { page: 4 };
     assert_eq!(p.standard_fixed(false, 0), None);
@@ -923,13 +923,116 @@ fn a_profile_too_big_to_import_is_not_exported() {
 fn a_second_state_keeps_its_own_colour_through_editing() {
     let mut k = KeyBinding { color: [200, 0, 0], second: Some(KeyState::default()), ..Default::default() };
     // editing the second: it takes the first's place, gets a colour, goes back
-    k.swap_state();
+    k.swap_with_state(1);
     assert_eq!(k.color, [200, 0, 0], "without a look of its own it looks as the first");
     k.color = [0, 0, 200];
-    k.swap_state();
+    k.swap_with_state(1);
     assert_eq!(k.color, [200, 0, 0]);
-    k.swap_state();
+    k.swap_with_state(1);
     assert_eq!(k.color, [0, 0, 200]);
+}
+
+fn three_states() -> KeyBinding {
+    let state = |label: &str, keys: &str| KeyState { label: label.into(), action: Action::Shortcut { keys: keys.into() }, ..Default::default() };
+    KeyBinding {
+        label: "One".into(),
+        color: [200, 0, 0],
+        action: Action::Shortcut { keys: "1".into() },
+        second: Some(state("Two", "2")),
+        more: vec![KeyState { look: Some(StateLook { color: [0, 0, 200], ..Default::default() }), ..state("Three", "3") }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_key_shows_and_does_each_of_its_states() {
+    let k = three_states();
+    assert_eq!(k.state_count(), 3);
+    assert_eq!(KeyBinding::default().state_count(), 1);
+    let names: Vec<String> = (0..3).map(|i| k.in_state(i).label).collect();
+    assert_eq!(names, ["One", "Two", "Three"]);
+    assert_eq!(k.in_state(2).action, Action::Shortcut { keys: "3".into() });
+    assert_eq!(k.in_state(2).color, [0, 0, 200], "its own look");
+    assert_eq!(k.in_state(1).color, k.color, "without a look of its own it looks as the first");
+    // a state it does not have: the key itself
+    assert_eq!(k.in_state(7).label, "One");
+}
+
+#[test]
+fn editing_the_third_state_changes_only_it() {
+    let mut k = three_states();
+    k.edit_state(2, |s| {
+        s.label = "Drie".into();
+        s.color = [0, 200, 0];
+    });
+    assert_eq!(k.label, "One");
+    assert_eq!(k.color, [200, 0, 0]);
+    assert_eq!(k.second.as_ref().map(|s| s.label.as_str()), Some("Two"));
+    assert_eq!(k.in_state(2).label, "Drie");
+    assert_eq!(k.in_state(2).color, [0, 200, 0]);
+    // swapping twice puts everything back
+    let before = serde_json::to_string(&k).unwrap_or_default();
+    k.swap_with_state(2);
+    assert_eq!(k.label, "Drie");
+    k.swap_with_state(2);
+    assert_eq!(serde_json::to_string(&k).unwrap_or_default(), before);
+}
+
+#[test]
+fn states_are_added_up_to_the_limit_and_removed_one_at_a_time() {
+    let mut k = KeyBinding { label: "One".into(), ..Default::default() };
+    assert_eq!(k.add_state(), Some(1));
+    assert_eq!(k.in_state(1).label, "One", "a new state starts as the key looks");
+    assert_eq!(k.in_state(1).action, Action::None);
+    while k.add_state().is_some() {}
+    assert_eq!(k.state_count(), MAX_STATES);
+    // removing the first: the second takes its place
+    let mut k = three_states();
+    k.remove_state(0);
+    assert_eq!((k.state_count(), k.label.as_str(), k.in_state(1).label.as_str()), (2, "Two", "Three"));
+    // removing a middle one: the later ones move up
+    let mut k = three_states();
+    k.remove_state(1);
+    assert_eq!((k.state_count(), k.in_state(1).label.as_str()), (2, "Three"));
+    // down to one state, then nothing more to remove
+    k.remove_state(1);
+    assert!(k.second.is_none() && k.more.is_empty());
+    k.remove_state(0);
+    assert_eq!(k.label, "One");
+}
+
+#[test]
+fn a_key_with_two_states_is_written_as_older_versions_wrote_it() {
+    let mut k = three_states();
+    k.more.clear();
+    let text = serde_json::to_string(&k).unwrap_or_default();
+    assert!(text.contains("\"second\"") && !text.contains("\"more\""), "{text}");
+    // and a key written by an older version reads as a key with two states
+    let back: KeyBinding = serde_json::from_str(&text).unwrap_or_default();
+    assert_eq!(back.state_count(), 2);
+}
+
+#[test]
+fn states_from_a_file_are_bounded_and_need_no_second() {
+    // further states without a second: the first of them is the second
+    let mut k = three_states();
+    k.second = None;
+    k.normalise_states();
+    assert_eq!((k.state_count(), k.in_state(1).label.as_str()), (2, "Three"));
+    // a file with fifty extra states: loaded with at most MAX_STATES
+    let mut p = Profile::general();
+    p.pages[0].keys[0] = three_states();
+    p.pages[0].keys[0].more = vec![KeyState { label: "x".into(), action: Action::Shell { command: "x".into() }, ..Default::default() }; 50];
+    p.round[0].more = vec![KeyState::default(); 50];
+    let text = serde_json::to_string(&p).unwrap_or_default();
+    let imported = profiles_from_file(&text).map(|i| i.profiles).unwrap_or_default();
+    let k = &imported[0].pages[0].keys[0];
+    assert_eq!(k.state_count(), MAX_STATES);
+    assert_eq!(k.more.len(), MAX_STATES - 2);
+    assert!(imported[0].round[0].more.len() <= MAX_STATES - 2);
+    // and the states kept are judged as any action from outside
+    let found = review(&mut |f| imported[0].clone().for_each_top("", f));
+    assert_eq!(found.iter().filter(|f| f.what.contains("Command")).count(), MAX_STATES - 2);
 }
 
 #[test]
@@ -1047,4 +1150,45 @@ fn the_touch_key_only_actions_are_the_ones_that_show_on_the_key() {
     }
     let live = (0..Action::KINDS.len()).filter(|&k| Action::from_kind(k).shows_live()).count();
     assert_eq!(live, crate::config::TOUCH_KEY_ONLY.len());
+}
+
+/// A knob's Fn actions from outside settings are shown for approval like its others:
+/// a command there can't come in unseen.
+#[test]
+fn a_knobs_fn_actions_from_outside_are_judged_too() {
+    let mut k = crate::config::KnobBinding { fn_left: Action::Shell { command: "echo hi".into() }, ..Default::default() };
+    let mut places = Vec::new();
+    k.for_each_top("Knob 1", &mut |place, a| {
+        if *a != Action::None {
+            places.push(place);
+        }
+    });
+    assert_eq!(places.len(), 1);
+    assert!(places[0].contains("Knob 1"));
+}
+
+/// The Fn page goes along when pages are put in, moved or removed (removing it leaves
+/// the Fn button, without a page); an older settings file's Fn button has none.
+#[test]
+fn the_fn_page_follows_its_page_and_older_settings_have_none() {
+    let old: Action = serde_json::from_str(r#"{"type":"MacFn"}"#).unwrap();
+    assert_eq!(old, Action::MacFn { page: None });
+    assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"type":"MacFn"}"#, "written as before");
+    let mut p = Profile::general();
+    while p.pages.len() < 4 {
+        p.pages.push(Page::empty("", [0, 0, 0]));
+    }
+    p.square[5].action = Action::MacFn { page: Some(2) };
+    p.square[0].action = Action::HoldPage { page: 2 };
+    p.insert_page(0, Page::empty("", [0, 0, 0]));
+    assert_eq!(p.square[5].action, Action::MacFn { page: Some(3) });
+    assert_eq!(p.square[0].action, Action::HoldPage { page: 3 });
+    assert!(p.move_page(3, 1));
+    assert_eq!(p.square[5].action, Action::MacFn { page: Some(1) });
+    p.remove_page(1);
+    assert_eq!(p.square[5].action, Action::MacFn { page: None });
+    assert_eq!(p.square[0].action, Action::None);
+    p.square[5].action = Action::MacFn { page: Some(99) };
+    p.fix_links();
+    assert_eq!(p.square[5].action, Action::MacFn { page: None }, "a page that is not there");
 }

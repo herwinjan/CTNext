@@ -390,6 +390,36 @@ fn an_agent_sets_a_second_state_and_a_knob_text_and_reads_them_back() {
 }
 
 #[test]
+fn an_agent_gives_a_key_more_states_within_the_limit_and_reads_them_back() {
+    let before = profiles();
+    let key = |extra: Value| {
+        json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 4, "label": "Low",
+        "second": { "label": "Mid" }, "more": extra }] })
+    };
+    let after = changed(&before, "set_controls", key(json!([{ "label": "High", "action": { "type": "Mute" } }])));
+    let k = &after[0].pages[0].keys[3];
+    assert_eq!(k.state_count(), 3);
+    assert_eq!(k.in_state(2).label, "High");
+    let page = read(&after, "get_page", json!({ "profile": name(&before), "page": 1 }));
+    assert!(page.to_string().contains("\"more\"") && page.to_string().contains("High"), "{page}");
+    // as many as a key can have, and not one more
+    let most: Vec<Value> = (0..crate::config::MAX_STATES - 2).map(|n| json!({ "label": format!("S{n}") })).collect();
+    assert!(run(&before, "set_controls", key(Value::Array(most))).is_ok());
+    let too_many: Vec<Value> = (0..crate::config::MAX_STATES - 1).map(|n| json!({ "label": format!("S{n}") })).collect();
+    assert!(run(&before, "set_controls", key(Value::Array(too_many))).is_err());
+    // further states need a second; an app opened by one of them is asked about
+    let alone = json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 5, "more": [{ "label": "x" }] }] });
+    assert!(run(&before, "set_controls", alone).is_err());
+    let open = json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 4,
+        "more": [{ "action": { "type": "OpenApp", "name": "Safari" } }] }] });
+    let Ok(Outcome::Change { review, .. }) = run(&after, "set_controls", open) else { panic!("not a change") };
+    assert_eq!(review.len(), 1);
+    // [] leaves two states
+    let two = changed(&after, "set_controls", json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 4, "more": [] }] }));
+    assert_eq!(two[0].pages[0].keys[3].state_count(), 2);
+}
+
+#[test]
 fn an_agent_adds_and_names_knob_pages_and_workspaces_and_reads_them_back() {
     let mut before = profiles();
     // a profile without knob pages of its own: nothing to add there

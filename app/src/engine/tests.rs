@@ -375,7 +375,7 @@ fn a_lost_release_with_nothing_after_it_still_lets_go() {
 fn a_down_reported_twice_is_let_go_by_one_release() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
     l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
-    l.profiles[0].square[5].action = Action::MacFn;
+    l.profiles[0].square[5].action = Action::MacFn { page: None };
     let mut fx = Fx::default();
     for c in [Control::Round(3), Control::Square(5)] {
         handle_input(&mut l, InputEvent::Pressed(c), &mut fx);
@@ -810,7 +810,7 @@ fn a_macro_goes_whole_to_one_runner() {
 #[test]
 fn fn_button_holds_the_mac_fn_key_until_released() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
-    assert_eq!(l.profiles[0].square[5].action, Action::MacFn);
+    assert_eq!(l.profiles[0].square[5].action, Action::MacFn { page: None });
     let mut fx = Fx::default();
     handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
     // A ▲ has no Fn action of its own: the Mac's Fn stays down (Fn+up = Page Up)
@@ -819,7 +819,7 @@ fn fn_button_holds_the_mac_fn_key_until_released() {
     assert_eq!(fx.mac_fn(), vec![true]);
     handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
     assert_eq!(fx.mac_fn(), vec![true, false]);
-    assert!(fx.run().iter().all(|a| *a != Action::MacFn));
+    assert!(fx.run().iter().all(|a| !matches!(a, Action::MacFn { .. })));
     assert!(!fx.fn_tap(), "used together with another button: no tap");
     let mut fx = Fx::default();
     handle_input(&mut l, InputEvent::Pressed(Control::Square(10)), &mut fx);
@@ -835,7 +835,7 @@ fn empty_fn_buttons_are_linked_to_the_mac_fn_key_once() {
     p.square[10].action = Action::None;
     p.square[10].label = "Eigen".into();
     p.normalise();
-    assert_eq!(p.square[5].action, Action::MacFn);
+    assert_eq!(p.square[5].action, Action::MacFn { page: None });
     assert_eq!(p.square[10].action, Action::None);
     // a later choice for "niets" stays
     p.square[5].action = Action::None;
@@ -1380,6 +1380,41 @@ fn a_key_with_two_states_switches_with_each_press() {
 }
 
 #[test]
+fn a_key_with_three_states_goes_through_each_in_turn_and_starts_over() {
+    use crate::config::KeyState;
+    let mut p = crate::config::Profile::general();
+    let act = |k: &str| Action::Shortcut { keys: k.into() };
+    let k = &mut p.pages[0].keys[3];
+    (k.label, k.action) = ("One".into(), act("1"));
+    k.second = Some(KeyState { label: "Two".into(), action: act("2"), ..Default::default() });
+    k.more = vec![KeyState { label: "Three".into(), action: act("3"), ..Default::default() }];
+    let mut l = Live::new(vec![p.clone()], 8, false, false);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let shown = l.key_shown(3).label;
+        seen.push((shown, l.press_key(3)));
+    }
+    let want = [("One", "1"), ("Two", "2"), ("Three", "3"), ("One", "1")].map(|(n, a)| (n.to_string(), act(a)));
+    assert_eq!(seen, want);
+    // a layout change (a page added) starts it at its first state again
+    l.press_key(3);
+    assert_eq!(l.key_shown(3).label, "Three");
+    let mut changed = p.clone();
+    changed.pages.push(Page::empty("new", [0, 0, 0]));
+    l.take_profiles(vec![changed], 0, 0);
+    assert_eq!(l.key_shown(3).label, "One");
+    // a state removed while it is shown: the key does not point past its states
+    l.press_key(3);
+    l.press_key(3);
+    assert_eq!(l.key_shown(3).label, "Three");
+    let mut fewer = l.profiles.clone();
+    fewer[0].pages[0].keys[3].more.clear();
+    l.take_profiles(fewer, 0, 0);
+    assert_eq!(l.key_shown(3).label, "One");
+    assert_eq!(l.press_key(3), act("1"));
+}
+
+#[test]
 fn coming_back_to_a_profile_shows_the_page_it_was_left_on() {
     let mut a = crate::config::Profile::general();
     a.pages.push(Page::empty("third", [0, 0, 0]));
@@ -1476,4 +1511,106 @@ fn sound_output_keys_follow_the_output_in_use() {
     let l = Live::new(vec![p], 8, false, false);
     assert_eq!(l.clock_tick(), Some(Duration::from_secs(2)));
     assert!(l.info_keys().contains(&3));
+}
+
+/// With a console Fn button held (and no Fn page), a knob turns with its Fn turn and a
+/// touch key does its own action; without Fn the knob does its own.
+#[test]
+fn with_fn_held_a_knob_does_its_fn_turn() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut p = crate::config::Profile::general();
+    p.pages[0].keys[0].action = sc("a");
+    p.pages[0].knobs[0].left = sc("l");
+    p.pages[0].knobs[0].fn_left = sc("fl");
+    let fn_button = Control::Square(5);
+    assert_eq!(p.square[5].action, Action::MacFn { page: None }, "the general profile's Fn button");
+    let mut l = Live::new(vec![p], 8, false, false);
+    let turn = |l: &mut Live| {
+        let mut fx = Fx::default();
+        handle_input(l, InputEvent::Turned(Control::Knob(0), -1), &mut fx);
+        fx.run()
+    };
+    assert_eq!(turn(&mut l), vec![sc("l")]);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(fn_button), &mut fx);
+    assert_eq!(turn(&mut l), vec![sc("fl")]);
+    assert_eq!(tap(&mut l, 0), vec![sc("a")], "a touch key: its own action");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Released(fn_button), &mut fx);
+    assert_eq!(turn(&mut l), vec![sc("l")]);
+}
+
+/// Taps touch key `k` (top row) and gives what it set in motion.
+fn tap(l: &mut Live, k: u16) -> Vec<Action> {
+    let mut fx = Fx::default();
+    let x = 100 + 90 * k;
+    handle_input(l, InputEvent::Touch { x, y: 40, id: 1, ended: false }, &mut fx);
+    handle_input(l, InputEvent::Touch { x, y: 40, id: 1, ended: true }, &mut fx);
+    fx.run()
+}
+
+/// A profile with a fourth page whose first key and knob do "p4"/"k4".
+fn with_fn_page() -> crate::config::Profile {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut p = crate::config::Profile::general();
+    while p.pages.len() < 4 {
+        p.pages.push(crate::config::Page::empty("", [0, 0, 0]));
+    }
+    p.pages[0].keys[0].action = sc("p1");
+    p.pages[3].keys[0].action = sc("p4");
+    p.pages[3].knobs[0].left = sc("k4");
+    p.pages[0].knobs[0].fn_left = sc("fn-turn");
+    p.square[5].action = Action::MacFn { page: Some(3) };
+    p
+}
+
+/// Holding a Fn button with a page shows that page: its keys and knobs do what they do
+/// there (not their Fn actions) without the Mac seeing Fn; let go, the page before is
+/// back. A short press alone is still a tap of Fn.
+#[test]
+fn holding_fn_shows_the_fn_page_and_letting_go_goes_back() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut l = Live::new(vec![with_fn_page()], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    assert!(fx.all, "drawn anew");
+    assert_eq!(l.page, 3);
+    assert_eq!(l.back, vec![], "no step for Back");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 1, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 1, ended: true }, &mut fx);
+    assert_eq!(fx.run(), vec![sc("p4")]);
+    assert_eq!(fx.mac_fn(), vec![false, true], "Fn let go for the key, then held again");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Turned(Control::Knob(0), -1), &mut fx);
+    assert_eq!(fx.run(), vec![sc("k4")], "the page's knob, not the Fn turn");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert!(fx.all);
+    assert_eq!(l.page, 0);
+    assert!(!fx.fn_tap(), "used together with a key: no tap");
+    assert_eq!(tap(&mut l, 0), vec![sc("p1")]);
+}
+
+/// "Show a page while held" on a square button shows that page until it is let go; the
+/// profile switching meanwhile is not undone by letting go.
+#[test]
+fn a_page_shown_while_a_button_is_held_goes_back_only_within_its_profile() {
+    let mut p = with_fn_page();
+    p.square[0].action = Action::HoldPage { page: 2 };
+    let other = crate::config::Profile { name: "Other".into(), ..crate::config::Profile::general() };
+    let mut l = Live::new(vec![p, other], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(0)), &mut fx);
+    assert_eq!(l.page, 2);
+    handle_input(&mut l, InputEvent::Released(Control::Square(0)), &mut fx);
+    assert_eq!(l.page, 0);
+    // held while another app comes to the front
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(0)), &mut fx);
+    assert!(l.set_profile(1));
+    assert_eq!(l.page, 0);
+    handle_input(&mut l, InputEvent::Released(Control::Square(0)), &mut fx);
+    assert_eq!((l.profile, l.page), (1, 0), "stays in the new profile");
+    assert!(l.set_profile(0));
+    assert_eq!(l.page, 0, "the first profile was left on its own page, not the one held");
 }

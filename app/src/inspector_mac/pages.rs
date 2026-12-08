@@ -12,6 +12,7 @@ impl Inspector {
         self.swatches.clear();
         self.preview = None;
         self.name = None;
+        self.states_row = None;
         let selected_tab = self.target.ivars().tab.get().min(2);
         let Some(s) = s else {
             let v = vstack(mtm, &[note(mtm, t!("Choose a key, knob or button in the drawing."), 320.0).v()], 8.0);
@@ -59,9 +60,10 @@ impl Inspector {
         *self.target.ivars().holder.borrow_mut() = Some(holder.clone());
         bar.setSegmentDistribution(objc2_app_kit::NSSegmentDistribution::FillEqually);
         let mut parts = vec![top];
-        // a key with two states: which one the tabs below are about
-        if let Some(second) = s.two_states {
-            let labels = [t!("First state"), t!("Second state")].map(ns);
+        // a key with several states: which one the tabs below are about, and one more or
+        // one less
+        if let Some((shown, count)) = s.states {
+            let labels: Vec<_> = (1..=count).map(|n| ns(&n.to_string())).collect();
             let refs: Vec<&objc2_foundation::NSString> = labels.iter().map(|l| &**l).collect();
             // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
             let states = unsafe {
@@ -74,8 +76,19 @@ impl Inspector {
                 )
             };
             states.setTag(self.target.slot(Slot::State));
-            states.setSelectedSegment(if second { 1 } else { 0 });
-            parts.push(vstack(mtm, &[states.v(), note(mtm, t!("Each press does what the state shown does, then shows the other."), 320.0).v()], 6.0));
+            states.setSelectedSegment(shown.min(count.saturating_sub(1)) as isize);
+            let add = self.button("+", Edit::AddState);
+            let full = count >= crate::config::MAX_STATES;
+            add.setEnabled(!full);
+            let most = t!("A key has at most {max} states.", max = crate::config::MAX_STATES);
+            add.setToolTip(Some(&ns(if full { &most } else { t!("Add a state after the last") })));
+            let remove = self.button("−", Edit::RemoveState);
+            remove.setToolTip(Some(&ns(t!("Remove the state shown"))));
+            let row = hstack(mtm, &[label(mtm, t!("State:")).v(), states.v(), add.v(), remove.v()]);
+            let next = t!("Each press does what the state shown does, then goes to the next.");
+            let why = if full { format!("{next} {most}") } else { next.to_string() };
+            parts.push(vstack(mtm, &[row.clone(), note(mtm, &why, 320.0).v()], 6.0));
+            self.states_row = Some(row);
         }
         parts.push(bar.v());
         parts.push(holder.v());
@@ -429,10 +442,10 @@ impl Inspector {
         if matches!(s.kind, Kind::TouchKey | Kind::Button) && s.act.is_some() {
             // (a round or square button shows no picture to tell its state by: grey)
             let key = s.kind == Kind::TouchKey;
-            let two = self.check(t!("Two states (on/off)"), s.two_states.is_some(), Edit::TwoStates);
+            let two = self.check(t!("Several states"), s.states.is_some(), Edit::SeveralStates);
             two.setEnabled(key);
             let why = if key {
-                t!("Each state has its own name, picture and action; a press switches to the other.")
+                t!("Each state has its own name, picture and action; a press goes to the next. Add or remove states with + and − at the top.")
             } else {
                 t!("Only for touch keys: they show which state they are in.")
             };
@@ -656,6 +669,8 @@ impl Inspector {
     /// The menu of actions, with the groups' names as headers (in a step: no macro in it).
     pub(super) fn kind_menu(&self, info: &ActionInfo, a: &Action, w: f64) -> Retained<NSPopUpButton> {
         let in_step = self.path.get().1.is_some();
+        // (an action done with Fn held is no key's own: nothing of it shows on the key)
+        let with_fn = matches!(self.path.get().0, 3..=6);
         // (no new macro in a step; a step that is one says so, greyed: see below)
         let nested = in_step && matches!(a, Action::Sequence { .. });
         let lines: Vec<&(Pick, String)> = info.menu.iter().filter(|(p, _)| !(in_step && !nested && *p == Pick::Kind(19))).collect();
@@ -681,9 +696,14 @@ impl Inspector {
             // (shows on a touch key's screen: nothing to see on a knob, a button or in a macro)
             // (a knob shows the clock or a meter beside it, on the side screen)
             let beside_knob = info.knob && !in_step && *p == Pick::Kind(Action::Info { what: String::new() }.kind_index());
-            if (info.not_a_key || in_step) && !beside_knob && matches!(p, Pick::Kind(k) if crate::config::TOUCH_KEY_ONLY.contains(k)) {
+            if (info.not_a_key || in_step || with_fn) && !(beside_knob && !with_fn) && matches!(p, Pick::Kind(k) if crate::config::TOUCH_KEY_ONLY.contains(k)) {
                 item.setEnabled(false);
                 item.setToolTip(Some(&ns(t!("Only on a touch key: it shows on the key's screen"))));
+            }
+            // (lasts as long as the button is held: a touch key, a knob or a macro has no "held")
+            if (!info.button || in_step || with_fn) && matches!(p, Pick::Kind(k) if crate::config::BUTTON_ONLY.contains(k)) {
+                item.setEnabled(false);
+                item.setToolTip(Some(&ns(t!("Only on a round or square button: it lasts as long as you hold it"))));
             }
         }
         menu
@@ -710,6 +730,12 @@ impl Inspector {
             Action::Info { .. } => Some(t!("The key keeps showing this up to date (touch keys only).")),
             Action::PlaySound { .. } => Some(t!("A sound file (as .mp3, .m4a, .wav or .aiff). Pressed again while it plays, it stops.")),
             Action::Timer => Some(t!("A tap starts or pauses it; holding the key a moment sets it back to zero (touch keys only).")),
+            Action::HoldPage { .. } => {
+                Some(t!("While you hold the button, the console shows this page and its keys and knobs work; let go, and you are back."))
+            }
+            Action::MacFn { .. } if info.button && self.path.get().1.is_none() => {
+                Some(t!("While you hold Fn, the console can show a page of this profile: your meters, say. Let go, and you are back."))
+            }
             Action::Lightroom { parameter, .. } if parameter.starts_with("QuickDevelop~") => {
                 Some(t!("Quick Develop in the Library: it changes every selected photo, as Lightroom's own buttons do."))
             }
@@ -829,9 +855,18 @@ impl Inspector {
                 b.setState(if *drag { 1 } else { 0 });
                 rows.push(vec![empty(mtm), b.v()]);
             }
-            Action::GotoPage { page } | Action::GotoKnobPage { page } | Action::GotoWheelPage { page } => {
+            // the Fn button: a page while it is held (not in a macro: there it is only tapped)
+            Action::MacFn { page } if info.button && self.path.get().1.is_none() => {
+                let mut names = vec![t!("None").to_string()];
+                names.extend(info.pages.iter().cloned());
+                let mut values = vec![String::new()];
+                values.extend((0..info.pages.len()).map(|i| i.to_string()));
+                let chosen = Some(page.filter(|p| *p < info.pages.len()).map_or(0, |p| p + 1));
+                add!(t!("Page meanwhile:"), self.list_field(&names, chosen, Field::Choose(ChooseField::FnPage, values), w));
+            }
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::GotoKnobPage { page } | Action::GotoWheelPage { page } => {
                 let (names, which) = match a {
-                    Action::GotoPage { .. } => (&info.pages, ChooseField::Page),
+                    Action::GotoPage { .. } | Action::HoldPage { .. } => (&info.pages, ChooseField::Page),
                     Action::GotoKnobPage { .. } => (&info.knob_pages, ChooseField::KnobPage),
                     _ => (&info.wheel_pages, ChooseField::WheelPage),
                 };

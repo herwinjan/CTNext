@@ -58,7 +58,7 @@ pub fn inspector_shot(prefix: &str) {
         styles: KeyStyle::ALL.iter().map(|s| key(*s)).collect(),
         hint: None,
         letters: Some((String::new(), "PL".into())),
-        two_states: None,
+        states: None,
     };
     // the plug-ins that come with CTnext, for the picture of a plug-in action (nothing on
     // disk tidied, nothing started)
@@ -83,16 +83,31 @@ pub fn inspector_shot(prefix: &str) {
         Ok(()) => println!("{prefix}.png"),
         Err(e) => eprintln!("{e}"),
     }
-    // a key with two states, its second edited
+    // a key with several states, its third edited; and with as many as it can have (the
+    // row with the states fits the panel too)
     {
-        let mut two = shown.clone();
-        two.key = "demo-two".into();
-        two.name = "Unmute".into();
-        two.two_states = Some(true);
-        w.refresh(Some(two));
-        let path = format!("{prefix}-two-states.png");
+        let mut three = shown.clone();
+        three.key = "demo-three".into();
+        three.name = "Unmute".into();
+        three.states = Some((2, 3));
+        w.refresh(Some(three));
+        fits(&w, "key with three states", &mut wide);
+        let path = format!("{prefix}-states.png");
         if w.save_picture(&path).is_ok() {
             println!("{path}");
+        }
+        let mut most = shown.clone();
+        most.key = "demo-most".into();
+        most.states = Some((0, crate::config::MAX_STATES));
+        w.refresh(Some(most));
+        fits(&w, "key with the most states", &mut wide);
+        if let Some(row) = &w.states_row {
+            let need = row.fittingSize().width;
+            if need > ROOM + 0.5 {
+                wide.push(format!("row of {} states: {need} > {ROOM}", crate::config::MAX_STATES));
+            }
+        } else {
+            wrong.push("a key with several states shows a row to pick them");
         }
         // (the pictures after this one start from the plain key again)
         w.refresh(Some(shown.clone()));

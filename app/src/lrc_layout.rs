@@ -759,7 +759,7 @@ fn import_fixed_buttons(profile: &mut Profile) -> bool {
         }
     }
     for (k, c, is_round) in targets {
-        if k.action == Action::MacFn {
+        if matches!(k.action, Action::MacFn { .. }) {
             continue;
         }
         if let Some((a, label)) = resolve(string(&c, "pressAction")) {
@@ -1391,8 +1391,8 @@ mod fixed_import {
         for (i, k) in p.square.iter().enumerate() {
             eprintln!("vierkant {i}: {} = {} | Fn: {}", k.label, k.action.describe(), k.fn_action.describe());
         }
-        assert_eq!(p.square[5].action, Action::MacFn);
-        assert_eq!(p.square[10].action, Action::MacFn);
+        assert_eq!(p.square[5].action, Action::MacFn { page: None });
+        assert_eq!(p.square[10].action, Action::MacFn { page: None });
         // a workspace of the original's Library: Lightroom goes to the Library, and the
         // console to the workspace's page
         assert!(

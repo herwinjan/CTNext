@@ -102,7 +102,7 @@ impl Config {
             c.square_colors_set = true;
             for p in &mut c.profiles {
                 for i in [5, 10] {
-                    if p.square[i].action == Action::MacFn && p.square[i].color == [255, 255, 255] {
+                    if matches!(p.square[i].action, Action::MacFn { .. }) && p.square[i].color == [255, 255, 255] {
                         p.square[i].color = FN_BLUE;
                     }
                 }

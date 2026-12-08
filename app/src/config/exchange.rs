@@ -17,7 +17,12 @@ pub struct Exported {
 pub(super) fn icons_mut(p: &mut Profile) -> Vec<&mut String> {
     let mut out = Vec::new();
     for page in p.pages.iter_mut().chain(p.knob_pages.iter_mut()) {
-        out.extend(page.keys.iter_mut().map(|k| &mut k.icon));
+        for k in &mut page.keys {
+            let KeyBinding { icon, second, more, .. } = k;
+            out.push(icon);
+            // (the pictures of its other states go along too)
+            out.extend(second.iter_mut().chain(more.iter_mut()).map(|s| &mut s.icon));
+        }
         out.extend(page.knobs.iter_mut().map(|k| &mut k.icon));
     }
     out.extend(p.round.iter_mut().chain(p.square.iter_mut()).map(|k| &mut k.icon));
@@ -236,14 +241,22 @@ pub type Visit<'a> = dyn FnMut(String, &mut Action) + 'a;
 impl KeyBinding {
     /// No name, picture or action: nothing is lost when it is covered or cleared.
     pub fn is_empty(&self) -> bool {
-        self.label.is_empty() && self.icon.is_empty() && self.action == Action::None && self.fn_action == Action::None && self.second.is_none()
+        self.label.is_empty()
+            && self.icon.is_empty()
+            && self.action == Action::None
+            && self.fn_action == Action::None
+            && self.second.is_none()
+            && self.more.is_empty()
     }
 
     pub fn for_each_top(&mut self, place: &str, f: &mut Visit) {
         f(place.to_string(), &mut self.action);
         f(t!("{place} with Fn", place = place), &mut self.fn_action);
-        if let Some(s) = &mut self.second {
-            f(t!("{place}, second state", place = place), &mut s.action);
+        for (i, s) in self.other_states_mut().enumerate() {
+            match i {
+                0 => f(t!("{place}, second state", place = place), &mut s.action),
+                _ => f(t!("{place}, state {n}", place = place, n = i + 2), &mut s.action),
+            }
         }
     }
 }
@@ -253,6 +266,10 @@ impl KnobBinding {
         f(t!("{place} left", place = place), &mut self.left);
         f(t!("{place} right", place = place), &mut self.right);
         f(t!("{place} press", place = place), &mut self.press);
+        // (with Fn held: judged, bounded and followed like the others)
+        f(t!("{place} left with Fn", place = place), &mut self.fn_left);
+        f(t!("{place} right with Fn", place = place), &mut self.fn_right);
+        f(t!("{place} press with Fn", place = place), &mut self.fn_press);
     }
 }
 

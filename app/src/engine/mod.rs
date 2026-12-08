@@ -29,11 +29,12 @@ pub struct Live {
     pub profile: usize,
     pub page: usize,
     pub knob_page: usize,
-    /// Keys with two states that are in their second now: (profile, page, key). Kept
-    /// while CTnext runs (not saved: a restart starts every key in its first state).
-    pub toggled: BTreeSet<(usize, usize, usize)>,
+    /// Keys with several states that are not in their first now: (profile, page, key)
+    /// to the state shown (from 0). Kept while CTnext runs (not saved: a restart starts
+    /// every key in its first state).
+    pub key_states: BTreeMap<(usize, usize, usize), usize>,
     /// The stopwatches of keys with a Timer action: (profile, page, key). Kept while
-    /// CTnext runs, as `toggled`.
+    /// CTnext runs, as `key_states`.
     pub timers: HashMap<(usize, usize, usize), Stopwatch>,
     /// The Mac is locked or asleep: the console is dark (see `sleep_mac`).
     pub asleep: bool,
@@ -56,6 +57,9 @@ pub struct Live {
     pub fn_combined: bool,
     /// A button doing its Fn action now (the Mac's Fn is let go meanwhile).
     pub fn_action_by: Option<Control>,
+    /// A page shown while a button is held (the Fn page, or "Show a page while held"):
+    /// where to go back to when it is let go.
+    pub peek: Option<Peek>,
     /// Buttons holding a modifier key down ("Toets vasthouden").
     pub holding: HashMap<Control, String>,
     pub flash: HashMap<Control, Instant>,
@@ -123,6 +127,17 @@ pub struct Live {
     pub show_hints: bool,
     /// Letter tiles on keys without a picture (setting).
     pub letter_tiles: bool,
+}
+
+/// Where the console was before a page was shown while a button is held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Peek {
+    /// The button held.
+    pub by: Control,
+    pub profile: usize,
+    pub page: usize,
+    pub knob_page: usize,
+    pub wheel_page: Option<usize>,
 }
 
 /// What 1-8 do in keyboard mode: the keys printed under them.
@@ -533,6 +548,7 @@ impl Live {
             fn_down_at: None,
             fn_combined: false,
             fn_action_by: None,
+            peek: None,
             holding: HashMap::new(),
             flash: HashMap::new(),
             touches: HashMap::new(),
@@ -569,7 +585,7 @@ impl Live {
             ghost_spots: Vec::new(),
             show_hints: false,
             letter_tiles: false,
-            toggled: BTreeSet::new(),
+            key_states: BTreeMap::new(),
             timers: HashMap::new(),
             asleep: false,
             left_at: HashMap::new(),
@@ -652,6 +668,50 @@ impl Live {
         true
     }
 
+    /// Shows page `page` for as long as button `by` is held (see `peek`). Returns true
+    /// when the page changed. A page that is not there, the page already shown or a
+    /// second button while one is held change nothing.
+    pub fn start_peek(&mut self, by: Control, page: usize) -> bool {
+        if self.peek.is_some() || page >= self.prof().pages.len() || page == self.page {
+            return false;
+        }
+        let peek = Peek { by, profile: self.profile, page: self.page, knob_page: self.knob_page, wheel_page: self.wheel_page };
+        self.set_page(page);
+        self.peek = Some(peek);
+        true
+    }
+
+    /// Button `c` was let go: the page from before it was held comes back (true: it did).
+    pub fn end_peek(&mut self, c: Control) -> bool {
+        match self.peek.take() {
+            Some(peek) if peek.by == c => {
+                self.back_from_peek(peek);
+                true
+            }
+            other => {
+                self.peek = other;
+                false
+            }
+        }
+    }
+
+    /// Back to the pages from before a page was shown while held (as far as they are
+    /// still there: the window may have removed some meanwhile).
+    fn back_from_peek(&mut self, peek: Peek) {
+        if peek.profile != self.profile {
+            return;
+        }
+        self.set_page(peek.page);
+        self.knob_page = peek.knob_page.min(self.prof().knob_pages().len().saturating_sub(1));
+        self.show_wheel_page(peek.wheel_page.filter(|w| *w < self.prof().wheel_pages.len()));
+    }
+
+    /// A page is shown while a console Fn button is held: its keys and knobs do what
+    /// they do on that page (not their Fn actions), and the Mac must not see Fn with them.
+    pub fn peeking_with_fn(&self) -> bool {
+        self.fn_held_by.is_some() && self.peek.as_ref().is_some_and(|p| Some(p.by) == self.fn_held_by)
+    }
+
     /// Returns true when the page actually changed.
     pub fn set_page(&mut self, p: usize) -> bool {
         let n = self.prof().pages.len();
@@ -686,11 +746,11 @@ impl Live {
             return;
         }
         let before = self.prof().name.clone();
-        // which keys show their second state goes by place: when profiles or pages were
+        // which keys show another state than their first goes by place: when profiles or pages were
         // added, removed or moved, those places may be other keys now (all first again)
         let places = |ps: &[Profile]| ps.iter().map(|p| (p.name.clone(), p.pages.iter().map(|g| g.name.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
         if places(&self.profiles) != places(&profiles) {
-            self.toggled.clear();
+            self.key_states.clear();
         }
         self.profiles = profiles;
         self.profile = shown.min(self.profiles.len() - 1);
@@ -712,6 +772,11 @@ impl Live {
     pub fn set_profile(&mut self, i: usize) -> bool {
         if i == self.profile || i >= self.profiles.len() {
             return false;
+        }
+        // a page shown while a button is held: the profile is left where it was before
+        // (and letting go later leaves the new profile alone)
+        if let Some(peek) = self.peek.take() {
+            self.back_from_peek(peek);
         }
         // where this one is now, for when it comes back
         let leaving = self.prof().name.clone();
@@ -953,14 +1018,18 @@ impl Live {
         c
     }
 
-    /// Touch key `i` of this page as it is shown now: a key with two states in its
-    /// second shows (and does) that one.
+    /// Touch key `i` of this page as it is shown now: a key with several states shows
+    /// (and does) the state it is in.
     pub fn key_shown(&self, i: usize) -> KeyBinding {
-        let mut k = self.cur_page().keys.get(i).cloned().unwrap_or_default();
-        if self.toggled.contains(&(self.profile, self.page, i)) {
-            k.swap_state();
-        }
-        k
+        let k = self.cur_page().keys.get(i).cloned().unwrap_or_default();
+        k.in_state(self.state_of_key(i))
+    }
+
+    /// The state touch key `i` of this page is in (from 0; always within its states:
+    /// one removed since starts it at the first again).
+    pub fn state_of_key(&self, i: usize) -> usize {
+        let count = self.cur_page().keys.get(i).map_or(1, KeyBinding::state_count);
+        self.key_states.get(&(self.profile, self.page, i)).copied().filter(|s| *s < count).unwrap_or(0)
     }
 
     /// A press of `held` long on stopwatch key `i` of this page.
@@ -968,15 +1037,17 @@ impl Live {
         self.timers.entry((self.profile, self.page, i)).or_default().press(held, now);
     }
 
-    /// A press on touch key `i`: what it does now. A key with two states does what the
-    /// state shown does and switches to the other.
+    /// A press on touch key `i`: what it does now. A key with several states does what
+    /// the state shown does and goes to the next (after the last, the first again).
     pub fn press_key(&mut self, i: usize) -> Action {
         let k = self.key_shown(i);
-        if k.second.is_some() {
+        let count = k.state_count();
+        if count > 1 {
             let at = (self.profile, self.page, i);
-            if !self.toggled.remove(&at) {
-                self.toggled.insert(at);
-            }
+            match (self.state_of_key(i) + 1) % count {
+                0 => self.key_states.remove(&at),
+                next => self.key_states.insert(at, next),
+            };
         }
         k.action
     }
@@ -1129,6 +1200,12 @@ impl Live {
         let hints: [String; 3] = std::array::from_fn(|i| {
             // a plug-in's value (the volume, say) comes before the hint
             let face = crate::plugins::face(&format!("n{}", base + i)).filter(|f| !f.text.is_empty() || f.problem.is_some());
+            // a console Fn button held: what the knob does with Fn
+            let kb = &k[base + i];
+            if self.fn_held_by.is_some() && !self.peeking_with_fn() && [&kb.fn_left, &kb.fn_right, &kb.fn_press].iter().any(|a| **a != Action::None) {
+                let part = |a: &Action| if *a == Action::None { "—".to_string() } else { a.describe() };
+                return format!("Fn ← {}\nFn → {}", part(&kb.fn_left), part(&kb.fn_right));
+            }
             // an info knob: its value (the clock, a meter of the Mac) in place of the hint
             if let Some(what) = knob_info(&k[base + i]) {
                 return info_line(what);
@@ -1464,6 +1541,8 @@ fn apply_here(live: &mut Live, a: Action, fx: &mut Fx) {
             fx.all |= live.set_page(previous);
         }
         Action::GotoPage { page } => fx.all |= live.set_page(page),
+        // (only as long as a round or square button is held: see `input::pressed`)
+        Action::HoldPage { .. } => {}
         Action::GotoKnobPage { page } => {
             live.knob_page = page.min(live.prof().knob_pages().len() - 1);
             fx.all = true;

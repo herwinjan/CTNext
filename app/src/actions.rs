@@ -68,7 +68,7 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::Resolve { control, step } => crate::finalcut_mac::resolve_adjust(control, *step),
         Action::FinalCutApply { what, name } => crate::finalcut_mac::apply_named(what == "transition", name),
         // "Probeer" in the editor: a short press of the Mac's Fn key
-        Action::MacFn => mac_fn(true).and_then(|_| mac_fn(false)),
+        Action::MacFn { .. } => mac_fn(true).and_then(|_| mac_fn(false)),
         Action::HoldKey { key } => hold_key(key, true).and_then(|_| hold_key(key, false)),
         Action::Wait { ms } => {
             std::thread::sleep(std::time::Duration::from_millis((*ms).min(10_000) as u64));

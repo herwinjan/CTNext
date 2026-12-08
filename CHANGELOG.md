@@ -2,6 +2,17 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.48 — December 2026
+
+- An Fn page: while you hold Fn, the console can show a page of the profile (your
+  meters, say), with its keys and knobs working; let go, and you are back. Any other
+  round or square button can do the same ("Show a page while held"). A double-click on
+  the button in the window opens that page.
+- A touch key can have up to 8 states, each with its own name, picture and action; each
+  press does the state shown and goes to the next.
+- Knobs can have their own actions while a console Fn button is held (Fn + turn left,
+  right, press); while Fn is held, the knob's screen shows them.
+
 ## 0.47 — December 2026
 
 - New actions: a stopwatch on a touch key; switching the sound output (the key of the

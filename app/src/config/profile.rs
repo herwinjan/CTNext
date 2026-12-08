@@ -62,6 +62,7 @@ impl Page {
     pub fn normalise(&mut self) {
         self.keys.resize_with(12, KeyBinding::default);
         self.knobs.resize_with(6, KnobBinding::default);
+        self.keys.iter_mut().for_each(KeyBinding::normalise_states);
     }
 
     pub fn for_each_top(&mut self, place: &str, f: &mut Visit) {
@@ -137,10 +138,10 @@ impl Profile {
             }
         }
         fn key(k: &KeyBinding, is: &mut dyn FnMut(&str) -> bool) -> bool {
-            has(&k.action, is) || has(&k.fn_action, is) || k.second.as_ref().is_some_and(|s| has(&s.action, is))
+            has(&k.action, is) || has(&k.fn_action, is) || k.other_states().any(|s| has(&s.action, is))
         }
         fn knob(k: &KnobBinding, is: &mut dyn FnMut(&str) -> bool) -> bool {
-            has(&k.left, is) || has(&k.right, is) || has(&k.press, is)
+            [&k.left, &k.right, &k.press, &k.fn_left, &k.fn_right, &k.fn_press].into_iter().any(|a| has(a, is))
         }
         self.pages.iter().chain(self.knob_pages.iter()).any(|p| p.keys.iter().any(|k| key(k, is)) || p.knobs.iter().any(|k| knob(k, is)))
             || self.round.iter().any(|k| key(k, is))
@@ -219,6 +220,7 @@ impl Profile {
         };
         for page in self.pages.iter_mut().chain(self.knob_pages.iter_mut()) {
             page.keys.iter_mut().for_each(|k| fix(&mut k.icon));
+            page.keys.iter_mut().flat_map(KeyBinding::other_states_mut).for_each(|s| fix(&mut s.icon));
             page.knobs.iter_mut().for_each(|k| fix(&mut k.icon));
         }
         self.round.iter_mut().chain(self.square.iter_mut()).for_each(|k| fix(&mut k.icon));
@@ -237,7 +239,14 @@ impl Profile {
         self.for_each_top("", &mut |_, a| a.cap_depth(0));
         self.for_each_action_mut(&mut |a| {
             let gone = match a {
-                Action::GotoPage { page } => *page >= pages,
+                Action::GotoPage { page } | Action::HoldPage { page } => *page >= pages,
+                // (the Fn button stays the Fn button, without its page)
+                Action::MacFn { page } => {
+                    if page.is_some_and(|p| p >= pages) {
+                        *page = None;
+                    }
+                    false
+                }
                 Action::GotoKnobPage { page } => *page >= knob_pages,
                 Action::GotoWheelPage { page } => *page >= wheel_pages,
                 _ => false,
@@ -286,7 +295,7 @@ impl Profile {
         let shift = |p: usize| if p >= index { p + 1 } else { p };
         let shared_knobs = self.knob_pages.is_empty();
         self.for_each_action_mut(&mut |a| match a {
-            Action::GotoPage { page } => *page = shift(*page),
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = shift(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = shift(*page),
             _ => {}
         });
@@ -336,7 +345,9 @@ impl Profile {
             Action::GotoPage { page } | Action::GotoKnobPage { page } if *page == index && (shared_knobs || matches!(a, Action::GotoPage { .. })) => {
                 *a = Action::None
             }
-            Action::GotoPage { page } => *page = remap(*page),
+            Action::HoldPage { page } if *page == index => *a = Action::None,
+            Action::MacFn { page } if *page == Some(index) => *page = None,
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = remap(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = remap(*page),
             _ => {}
         });
@@ -360,7 +371,7 @@ impl Profile {
         self.pages.insert(to, page);
         let map = |i: usize| moved_index(i, from, to);
         self.for_each_action_mut(&mut |a| match a {
-            Action::GotoPage { page } => *page = map(*page),
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = map(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = map(*page),
             _ => {}
         });
@@ -650,12 +661,12 @@ impl Profile {
             key("Undo", [255, 255, 255], sc("cmd+z")),
             key("Save", [255, 255, 255], sc("cmd+s")),
             key(t!("Keys"), [255, 255, 255], Action::KeyboardMode),
-            key("Fn", FN_BLUE, Action::MacFn),
+            key("Fn", FN_BLUE, Action::MacFn { page: None }),
             key("A ▲", [255, 255, 255], sc("up")),
             key("B ▼", [255, 255, 255], sc("down")),
             key("C ←", [255, 255, 255], sc("left")),
             key("D →", [255, 255, 255], sc("right")),
-            key("Fn", FN_BLUE, Action::MacFn),
+            key("Fn", FN_BLUE, Action::MacFn { page: None }),
             key("E", [255, 255, 255], sc("escape")),
         ];
         // as the original: Fn+Home = main profile, Fn+Enter = Escape
@@ -765,6 +776,7 @@ impl Profile {
         }
         self.round.resize_with(8, KeyBinding::default);
         self.square.resize_with(12, KeyBinding::default);
+        self.round.iter_mut().chain(self.square.iter_mut()).for_each(KeyBinding::normalise_states);
         self.fix_links();
         self.modernise_icons();
         // stand-in symbols of Final Cut commands: our own drawings now
@@ -791,7 +803,7 @@ impl Profile {
             for i in [5, 10] {
                 let k = &mut self.square[i];
                 if k.action == Action::None && k.label.trim().eq_ignore_ascii_case("fn") {
-                    k.action = Action::MacFn;
+                    k.action = Action::MacFn { page: None };
                 }
             }
         }

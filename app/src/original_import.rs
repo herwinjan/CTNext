@@ -1212,7 +1212,9 @@ fn insert_wheel_page(profile: &mut Profile, at: usize, page: WheelPage) {
     profile.wheel_pages.insert(at, page);
     for p in profile.pages.iter_mut().chain(profile.knob_pages.iter_mut()) {
         p.keys.iter_mut().for_each(|k| [&mut k.action, &mut k.fn_action].into_iter().for_each(|a| moved(a, at)));
-        p.knobs.iter_mut().for_each(|k| [&mut k.left, &mut k.right, &mut k.press].into_iter().for_each(|a| moved(a, at)));
+        p.knobs
+            .iter_mut()
+            .for_each(|k| [&mut k.left, &mut k.right, &mut k.press, &mut k.fn_left, &mut k.fn_right, &mut k.fn_press].into_iter().for_each(|a| moved(a, at)));
     }
     for k in profile.round.iter_mut().chain(profile.square.iter_mut()) {
         [&mut k.action, &mut k.fn_action].into_iter().for_each(|a| moved(a, at));
@@ -1416,7 +1418,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
     // the original counts the square buttons per block, column by column
     const SQUARE: [usize; 12] = [0, 2, 4, 1, 3, 5, 6, 8, 10, 7, 9, 11];
     let set = |k: &mut KeyBinding, c: &Value, named: bool| {
-        if k.action == Action::MacFn {
+        if matches!(k.action, Action::MacFn { .. }) {
             return;
         }
         let press = string(c, "pressAction");
@@ -1719,7 +1721,7 @@ pub fn relink_with(p: &mut Profile, known: &mut dyn FnMut(&str, Option<i32>) -> 
         for k in &mut page.keys {
             fix(&mut k.action, known, None, &mut n);
             fix(&mut k.fn_action, known, None, &mut n);
-            if let Some(s) = &mut k.second {
+            for s in k.other_states_mut() {
                 fix(&mut s.action, known, None, &mut n);
             }
         }

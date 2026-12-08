@@ -55,8 +55,10 @@ impl Clip {
         }
         let mut clip = serde_json::from_str::<Text>(text.trim()).ok().filter(|t| t.ctnext == 1)?.clip;
         // the same checks as for a file: 12 keys and 6 knobs, numbers within bounds
-        if let Clip::Pagina(p) = &mut clip {
-            p.normalise();
+        match &mut clip {
+            Clip::Pagina(p) => p.normalise(),
+            Clip::Schermtoets(k) | Clip::RondeKnop(k) | Clip::VierkanteKnop(k) => k.normalise_states(),
+            _ => {}
         }
         // pictures of earlier versions become Tabler icons
         let fix = |icon: &mut String| {
@@ -65,10 +67,14 @@ impl Clip {
             }
         };
         match &mut clip {
-            Clip::Schermtoets(k) | Clip::RondeKnop(k) | Clip::VierkanteKnop(k) => fix(&mut k.icon),
+            Clip::Schermtoets(k) | Clip::RondeKnop(k) | Clip::VierkanteKnop(k) => {
+                fix(&mut k.icon);
+                k.other_states_mut().for_each(|s| fix(&mut s.icon));
+            }
             Clip::Draaiknop(k) | Clip::Draaiwiel(k) => fix(&mut k.icon),
             Clip::Pagina(p) => {
                 p.keys.iter_mut().for_each(|k| fix(&mut k.icon));
+                p.keys.iter_mut().flat_map(KeyBinding::other_states_mut).for_each(|s| fix(&mut s.icon));
                 p.knobs.iter_mut().for_each(|k| fix(&mut k.icon));
             }
         }

@@ -27,6 +27,17 @@ pub fn is_meter(what: &str) -> bool {
 /// (the clock and meters, the clipboard, the stopwatch). Elsewhere they are greyed out.
 pub const TOUCH_KEY_ONLY: [usize; 3] = [26, 36, 39];
 
+/// The kinds of action that only work on a round or square button: they last as long as
+/// it is held (a page shown meanwhile). Elsewhere they are greyed out.
+pub const BUTTON_ONLY: [usize; 1] = [42];
+
+impl Action {
+    /// (for an action left out of the settings file while there is none)
+    pub fn is_nothing(&self) -> bool {
+        *self == Action::None
+    }
+}
+
 /// (for a flag that is left out of the settings file while off)
 fn is_false(b: &bool) -> bool {
     !*b
@@ -113,8 +124,18 @@ pub enum Action {
     System {
         function: String,
     },
-    /// The Mac's own Fn (Globe) key: held down for as long as the button is held.
-    MacFn,
+    /// The Mac's own Fn (Globe) key: held down for as long as the button is held. With a
+    /// page: that page of the profile is shown meanwhile (the "Fn page"), and the one
+    /// before comes back when it is let go.
+    MacFn {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<usize>,
+    },
+    /// Shows a page of the profile for as long as the button is held; let go, the page
+    /// before comes back (round and square buttons only).
+    HoldPage {
+        page: usize,
+    },
     /// Show one of the profile's wheel pages on the big wheel.
     GotoWheelPage {
         page: usize,
@@ -495,7 +516,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 42] = [
+    pub const KINDS: [&'static str; 43] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -538,6 +559,7 @@ impl Action {
         "Stopwatch",
         "Sound output",
         "Play a sound",
+        "Show a page while held",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -564,7 +586,7 @@ impl Action {
             Action::Sequence { .. } => 19,
             Action::Wait { .. } => 20,
             Action::System { .. } => 21,
-            Action::MacFn => 22,
+            Action::MacFn { .. } => 22,
             Action::GotoWheelPage { .. } => 23,
             Action::HoldKey { .. } => 24,
             Action::Mouse { .. } => 25,
@@ -584,6 +606,7 @@ impl Action {
             Action::Timer => 39,
             Action::AudioOutput { .. } => 40,
             Action::PlaySound { .. } => 41,
+            Action::HoldPage { .. } => 42,
         }
     }
 
@@ -610,7 +633,7 @@ impl Action {
             19 => Action::Sequence { steps: vec![Action::None] },
             20 => Action::Wait { ms: 300 },
             21 => Action::System { function: "mission_control".into() },
-            22 => Action::MacFn,
+            22 => Action::MacFn { page: None },
             23 => Action::GotoWheelPage { page: 0 },
             24 => Action::HoldKey { key: "alt".into() },
             25 => Action::Mouse { dx: 2, dy: 0, drag: false },
@@ -630,6 +653,7 @@ impl Action {
             39 => Action::Timer,
             40 => Action::AudioOutput { device: String::new() },
             41 => Action::PlaySound { path: String::new() },
+            42 => Action::HoldPage { page: 0 },
             _ => Action::None,
         }
     }
@@ -718,7 +742,9 @@ impl Action {
                 if parts.is_empty() { t!("Several actions (empty)").into() } else { parts.join(" → ") }
             }
             Action::Wait { ms } => t!("Wait {s} s", s = seconds_text(*ms)),
-            Action::MacFn => t!("The Mac's Fn key").into(),
+            Action::MacFn { page: None } => t!("The Mac's Fn key").into(),
+            Action::MacFn { page: Some(page) } => t!("The Mac's Fn key, page {p0} meanwhile", p0 = page + 1),
+            Action::HoldPage { page } => t!("Page {p0} while held", p0 = page + 1),
             Action::GotoWheelPage { page } => t!("Wheel page {p0}", p0 = page + 1),
             Action::KeyboardMode => "Keyboard mode".into(),
             Action::MainProfile => "Go to main profile".into(),
@@ -778,11 +804,15 @@ pub struct KeyBinding {
     /// Its colour is the page's (the colour of the page's first key) instead of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_color: bool,
-    /// A touch key with two states (on/off): a press does what the state shown does and
-    /// switches to the other. This is the second state; the first is the key's own name,
-    /// picture and action.
+    /// A touch key with several states: a press does what the state shown does and goes
+    /// to the next (after the last, the first again). This is the second state; the first
+    /// is the key's own name, picture and action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second: Option<KeyState>,
+    /// States 3, 4, … of a key with more than two (see `second`; at most `MAX_STATES` in
+    /// all). Apart from `second`, so a key with two is written as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<KeyState>,
     /// The letters on its tile when it has no picture (empty: from its name; up to three).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub letters: String,
@@ -817,23 +847,121 @@ pub struct StateLook {
     pub accent: Accent,
 }
 
+/// The states a touch key can have at most (its own and `second` included).
+pub const MAX_STATES: usize = 8;
+
 impl KeyBinding {
-    /// Its two states change places (name, picture, colour, style, action): to show or
-    /// edit the second as if it were the key. Nothing for a key with one state.
-    pub fn swap_state(&mut self) {
-        if let Some(s) = &mut self.second {
-            std::mem::swap(&mut self.label, &mut s.label);
-            std::mem::swap(&mut self.icon, &mut s.icon);
-            std::mem::swap(&mut self.icon_tint, &mut s.icon_tint);
-            std::mem::swap(&mut self.action, &mut s.action);
-            let mine = StateLook { color: self.color, page_color: self.page_color, style: self.style, accent: self.accent };
-            // (none of its own yet: it looks as the first)
-            let theirs = s.look.replace(mine).unwrap_or(mine);
-            self.color = theirs.color;
-            self.page_color = theirs.page_color;
-            self.style = theirs.style;
-            self.accent = theirs.accent;
+    /// How many states it has: 1 for a plain key.
+    pub fn state_count(&self) -> usize {
+        match self.second {
+            Some(_) => (2 + self.more.len()).min(MAX_STATES),
+            None => 1,
         }
+    }
+
+    /// State `i` (from 0) other than its own: `second` for 1, then `more`.
+    fn other_state_mut(&mut self, i: usize) -> Option<&mut KeyState> {
+        if i >= self.state_count() {
+            return None;
+        }
+        match i {
+            0 => None,
+            1 => self.second.as_mut(),
+            _ => self.more.get_mut(i - 2),
+        }
+    }
+
+    /// Its states other than its own (the second, then the others).
+    pub fn other_states_mut(&mut self) -> impl Iterator<Item = &mut KeyState> {
+        self.second.iter_mut().chain(self.more.iter_mut())
+    }
+
+    /// Its states other than its own (the second, then the others).
+    pub fn other_states(&self) -> impl Iterator<Item = &KeyState> {
+        self.second.iter().chain(self.more.iter())
+    }
+
+    /// The key as it shows and acts in state `i` (from 0): that state's name, picture,
+    /// colour, style and action in the key's place. A state it does not have: its own.
+    pub fn in_state(&self, i: usize) -> KeyBinding {
+        let mut k = self.clone();
+        k.swap_with_state(i);
+        k
+    }
+
+    /// Changes `f` makes to the key go to state `i`: it takes the key's place while
+    /// they are made (a state it does not have: the key itself).
+    pub fn edit_state<R>(&mut self, i: usize, f: impl FnOnce(&mut KeyBinding) -> R) -> R {
+        self.swap_with_state(i);
+        let r = f(self);
+        self.swap_with_state(i);
+        r
+    }
+
+    /// Its own state and state `i` change places (name, picture, colour, style, action):
+    /// to show or edit state `i` as if it were the key. Done twice, all is as before.
+    /// Nothing for 0 or a state it does not have.
+    pub fn swap_with_state(&mut self, i: usize) {
+        let (mut label, mut icon, mut icon_tint, mut action) =
+            (std::mem::take(&mut self.label), std::mem::take(&mut self.icon), self.icon_tint, std::mem::take(&mut self.action));
+        let mine = StateLook { color: self.color, page_color: self.page_color, style: self.style, accent: self.accent };
+        let mut theirs = mine;
+        if let Some(s) = self.other_state_mut(i) {
+            std::mem::swap(&mut label, &mut s.label);
+            std::mem::swap(&mut icon, &mut s.icon);
+            std::mem::swap(&mut icon_tint, &mut s.icon_tint);
+            std::mem::swap(&mut action, &mut s.action);
+            // (none of its own yet: it looks as the first)
+            theirs = s.look.replace(mine).unwrap_or(mine);
+        }
+        (self.label, self.icon, self.icon_tint, self.action) = (label, icon, icon_tint, action);
+        self.color = theirs.color;
+        self.page_color = theirs.page_color;
+        self.style = theirs.style;
+        self.accent = theirs.accent;
+    }
+
+    /// A new state after the last: it looks as the key's own, doing nothing yet. Its
+    /// number (from 0); None when it has `MAX_STATES` already.
+    pub fn add_state(&mut self) -> Option<usize> {
+        self.normalise_states();
+        let n = self.state_count();
+        if n >= MAX_STATES {
+            return None;
+        }
+        let new = KeyState { label: self.label.clone(), icon: self.icon.clone(), icon_tint: self.icon_tint, action: Action::None, look: None };
+        match self.second {
+            None => self.second = Some(new),
+            Some(_) => self.more.push(new),
+        }
+        Some(n)
+    }
+
+    /// Removes state `i` (from 0); the ones after it move up. Removing its own state,
+    /// the second takes its place. A key with one state keeps it (nothing to remove).
+    pub fn remove_state(&mut self, i: usize) {
+        let n = self.state_count();
+        if n < 2 || i >= n {
+            return;
+        }
+        if i == 0 {
+            self.swap_with_state(1);
+            return self.remove_state(1);
+        }
+        if i == 1 {
+            self.second = if self.more.is_empty() { None } else { Some(self.more.remove(0)) };
+        } else if i - 2 < self.more.len() {
+            self.more.remove(i - 2);
+        }
+    }
+
+    /// States from a file as this CTnext keeps them: states beyond `MAX_STATES` are left
+    /// out, and further states without a second make the first of them the second.
+    pub fn normalise_states(&mut self) {
+        if self.second.is_none() && !self.more.is_empty() {
+            self.second = Some(self.more.remove(0));
+        }
+        self.more.truncate(MAX_STATES - 2);
     }
 }
 
@@ -955,6 +1083,14 @@ pub struct KnobBinding {
     /// ("● Shift+Z"). Empty: CTnext's.
     #[serde(default)]
     pub hint: String,
+    /// With a console Fn button held: turning left, right and pressing (None: as without
+    /// Fn, and the Mac sees Fn). A knob with two jobs: coarse and fine, say.
+    #[serde(default, skip_serializing_if = "Action::is_nothing")]
+    pub fn_left: Action,
+    #[serde(default, skip_serializing_if = "Action::is_nothing")]
+    pub fn_right: Action,
+    #[serde(default, skip_serializing_if = "Action::is_nothing")]
+    pub fn_press: Action,
 }
 
 /// How a wheel page uses the round screen.

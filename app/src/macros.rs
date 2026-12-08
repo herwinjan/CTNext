@@ -76,7 +76,7 @@ pub fn is_console_step(a: &Action) -> bool {
 
 /// Steps that go to the app in front (keys, typing, mouse).
 fn needs_focus(a: &Action) -> bool {
-    matches!(a, Action::Shortcut { .. } | Action::Text { .. } | Action::HoldKey { .. } | Action::Scroll { .. } | Action::Mouse { .. } | Action::MacFn)
+    matches!(a, Action::Shortcut { .. } | Action::Text { .. } | Action::HoldKey { .. } | Action::Scroll { .. } | Action::Mouse { .. } | Action::MacFn { .. })
 }
 
 /// Every step in order, with nested "Meerdere acties" spelled out.

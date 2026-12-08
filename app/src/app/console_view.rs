@@ -619,6 +619,8 @@ impl CtnextApp {
 pub(super) fn navigation_in(a: &Action) -> Option<Action> {
     match a {
         Action::Sequence { steps } => steps.iter().rev().find(|s| is_navigation(s)).cloned(),
+        // a page shown while held (the Fn page): to that page, to fill it in
+        Action::HoldPage { page } | Action::MacFn { page: Some(page) } => Some(Action::GotoPage { page: *page }),
         a => is_navigation(a).then(|| a.clone()),
     }
 }
@@ -656,6 +658,8 @@ mod tests {
         // a workspace button of an imported Lightroom profile: its page, not Lightroom
         let workspace = Action::Sequence { steps: vec![Action::Lightroom { parameter: "LibraryGrid".into(), direction: 0 }, Action::GotoPage { page: 5 }] };
         assert_eq!(navigation_in(&workspace), Some(Action::GotoPage { page: 5 }));
+        assert_eq!(navigation_in(&Action::MacFn { page: Some(4) }), Some(Action::GotoPage { page: 4 }), "the Fn page");
+        assert_eq!(navigation_in(&Action::MacFn { page: None }), None);
         let keys = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+q".into() }] };
         assert_eq!(navigation_in(&keys), None);
     }

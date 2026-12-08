@@ -15,7 +15,7 @@
 //!
 //! The texts here are for the agent, not for the person: always English, not translated.
 
-use crate::config::{Action, Finding, KeyBinding, KeyStyle, KnobBinding, MAX_PAGES, PALETTE, Page, Profile};
+use crate::config::{Action, Finding, KeyBinding, KeyStyle, KnobBinding, MAX_PAGES, MAX_STATES, PALETTE, Page, Profile};
 use crate::plugins::Manifest;
 use crate::protocol::Model;
 use serde::Deserialize;
@@ -77,8 +77,14 @@ pub fn tools() -> Value {
     // (apart: one json! that deep goes past the macro's limit)
     let second = json!({
         "type": "object",
-        "description": "Touch key only: a second state (on/off). Each press does what the state shown does and switches to the other. {\"remove\": true} takes it away.",
+        "description": "Touch key only: a second state (on/off). Each press does what the state shown does and goes to the next state (after the last, the first again). {\"remove\": true} takes it away, with any further states.",
         "properties": { "label": { "type": "string" }, "icon": { "type": "string" }, "action": { "type": "object" }, "remove": { "type": "boolean" } }
+    });
+    let more = json!({
+        "type": "array",
+        "maxItems": MAX_STATES - 2,
+        "description": "Touch key with a second state only: its states 3, 4, … in order, each {label, icon, action}. What an item leaves out stays as that state has it (a new state starts as the key looks, doing nothing); states after the list are removed, so [] leaves two states.",
+        "items": { "type": "object", "properties": { "label": { "type": "string" }, "icon": { "type": "string" }, "action": { "type": "object" } } }
     });
     json!([
         {
@@ -129,12 +135,13 @@ pub fn tools() -> Value {
                                 "icon": { "type": "string", "description": "\"tabler:<name>\" from list_icons, or \"\" for none." },
                                 "style": { "type": "string", "enum": ["dark", "filled", "outlined", "icon_only", "minimal"], "description": "Keys only: how the touch key looks." },
                                 "action": action,
-                                "fn_action": { "type": "object", "description": "Key, round or square: what it does while a Fn button of the console is held." },
+                                "fn_action": { "type": "object", "description": "Round or square button: what it does while a Fn button of the console is held." },
                                 "left": { "type": "object", "description": "Knob or wheel: turning left." },
                                 "right": { "type": "object", "description": "Knob or wheel: turning right." },
                                 "press": { "type": "object", "description": "Knob or wheel: pressing it." },
                                 "hint": { "type": "string", "description": "Knob only: a small text of its own under its name on the console (at most 40 characters); \"\" for what CTnext says it does." },
-                                "second": second
+                                "second": second,
+                                "more": more
                             },
                             "required": ["control"]
                         }
@@ -447,7 +454,12 @@ fn icon(text: &str) -> Result<String, String> {
 fn action_json(a: &Action) -> Value {
     let mut a = a.clone();
     a.walk_mut(&mut |x| {
-        if let Action::GotoPage { page } | Action::GotoKnobPage { page } | Action::GotoWheelPage { page } = x {
+        if let Action::GotoPage { page }
+        | Action::GotoKnobPage { page }
+        | Action::GotoWheelPage { page }
+        | Action::HoldPage { page }
+        | Action::MacFn { page: Some(page) } = x
+        {
             *page = page.saturating_add(1);
         }
     });
@@ -462,8 +474,12 @@ fn key_json(k: &KeyBinding, mut out: Value) -> Value {
     if k.fn_action != Action::None {
         out["fn_action"] = action_json(&k.fn_action);
     }
+    let state = |s: &crate::config::KeyState| json!({ "label": s.label, "icon": icon_text(&s.icon), "action": action_json(&s.action) });
     if let Some(s) = &k.second {
-        out["second"] = json!({ "label": s.label, "icon": icon_text(&s.icon), "action": action_json(&s.action) });
+        out["second"] = state(s);
+    }
+    if !k.more.is_empty() {
+        out["more"] = Value::Array(k.more.iter().map(state).collect());
     }
     out
 }
@@ -566,6 +582,16 @@ struct Change {
     press: Option<Action>,
     hint: Option<String>,
     second: Option<SecondIn>,
+    more: Option<Vec<StateIn>>,
+}
+
+/// A further state of a key with several (see `KeyBinding::more`), as sent.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateIn {
+    label: Option<String>,
+    icon: Option<String>,
+    action: Option<Action>,
 }
 
 /// The second state of a key with two, as sent (see `KeyBinding::second`).
@@ -623,7 +649,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         | Action::Mute
         | Action::NextPage
         | Action::PrevPage
-        | Action::MacFn
+        | Action::MacFn { page: None }
         | Action::KeyboardMode
         | Action::MainProfile
         | Action::Back
@@ -683,7 +709,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             step(*dx, 500, "dx")?;
             step(*dy, 500, "dy")?;
         }
-        Action::GotoPage { page: n } => page(n, l.pages, "page")?,
+        Action::GotoPage { page: n } | Action::HoldPage { page: n } | Action::MacFn { page: Some(n) } => page(n, l.pages, "page")?,
         Action::GotoKnobPage { page: n } => page(n, l.knob_pages, "knob page")?,
         Action::GotoWheelPage { page: n } => page(n, l.wheel_pages, "wheel page")?,
         Action::Unavailable { .. } => return Err("\"Unavailable\" marks a command CTnext cannot do: it cannot be set.".into()),
@@ -824,8 +850,14 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
         if is_key && (c.left.is_some() || c.right.is_some() || c.press.is_some()) {
             return Err(at("a key or button has \"action\" and \"fn_action\", not left, right or press.".into()));
         }
-        if c.second.is_some() && c.control != "key" {
-            return Err(at("only a touch key has a \"second\" state.".into()));
+        if (c.second.is_some() || c.more.is_some()) && c.control != "key" {
+            return Err(at("only a touch key has a \"second\" state or \"more\".".into()));
+        }
+        if c.more.as_ref().is_some_and(|m| m.len() > MAX_STATES - 2) {
+            return Err(at(format!("a key has at most {MAX_STATES} states: \"more\" holds at most {} of them.", MAX_STATES - 2)));
+        }
+        if c.more.is_some() && c.second.as_ref().is_some_and(|s| s.remove) {
+            return Err(at("\"more\" needs a second state, and this change removes it.".into()));
         }
         if c.hint.is_some() && c.control != "knob" {
             return Err(at("only a knob has a \"hint\".".into()));
@@ -860,6 +892,15 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
             ))),
             None => None,
         };
+        let mut more = Vec::new();
+        for (n, s) in c.more.iter().flatten().enumerate() {
+            let what = format!("label of state {}", n + 3);
+            more.push((
+                s.label.as_deref().map(|l| clean(l, MAX_NAME, &what)).transpose().map_err(at)?,
+                s.icon.as_deref().map(icon).transpose().map_err(at)?,
+                act(&s.action).map_err(at)?,
+            ));
+        }
         let where_ = place(prof, &c, page);
         if is_key {
             let k = match c.control.as_str() {
@@ -893,7 +934,10 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
                 k.fn_action = a;
             }
             match second {
-                Some(None) => k.second = None,
+                Some(None) => {
+                    k.second = None;
+                    k.more.clear();
+                }
                 Some(Some((label, pic, action))) => {
                     // a new one starts as the first looks, doing nothing yet
                     let s = k.second.get_or_insert_with(|| crate::config::KeyState {
@@ -914,6 +958,29 @@ fn set_controls(profiles: &[Profile], console: Model, plugins: &[Arc<Manifest>],
                     }
                 }
                 None => {}
+            }
+            if c.more.is_some() {
+                if k.second.is_none() {
+                    return Err(at("\"more\" needs a second state first: send \"second\" too.".into()));
+                }
+                k.more.truncate(more.len());
+                for (n, (label, pic, action)) in more.into_iter().enumerate() {
+                    if n >= k.more.len() {
+                        // a new one starts as the first looks, doing nothing yet
+                        k.more.push(crate::config::KeyState { label: k.label.clone(), icon: k.icon.clone(), icon_tint: k.icon_tint, ..Default::default() });
+                    }
+                    let Some(s) = k.more.get_mut(n) else { break };
+                    if let Some(l) = label {
+                        s.label = l;
+                    }
+                    if let Some(p) = pic {
+                        s.icon_tint = !p.is_empty();
+                        s.icon = p;
+                    }
+                    if let Some(a) = action {
+                        s.action = a;
+                    }
+                }
             }
             // only what is new is asked about: what was there, the owner already has
             let mut was = before;
@@ -1028,6 +1095,7 @@ An action is a JSON object with a "type". Page numbers count from 1.
 ## Moving around on the console
 {"type":"NextPage"} {"type":"PrevPage"} {"type":"GotoPage","page":2}
 {"type":"GotoKnobPage","page":1} {"type":"GotoWheelPage","page":1}
+{"type":"HoldPage","page":5}               shows page 5 while the round or square button is held
 {"type":"GotoProfile","name":"Photoshop"} {"type":"MainProfile"} {"type":"Back"}
 
 ## Showing something
@@ -1074,6 +1142,7 @@ Put all of these in one set_controls call: the owner then gets one question. Ref
 ## Other
 {"type":"None"}            does nothing
 {"type":"MacFn"}           the Mac's Fn key, held (the console's Fn buttons)
+{"type":"MacFn","page":5}  the same, and page 5 is shown while it is held (the Fn page)
 {"type":"KeyboardMode"}    the console's keyboard mode (the Keyboard button)
 
 ## Good practice

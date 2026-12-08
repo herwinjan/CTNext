@@ -143,6 +143,10 @@ pub(super) fn forget_input(l: &mut Live, fx: &mut Fx) {
     if l.keyboard_held.take().is_some() {
         fx.all = true;
     }
+    // a page shown while a button was held: the one before
+    if let Some(peek) = l.peek {
+        fx.all |= l.end_peek(peek.by);
+    }
     if l.fn_held_by.take().is_some() {
         // never leave the Mac's Fn key stuck
         fx.push_mac_fn(false);

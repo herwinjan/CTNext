@@ -109,10 +109,12 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
         fx.all = true;
         return;
     }
-    // with a console Fn button held, a button's own Fn action wins
+    // with a console Fn button held, a button's own Fn action wins (a knob's only when
+    // no Fn page is shown: on that page it does what it does there)
     let fn_action = match c {
         Control::Round(i) => live.prof().round[i as usize].fn_action.clone(),
         Control::Square(i) => live.prof().square[i as usize].fn_action.clone(),
+        Control::Knob(_) if !live.peeking_with_fn() => live.knob_binding(c).fn_press,
         _ => Action::None,
     };
     if live.fn_held_by.is_some_and(|f| f != c) && fn_action != Action::None {
@@ -166,7 +168,7 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
         }
         return;
     }
-    if action == Action::MacFn {
+    if let Action::MacFn { page } = action {
         // (the same for Fn: one "down" per button)
         if live.fn_held_by == Some(c) {
             return;
@@ -176,6 +178,18 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
         live.fn_down_at = Some(now);
         live.fn_combined = false;
         fx.push_mac_fn(true);
+        // its page meanwhile (the Fn page), else knobs with an Fn action show it
+        if let Some(page) = page {
+            live.start_peek(c, page);
+        }
+        fx.all = true;
+        return;
+    }
+    // a page for as long as a round or square button is held
+    if let Action::HoldPage { page } = action {
+        if matches!(c, Control::Round(_) | Control::Square(_)) {
+            fx.all |= live.start_peek(c, page);
+        }
         return;
     }
     apply(live, action, fx);
@@ -198,9 +212,13 @@ pub(super) fn released(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
             fx.push_mac_fn(true);
         }
     }
+    // a page shown while this button was held: the one before comes back
+    fx.all |= live.end_peek(c);
     if live.fn_held_by == Some(c) {
         live.fn_held_by = None;
         fx.push_mac_fn(false);
+        // (and their own action again once it is let go)
+        fx.all = true;
         // a short press on its own, like tapping the Globe/Fn key
         let short = live.fn_down_at.take().is_some_and(|t| now.duration_since(t) < FN_TAP);
         if short && !live.fn_combined {
@@ -246,6 +264,19 @@ pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &
         None => b,
     };
     let action = if delta > 0 { b.right.clone() } else { b.left.clone() };
+    // a knob with Fn held: its own Fn turn (the Mac must not see Fn with it)
+    let fn_turn = if delta > 0 { b.fn_right.clone() } else { b.fn_left.clone() };
+    if matches!(c, Control::Knob(_)) && live.fn_held_by.is_some() && !live.peeking_with_fn() && fn_turn != Action::None {
+        fx.push_mac_fn(false);
+        for _ in 0..delta.unsigned_abs().min(10) {
+            apply(live, fn_turn.clone(), fx);
+        }
+        fx.push_mac_fn(true);
+        if let Control::Knob(i) = c {
+            fx.strips[(i >= 3) as usize] = true;
+        }
+        return;
+    }
     let once = matches!(action, Action::NextPage | Action::PrevPage);
     let times = if once { 1 } else { delta.unsigned_abs().min(10) };
     if !matches!(action, Action::Brightness { .. }) && live.wheel_page.is_none() {
@@ -253,8 +284,16 @@ pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &
         live.wheel_note = (label, action.describe());
         live.wheel_icon = (b.icon.clone(), b.icon_tint);
     }
+    // on the Fn page: what the knob does there, without the Mac seeing Fn
+    let fn_page = live.peeking_with_fn();
+    if fn_page {
+        fx.push_mac_fn(false);
+    }
     for _ in 0..times {
         apply(live, action.clone(), fx);
+    }
+    if fn_page {
+        fx.push_mac_fn(true);
     }
     fx.wheel = true;
 }
@@ -277,6 +316,12 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
                 live.flash.insert(Control::Key(k as u8), now);
                 live.used(Control::Key(k as u8));
                 fx.keys.insert(k);
+                // on the Fn page: the key does what it does there, without the Mac seeing Fn
+                let fn_page = live.peeking_with_fn();
+                if fn_page {
+                    live.fn_combined = true;
+                    fx.push_mac_fn(false);
+                }
                 let a = live.press_key(k);
                 let held = live.touch_began.get(&id).map(|b| now.saturating_duration_since(*b));
                 live.log_tap(k, &a, held, id, now);
@@ -286,6 +331,9 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
                     live.press_timer(k, held.unwrap_or_default(), now);
                 } else {
                     apply(live, a, fx);
+                }
+                if fn_page {
+                    fx.push_mac_fn(true);
                 }
             }
         }

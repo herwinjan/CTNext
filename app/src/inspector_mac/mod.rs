@@ -41,10 +41,14 @@ pub enum Edit {
     Hint(String),
     /// A touch key's own letters for its tile (empty: from its name).
     Letters(String),
-    /// A touch key gets a second state (true) or loses it.
-    TwoStates(bool),
-    /// Which state of a key with two is edited (true: the second).
-    ShowState(bool),
+    /// A touch key gets a second state (true) or goes back to one state.
+    SeveralStates(bool),
+    /// Which state of a key with several is edited (from 0).
+    ShowState(usize),
+    /// A key with several states gets one more after the last (and shows it).
+    AddState,
+    /// The state shown of a key with several is removed.
+    RemoveState,
     Style(KeyStyle),
     Accent(Accent),
     Color([u8; 3]),
@@ -171,6 +175,9 @@ pub struct ActionInfo {
     pub not_a_key: bool,
     /// A knob: "Info on the key" shows beside it, on the side screen.
     pub knob: bool,
+    /// A round or square button: actions that last while it is held can be chosen (see
+    /// `config::BUTTON_ONLY`).
+    pub button: bool,
     /// Before an action's settings: its area or slider, with its name (which → item,
     /// heading, name).
     pub names: BTreeMap<usize, (usize, String, String)>,
@@ -230,8 +237,8 @@ pub struct Shown {
     pub hint: Option<(String, String)>,
     /// A touch key: its own letters for its tile, and the automatic ones from its name.
     pub letters: Option<(String, String)>,
-    /// A touch key with two states: whether its second is the one edited.
-    pub two_states: Option<bool>,
+    /// A touch key with several states: the one edited (from 0) and how many it has.
+    pub states: Option<(usize, usize)>,
 }
 
 impl PartialEq for Canvas {
@@ -249,7 +256,7 @@ enum Slot {
     Hint,
     /// A touch key's own letters.
     Letters,
-    /// Which state of a key with two is edited.
+    /// Which state of a key with several is edited.
     State,
     Well,
     Check(fn(bool) -> Edit),
@@ -426,6 +433,8 @@ pub enum ChooseField {
     /// A sound output (its name; empty: the next one).
     Output,
     Page,
+    /// The page shown while the Fn button is held ("" none).
+    FnPage,
     KnobPage,
     WheelPage,
     Profile,
@@ -518,9 +527,10 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
         (Field::Choose(which, values), _) => {
             let v = pick(values)?;
             match (which, &mut a) {
-                (ChooseField::Page, Action::GotoPage { page })
+                (ChooseField::Page, Action::GotoPage { page } | Action::HoldPage { page })
                 | (ChooseField::KnobPage, Action::GotoKnobPage { page })
                 | (ChooseField::WheelPage, Action::GotoWheelPage { page }) => *page = v.parse().ok()?,
+                (ChooseField::FnPage, Action::MacFn { page }) => *page = v.parse().ok(),
                 (ChooseField::Profile, Action::GotoProfile { name }) => *name = v,
                 (ChooseField::Media, Action::Media { command }) => *command = v,
                 (ChooseField::System, Action::System { function }) => *function = v,
@@ -643,7 +653,7 @@ define_class!(
                     Some(Slot::Name) => Some(Edit::Name(sender.stringValue().to_string())),
                     Some(Slot::Hint) => Some(Edit::Hint(sender.stringValue().to_string())),
                     Some(Slot::Letters) => Some(Edit::Letters(crate::render::tile_letters(&sender.stringValue().to_string()))),
-                    Some(Slot::State) => Some(Edit::ShowState(index() == 1)),
+                    Some(Slot::State) => Some(Edit::ShowState(index().max(0) as usize)),
                     Some(Slot::Well) => {
                         crate::controls_mac::color(sender).and_then(|c| rgb(&c)).map(Edit::Color)
                     }
@@ -1077,6 +1087,8 @@ pub struct Inspector {
     // what is updated without building anew
     preview: Option<Retained<NSImageView>>,
     name: Option<Retained<NSTextField>>,
+    /// The row to pick, add and remove a key's states (for the width check).
+    states_row: Option<Retained<NSView>>,
     style_buttons: Vec<Retained<NSButton>>,
     /// The colour swatches with their colour: the ring moves without building anew (that
     /// would take the colour well away while you drag in it).
@@ -1131,6 +1143,7 @@ impl Inspector {
             shown: None,
             preview: None,
             name: None,
+            states_row: None,
             style_buttons: Vec::new(),
             swatches: Vec::new(),
             path: std::cell::Cell::new((0, None)),
