@@ -22,6 +22,14 @@ A summary per version. Small fixes are grouped under the version they belong to.
 - 0.48.3, 0.48.4: after the Mac slept, however short (also when macOS only says
   afterwards that it woke), the console is connected afresh as soon as it lights up,
   instead of once it stops answering (#8).
+- 0.48.5: the console is connected afresh as soon as macOS says the Mac woke, while it is
+  still dark, so it is ready when it lights up.
+- 0.48.6: Music Assistant: a cover that could not be fetched because the server did not
+  answer (the network not up yet after waking) is tried again after 3 seconds instead of
+  30.
+- 0.48.7: a wheel screen that stayed black (#9) comes back by itself: a few seconds after
+  the console comes on, CTnext sends all its screens once more, and the wheel's picture
+  again every minute, also when nothing on it changed.
 
 ## 0.47 — December 2026
 

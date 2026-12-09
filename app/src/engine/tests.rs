@@ -1614,3 +1614,27 @@ fn a_page_shown_while_a_button_is_held_goes_back_only_within_its_profile() {
     assert!(l.set_profile(0));
     assert_eq!(l.page, 0, "the first profile was left on its own page, not the one held");
 }
+
+#[test]
+fn a_started_console_gets_everything_once_more_and_then_its_wheel_every_minute() {
+    let t0 = Instant::now();
+    let mut r = Refresh::default();
+    // no console yet: nothing to wake up for
+    assert_eq!(r.next(), None);
+    r.started(t0);
+    assert_eq!(r.due(t0), (false, false), "not right away: the first pictures are still on their way");
+    let all_at = r.next().unwrap_or(t0);
+    assert!(all_at > t0);
+    assert_eq!(r.due(all_at), (true, false), "everything once more, a moment after the start");
+    // after that only the wheel, again and again
+    let wheel_at = r.next().unwrap_or(t0);
+    assert!(wheel_at > all_at);
+    assert_eq!(r.due(wheel_at), (false, true));
+    let again = r.next().unwrap_or(t0);
+    assert!(again > wheel_at, "the wheel comes back later once more");
+    assert_eq!(r.due(again), (false, true));
+    // the console gone: nothing more
+    r.stop();
+    assert_eq!(r.next(), None);
+    assert_eq!(r.due(again + Refresh::WHEEL_EVERY * 2), (false, false));
+}

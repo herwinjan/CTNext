@@ -198,6 +198,55 @@ pub(super) fn front_changed(l: &mut Live, front: Option<actions::FrontApp>, fx: 
     }
 }
 
+/// Sends pictures again that the console should already show (issue #9: now and then
+/// its wheel stayed black, although the console had confirmed the picture). CTnext
+/// sends only what changed, so such a screen stayed dark until its picture changed.
+/// The clock is passed in, so this is tested without waiting.
+#[derive(Default)]
+pub(super) struct Refresh {
+    /// Everything once more, a moment after the console came on.
+    all_at: Option<Instant>,
+    /// The wheel again, also when nothing on it changed.
+    wheel_at: Option<Instant>,
+}
+
+impl Refresh {
+    /// A console just connected or lit up is still busy starting its screens.
+    pub(super) const AFTER_START: Duration = Duration::from_secs(3);
+    /// A dark wheel stays dark for at most this long.
+    pub(super) const WHEEL_EVERY: Duration = Duration::from_secs(60);
+
+    /// The console came on (connected, or lit up after the Mac slept).
+    pub(super) fn started(&mut self, now: Instant) {
+        self.all_at = Some(now + Self::AFTER_START);
+        self.wheel_at = Some(now + Self::WHEEL_EVERY);
+    }
+
+    /// The console is gone: nothing to send again.
+    pub(super) fn stop(&mut self) {
+        *self = Refresh::default();
+    }
+
+    /// When the worker must wake up for this, if at all.
+    pub(super) fn next(&self) -> Option<Instant> {
+        [self.all_at, self.wheel_at].into_iter().flatten().min()
+    }
+
+    /// What is due at `now`: (everything, the wheel). The wheel then comes again a
+    /// minute later; everything only once per start.
+    pub(super) fn due(&mut self, now: Instant) -> (bool, bool) {
+        let all = self.all_at.is_some_and(|at| now >= at);
+        if all {
+            self.all_at = None;
+        }
+        let wheel = self.wheel_at.is_some_and(|at| now >= at);
+        if wheel || all {
+            self.wheel_at = Some(now + Self::WHEEL_EVERY);
+        }
+        (all, wheel && !all)
+    }
+}
+
 pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<EngineIn>, ui: Sender<DeviceMsg>, wake: impl Fn()) {
     let renderer = Renderer::new();
     let mut dev: Option<crate::device::Link> = None;
@@ -211,6 +260,8 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
     let mut watching: Vec<crate::plugins::Watch> = Vec::new();
     // more console input is waiting: don't sleep
     let mut more_input = false;
+    // pictures sent again although nothing changed (see Refresh)
+    let mut refresh = Refresh::default();
     loop {
         let mut wait = if more_input {
             Duration::ZERO
@@ -219,6 +270,9 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         } else {
             Duration::from_secs(3600)
         };
+        if let Some(at) = refresh.next() {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
         // a clock on the console: wake up at the next second or minute
         let tick = live.lk().clock_tick();
         let mut clock_at = None;
@@ -242,6 +296,18 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         // screens and stop requests (the rest comes on the next round)
         batch.extend(rx.try_iter().take(MAX_BATCH));
         let mut fx = Fx::default();
+        match refresh.due(Instant::now()) {
+            (true, _) => {
+                // as if the console showed nothing of ours: everything goes again
+                shown = Shown::default();
+                fx.all = true;
+            }
+            (false, true) => {
+                shown.wheel = 0;
+                fx.wheel = true;
+            }
+            (false, false) => {}
+        }
         if clock_due {
             let l = live.lk();
             fx.wheel = l.cur_wheel_page().is_some_and(|w| matches!(w.layout, crate::config::WheelLayout::Clock | crate::config::WheelLayout::Info));
@@ -259,6 +325,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                         fx.all = true;
                         // a fresh connection: the console shows nothing of ours yet
                         shown = Shown::default();
+                        refresh.started(Instant::now());
                         let _ = ui.send(DeviceMsg::Connected { port, link });
                     }
                     // the end of an older connection, arriving after a newer one was attached:
@@ -267,6 +334,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                     EngineIn::Dev(DeviceMsg::Disconnected { why, busy, link }) => {
                         online = false;
                         dev = None;
+                        refresh.stop();
                         forget_input(&mut l, &mut fx);
                         l.serial = None;
                         l.version = None;
@@ -330,6 +398,9 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                     EngineIn::PluginBuzz => fx.signal = true,
                     EngineIn::Asleep(dark) => {
                         // the lamps and the brightness follow (see send_lamps)
+                        if l.asleep && !dark && online {
+                            refresh.started(Instant::now());
+                        }
                         l.asleep = dark;
                         fx.all = true;
                     }

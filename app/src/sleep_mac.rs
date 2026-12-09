@@ -14,16 +14,27 @@ static CHANGED_AT: AtomicU64 = AtomicU64::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// macOS said the Mac goes to sleep since the console last lit up.
 static SLEPT: AtomicBool = AtomicBool::new(false);
-/// The console lit up after the Mac slept: the connection is to be made afresh (see
-/// `take_reconnect`).
+/// The Mac woke or the console lit up after it slept: the connection is to be made
+/// afresh (see `take_reconnect`).
 static RECONNECT: AtomicBool = AtomicBool::new(false);
+/// That was asked already since the console last went dark (a late "woke" after the
+/// console lit up asks no second time).
+static ASKED: AtomicBool = AtomicBool::new(false);
 
-/// The console lights up again: after a sleep, however short, the console has often
-/// started afresh while the old connection still looks open, and CTnext only noticed
-/// when about 10 s of pictures went unanswered (issue #8). So then: a new connection.
+/// After a sleep, however short, the console has often started afresh while the old
+/// connection still looks open, and CTnext only noticed when about 10 s of pictures went
+/// unanswered (issue #8). So: a new connection, once per wake-up.
+fn ask_reconnect() {
+    if !ASKED.swap(true, Ordering::SeqCst) {
+        RECONNECT.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The console lights up again: after "goes to sleep", a new connection (if "woke" did
+/// not already ask for one).
 fn lit_up() {
     if SLEPT.swap(false, Ordering::SeqCst) {
-        RECONNECT.store(true, Ordering::SeqCst);
+        ask_reconnect();
     }
 }
 
@@ -40,22 +51,24 @@ const MAC_ASLEEP: u8 = 4;
 fn note(reason: u8, on: bool) -> bool {
     CHANGED_AT.store(unix_now(), Ordering::SeqCst);
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if reason == MAC_ASLEEP && on {
-        SLEPT.store(true, Ordering::SeqCst);
+    if on {
+        // dark again: the next wake-up may ask for a new connection
+        ASKED.store(false, Ordering::SeqCst);
+        if reason == MAC_ASLEEP {
+            SLEPT.store(true, Ordering::SeqCst);
+        }
     }
     // The screens waking or the Mac unlocked means the Mac is awake: some Macs say "woke"
     // up to half a minute later than that (issue #8), and the console stayed dark meanwhile.
     let gone = if !on && reason != MAC_ASLEEP { reason | MAC_ASLEEP } else { reason };
     let before = if on { REASONS.fetch_or(reason, Ordering::SeqCst) } else { REASONS.fetch_and(!gone, Ordering::SeqCst) };
     let now = if on { before | reason } else { before & !gone };
-    // "woke" means it slept, also when "goes to sleep" was never said (issue #8): with
-    // the console already on, a new connection now; else once it lights up
+    // "woke" means it slept, also when "goes to sleep" was never said (issue #8): a new
+    // connection at once, also while the console is still dark, so it is ready when it
+    // lights up (the console showed its own start-up look until then)
     if reason == MAC_ASLEEP && !on {
-        if before == 0 {
-            RECONNECT.store(true, Ordering::SeqCst);
-        } else {
-            SLEPT.store(true, Ordering::SeqCst);
-        }
+        SLEPT.store(false, Ordering::SeqCst);
+        ask_reconnect();
     }
     now != 0
 }
@@ -291,8 +304,10 @@ mod tests {
         assert_eq!(confirm(false, 0, true, false), Confirm::Dark(LOCKED));
     }
 
-    /// Lighting up after the Mac slept asks once for a new connection; lighting up after
-    /// only a lock (the console stayed connected) does not.
+    /// After a sleep the console is connected afresh once: at "woke" (also while it is
+    /// still dark, and also without "goes to sleep" before it), else when it lights up
+    /// after "goes to sleep"; a late "woke" after that asks no second time. Only a lock
+    /// (the console stayed connected) asks nothing.
     #[test]
     fn after_a_sleep_the_console_is_connected_afresh_once() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
@@ -303,22 +318,30 @@ mod tests {
         note(LOCKED, false);
         lit_up();
         assert!(!take_reconnect(), "only locked");
+        // "goes to sleep", screens on again, lit: a new connection
         note(MAC_ASLEEP, true);
         note(SCREENS_ASLEEP, true);
         note(SCREENS_ASLEEP, false);
         lit_up();
         assert!(take_reconnect(), "slept, however short");
         assert!(!take_reconnect(), "once");
-        // "woke" without "goes to sleep" before it: with the console on, at once
         note(MAC_ASLEEP, false);
-        assert!(take_reconnect(), "woke while the console was on");
-        // and while it is still dark (locked): once it lights up
+        assert!(!take_reconnect(), "a late \"woke\" asks no second time");
+        // a short sleep told only by "woke", while the console is still dark: at once
+        note(SCREENS_ASLEEP, true);
         note(LOCKED, true);
         note(MAC_ASLEEP, false);
-        assert!(!take_reconnect());
+        assert!(take_reconnect(), "woke while dark: right away");
+        note(SCREENS_ASLEEP, false);
         note(LOCKED, false);
         lit_up();
-        assert!(take_reconnect(), "woke while dark, then lit");
+        assert!(!take_reconnect(), "lighting up asks no second time");
+        // "goes to sleep" then "woke" while dark, then lit: once
+        note(MAC_ASLEEP, true);
+        note(MAC_ASLEEP, false);
+        assert!(take_reconnect());
+        lit_up();
+        assert!(!take_reconnect());
     }
 
     /// The order a Mac told it in issue #8: asleep, screens off, locked; then on a key

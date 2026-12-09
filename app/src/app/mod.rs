@@ -71,6 +71,8 @@ pub struct CtnextApp {
     /// Connections we closed ourselves; their "closed" message must not end the new one.
     /// Wall clock and app clock at the last frame, to notice that the Mac slept.
     clock_check: Option<(std::time::SystemTime, f64)>,
+    /// When the console was last connected afresh after a sleep (see `check_wake`).
+    woke_reconnect_at: f64,
     takeover_until: f64,
     ports: Vec<PortInfo>,
     port_sel: Option<String>,
@@ -209,6 +211,12 @@ fn other_app(last: Option<actions::FrontApp>, front: Option<actions::FrontApp>, 
 /// Whether an app is CTnext itself (`own`: the path of this program, inside the app).
 fn is_self(app: &actions::FrontApp, own: &str) -> bool {
     app.bundle == OWN_BUNDLE || (!app.path.is_empty() && std::path::Path::new(own).starts_with(&app.path))
+}
+
+/// Whether the console was connected afresh after a sleep a moment ago (`at`): a second
+/// "the Mac slept" for the same wake-up would break off that connection while it starts.
+fn reconnected_lately(at: f64, now: f64) -> bool {
+    now - at < 5.0
 }
 
 /// The profile the window goes back to: the one just made (`fresh`, by name), when
@@ -484,6 +492,7 @@ impl CtnextApp {
             port_busy: false,
             history: History::default(),
             clock_check: None,
+            woke_reconnect_at: f64::NEG_INFINITY,
             takeover_until: 0.0,
             ports,
             port_sel,
@@ -1064,9 +1073,11 @@ impl CtnextApp {
         let wall = std::time::SystemTime::now();
         if let Some((wall0, now0)) = self.clock_check {
             let slept = wall.duration_since(wall0).map(|d| d.as_secs_f64()).unwrap_or(0.0) - (now - now0);
-            // (also after a short sleep, once the console lights up again: see sleep_mac)
-            let woke = crate::sleep_mac::take_reconnect();
+            // (also after a short sleep, as soon as macOS says the Mac woke: see sleep_mac;
+            // not twice for one wake-up, when the gap in the clock was seen first)
+            let woke = crate::sleep_mac::take_reconnect() && !reconnected_lately(self.woke_reconnect_at, now);
             if slept > 10.0 || woke {
+                self.woke_reconnect_at = now;
                 // a closed Mac wakes every few minutes all night: in the window only with
                 // "Advanced view", in the log file always
                 let line = if slept > 10.0 {
@@ -1938,6 +1949,15 @@ mod tests {
         let (at, failed, line) = after_save(Ok(()), failed, 115.0);
         assert_eq!((at, failed), (None, None));
         assert_eq!(line.as_deref(), Some("Changes saved after all"));
+    }
+
+    /// One wake-up connects the console afresh once, also when both the gap in the clock
+    /// and macOS's "woke" say it; a later sleep does so again.
+    #[test]
+    fn one_wake_up_reconnects_the_console_once() {
+        assert!(!reconnected_lately(f64::NEG_INFINITY, 0.0));
+        assert!(reconnected_lately(100.0, 101.0));
+        assert!(!reconnected_lately(100.0, 160.0));
     }
 
     #[test]

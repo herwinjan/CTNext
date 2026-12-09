@@ -28,8 +28,13 @@ const MAX_ANSWER: usize = 8 * 1024 * 1024;
 const COVER_SIDE: usize = 300;
 /// Covers kept, per address.
 const COVERS_KEPT: usize = 16;
-/// A cover that could not be read: asked again after this.
+/// A cover the server could not give (it answered, but not with a picture): asked again
+/// after this.
 const COVER_RETRY: Duration = Duration::from_secs(30);
+/// A cover not fetched because the server did not answer at all (right after the Mac
+/// woke the network is often not up yet): asked again soon, else the cover stayed away
+/// for half a minute after waking.
+const COVER_RETRY_UNREACHED: Duration = Duration::from_secs(3);
 
 struct Conn {
     name: String,
@@ -79,8 +84,9 @@ struct Shared {
     players: HashMap<String, (Instant, Vec<Value>)>,
     /// Set here: (until, volume, muted) per (connection, player).
     held: HashMap<(String, String), Held>,
-    /// Covers read, by server and URL; one that failed: tried again after a while.
-    covers: Vec<(String, Option<String>, Instant)>,
+    /// Covers read, by server and URL; one that failed: tried again after the time
+    /// with it (see COVER_RETRY).
+    covers: Vec<(String, Option<String>, Instant, Duration)>,
     found: Vec<mdns::Found>,
 }
 
@@ -351,30 +357,31 @@ fn cover(sh: &Sh, server: &Server, token: &str, url: &str) -> Option<String> {
     let key = format!("{}:{}{}\n{url}", server.host, server.port, server.base);
     {
         let mut s = lock(sh);
-        s.covers.retain(|(_, c, at)| c.is_some() || at.elapsed() < COVER_RETRY);
-        if let Some((_, c, _)) = s.covers.iter().find(|(k, _, _)| *k == key) {
+        s.covers.retain(|(_, c, at, retry)| c.is_some() || at.elapsed() < *retry);
+        if let Some((_, c, _, _)) = s.covers.iter().find(|(k, _, _, _)| *k == key) {
             return c.clone();
         }
     }
+    // (the error, and whether the server answered)
     let made = (|| {
-        let (there, path, ours) = cover_request(server, url).ok_or("no address")?;
+        let (there, path, ours) = cover_request(server, url).ok_or(("no address".to_string(), true))?;
         // the path as the server wants it: without its own base again
         let there = if ours { Server { base: String::new(), ..there } } else { there };
-        let a = http::request(&there, "GET", &path, ours.then_some(token), None, 10 * 1024 * 1024)?;
+        let a = http::request(&there, "GET", &path, ours.then_some(token), None, 10 * 1024 * 1024).map_err(|e| (e, false))?;
         if a.status != 200 {
-            return Err(format!("HTTP {}", a.status));
+            return Err((format!("HTTP {}", a.status), true));
         }
-        picture::for_ctnext(&a.body, COVER_SIDE)
+        picture::for_ctnext(&a.body, COVER_SIDE).map_err(|e| (e, true))
     })();
-    let made = match made {
-        Ok(png) => Some(png),
-        Err(e) => {
+    let (made, retry) = match made {
+        Ok(png) => (Some(png), COVER_RETRY),
+        Err((e, answered)) => {
             io::log(format!("cover {url}: {e}"));
-            None
+            (None, if answered { COVER_RETRY } else { COVER_RETRY_UNREACHED })
         }
     };
     let mut s = lock(sh);
-    s.covers.push((key, made.clone(), Instant::now()));
+    s.covers.push((key, made.clone(), Instant::now(), retry));
     if s.covers.len() > COVERS_KEPT {
         s.covers.remove(0);
     }
@@ -816,6 +823,34 @@ mod tests {
         }));
         let not_a_list = answering("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"result\":{}}");
         assert!(players(&sh, "c1", &not_a_list, "t", Duration::ZERO).is_err());
+    }
+
+    /// A cover the server did not answer for (no network yet after waking) is asked
+    /// again sooner than one the server answered without a picture.
+    #[test]
+    fn a_cover_not_reached_is_tried_again_sooner_than_one_refused() {
+        let sh: Sh = Arc::new(Mutex::new(Shared {
+            language: "en".into(),
+            conns: HashMap::new(),
+            watch: Vec::new(),
+            shown: Shown::default(),
+            players: HashMap::new(),
+            held: HashMap::new(),
+            covers: Vec::new(),
+            found: Vec::new(),
+        }));
+        let refused = answering("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        assert_eq!(cover(&sh, &refused, "t", "/imageproxy?path=a"), None);
+        // a port nobody listens on
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let unreached = Server::parse(&format!("http://127.0.0.1:{closed}"), 8095).unwrap();
+        assert_eq!(cover(&sh, &unreached, "t", "/imageproxy?path=a"), None);
+        let s = lock(&sh);
+        let retry = |server: &Server| s.covers.iter().find(|(k, ..)| k.contains(&format!(":{}", server.port))).map(|(.., r)| *r).unwrap();
+        assert!(retry(&unreached) < retry(&refused));
     }
 
     #[test]
