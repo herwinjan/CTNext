@@ -50,6 +50,12 @@ pub fn inspector_shot(prefix: &str) {
         tint: true,
         style: KeyStyle::Dark,
         accent: Accent::Stripe,
+        value: Some(super::ValueInfo {
+            look: crate::config::ValueLook::Graph,
+            span: Default::default(),
+            warn: crate::config::Warn { above: Some(50.0), below: None },
+            source: super::ValueSource::Plugin,
+        }),
         plugin: true,
         cover: false,
         block: (1, 1, 3, 3, false),
@@ -82,6 +88,46 @@ pub fn inspector_shot(prefix: &str) {
     match w.save_picture(&format!("{prefix}.png")) {
         Ok(()) => println!("{prefix}.png"),
         Err(e) => eprintln!("{e}"),
+    }
+    // its Appearance tab (a plug-in's value: how it shows, and when red)
+    {
+        w.target.ivars().tab.set(1);
+        w.refresh(None);
+        w.refresh(Some(shown.clone()));
+        let path = format!("{prefix}-look.png");
+        if w.save_picture(&path).is_ok() {
+            println!("{path}");
+        }
+        // choosing "Value with a graph" in its menu reaches the app as that choice
+        fn popups(v: &NSView, out: &mut Vec<Retained<NSPopUpButton>>) {
+            for s in v.subviews().iter() {
+                if let Some(p) = s.downcast_ref::<NSPopUpButton>() {
+                    out.push(p.retain());
+                }
+                popups(&s, out);
+            }
+        }
+        let mut found = Vec::new();
+        if let Some(page) = w.target.ivars().pages.borrow().get(1) {
+            popups(page, &mut found);
+        }
+        let graph = crate::config::ValueLook::Graph.name();
+        let menu = found.into_iter().find(|p| p.itemTitles().iter().any(|t| t.to_string() == graph));
+        w.take_edits();
+        if let Some(p) = &menu {
+            p.selectItemWithTitle(&ns(graph));
+            let control: &NSControl = p;
+            // SAFETY: changed: is a method of this window's Target taking one control, as the menu itself calls it; the menu is alive (held here).
+            let _: () = unsafe { msg_send![&*w.target, changed: control] };
+        }
+        let got: Vec<String> = w.take_edits().iter().map(|e| format!("{e:?}")).collect();
+        println!("choosing a graph: {got:?}");
+        if got != [format!("{:?}", Edit::ValueLook(crate::config::ValueLook::Graph))] {
+            wrong.push("choosing a graph reaches the app");
+        }
+        w.target.ivars().tab.set(0);
+        w.refresh(None);
+        w.refresh(Some(shown.clone()));
     }
     // a key with several states, its third edited; and with as many as it can have (the
     // row with the states fits the panel too)

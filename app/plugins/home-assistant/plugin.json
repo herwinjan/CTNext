@@ -1,7 +1,7 @@
 {
   "id": "home-assistant",
   "name": "Home Assistant",
-  "version": "1.1.7",
+  "version": "1.1.13",
   "author": "CTnext",
   "description": "Shows states from Home Assistant on keys (solar power, a temperature…) and switches lights, switches, scenes and scripts. Works with one or more Home Assistant servers in your home network.",
   "program": "home-assistant",

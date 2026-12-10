@@ -170,7 +170,13 @@ impl Inspector {
             // above the form, the whole width for the five
             let heading = label(mtm, t!("Style"));
             heading.setFont(Some(&NSFont::boldSystemFontOfSize(NSFont::systemFontSize())));
-            style_block = Some(vstack(mtm, &[heading.v(), row], 8.0));
+            // a black key: its styles and accents show in grey (see render::seen_color)
+            style_block = Some(if s.color == [0, 0, 0] && !s.page_color {
+                let why = note(mtm, t!("This key is black: the styles and accents show it in grey. Choose a colour below for your own."), 420.0);
+                vstack(mtm, &[heading.v(), row, why.v()], 8.0)
+            } else {
+                vstack(mtm, &[heading.v(), row], 8.0)
+            });
             // all of them; one that needs a plug-in is grey on a key without one
             let accents: Vec<Accent> = Accent::ALL.to_vec();
             let names: Vec<String> = accents.iter().map(|a| a.name().to_string()).collect();
@@ -190,6 +196,65 @@ impl Inspector {
             rows.push(vec![label(mtm, t!("Accent:")).v(), menu.v()]);
             if !s.plugin {
                 rows.push(vec![empty(mtm), note(mtm, t!("A plug-in's value as a bar, or lighting up when on: for a key with a plug-in action."), 300.0).v()]);
+            }
+            // a plug-in's value or a meter of the Mac: how it shows, its graph, and when
+            // the key turns red (grey on a key that shows no number)
+            if let Some(v) = s.value {
+                let shows = v.source != ValueSource::None;
+                let looks: Vec<ValueLook> = ValueLook::ALL.to_vec();
+                let names: Vec<String> = looks.iter().map(|l| l.name().to_string()).collect();
+                let chosen = looks.iter().position(|l| *l == v.look).unwrap_or(0);
+                let menu = self.popup(&names, chosen, Slot::ValueLook(looks.clone()), 260.0);
+                menu.setEnabled(shows);
+                // a meter draws itself (bar, detail): only with or without a graph
+                if v.source == ValueSource::Meter
+                    && let Some(m) = menu.menu()
+                {
+                    m.setAutoenablesItems(false);
+                    for (i, l) in looks.iter().enumerate() {
+                        if !matches!(l, ValueLook::Auto | ValueLook::Graph)
+                            && let Some(item) = m.itemAtIndex(i as isize)
+                        {
+                            item.setEnabled(false);
+                        }
+                    }
+                }
+                rows.push(vec![label(mtm, t!("Value:")).v(), menu.v()]);
+                let spans: Vec<GraphSpan> = GraphSpan::ALL.to_vec();
+                let span_names: Vec<String> = spans.iter().map(|g| g.name().to_string()).collect();
+                let span_chosen = spans.iter().position(|g| *g == v.span).unwrap_or(0);
+                let span = self.popup(&span_names, span_chosen, Slot::GraphSpan(spans), 260.0);
+                span.setEnabled(shows && v.look == ValueLook::Graph);
+                rows.push(vec![label(mtm, t!("Graph of:")).v(), span.v()]);
+                let target = &self.target;
+                let limit = |value: Option<f64>, above: bool| {
+                    let field = NSTextField::textFieldWithString(&ns(&value.map(limit_text).unwrap_or_default()), mtm);
+                    field.setTag(target.slot(Slot::Warn(above)));
+                    // SAFETY: the target is this window's Target object, which the window's owner keeps for the window's whole life, so it outlives the control; the action is a method Target implements with one sender argument.
+                    unsafe {
+                        field.setTarget(Some(tgt));
+                        field.setAction(Some(sel!(changed:)));
+                    }
+                    if let Some(cell) = field.cell() {
+                        cell.setSendsActionOnEndEditing(true);
+                    }
+                    field.setPlaceholderString(Some(&ns(t!("none"))));
+                    field.setEnabled(shows);
+                    field.widthAnchor().constraintEqualToConstant(80.0).setActive(true);
+                    field
+                };
+                let above = limit(v.warn.above, true);
+                let below = limit(v.warn.below, false);
+                rows.push(vec![label(mtm, t!("Red above:")).v(), hstack(mtm, &[above.v(), label(mtm, t!("below:")).v(), below.v()])]);
+                tall.push(rows.len());
+                let why = match v.source {
+                    ValueSource::None => t!("For a key with a plug-in action that shows a value, or a meter of the Mac."),
+                    ValueSource::Meter => t!("The key turns red while the meter is above or below this (in %, the processor above 90, say). Empty: never."),
+                    ValueSource::Plugin => {
+                        t!("The key turns red while the plug-in's number is above or below this (carbon monoxide above 50, a battery below 20). Empty: never.")
+                    }
+                };
+                rows.push(vec![empty(mtm), note(mtm, why, 300.0).v()]);
             }
         }
         // the wheel: which of its pages, and that page's settings
@@ -1139,4 +1204,9 @@ impl Inspector {
             setting(s, &page, true, rows);
         }
     }
+}
+
+/// A limit as typed: whole numbers without ".0".
+fn limit_text(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
 }

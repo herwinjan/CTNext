@@ -290,6 +290,16 @@ impl CtnextApp {
                     tint: k.icon_tint,
                     style: k.style,
                     accent: k.accent,
+                    value: Some(crate::inspector_mac::ValueInfo {
+                        look: own.value_look,
+                        span: own.graph_span,
+                        warn: own.warn,
+                        source: match &k.action {
+                            Action::Plugin { .. } => crate::inspector_mac::ValueSource::Plugin,
+                            a if crate::engine::graph_capable(a) => crate::inspector_mac::ValueSource::Meter,
+                            _ => crate::inspector_mac::ValueSource::None,
+                        },
+                    }),
                     plugin: matches!(k.action, Action::Plugin { .. }),
                     cover: crate::plugins::brings_picture(&k.action),
                     block: (k.block.w, k.block.h, (KEY_COLUMNS - i % KEY_COLUMNS) as u8, (KEY_ROWS - i / KEY_COLUMNS) as u8, k.block.fit),
@@ -323,6 +333,7 @@ impl CtnextApp {
                     tint: b.icon_tint,
                     style: KeyStyle::Dark,
                     accent: Default::default(),
+                    value: None,
                     plugin: false,
                     cover: false,
                     block: (1, 1, 1, 1, false),
@@ -352,6 +363,7 @@ impl CtnextApp {
                     tint: k.icon_tint,
                     style: KeyStyle::Dark,
                     accent: Default::default(),
+                    value: None,
                     plugin: false,
                     cover: false,
                     block: (1, 1, 1, 1, false),
@@ -413,6 +425,7 @@ impl CtnextApp {
                     tint: w.icon_tint,
                     style: KeyStyle::Dark,
                     accent: Default::default(),
+                    value: None,
                     plugin: false,
                     cover: false,
                     block: (1, 1, 1, 1, false),
@@ -910,7 +923,10 @@ impl CtnextApp {
                 k.swap_with_state(state);
                 let tint_edit = matches!(e, Edit::Tint(_));
                 let action_edit = matches!(e, Edit::Action(..) | Edit::RestoreStandard | Edit::Clear);
-                let before = format!("{:?}{:?}{:?}{:?}{}{}{}", k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color);
+                let before = format!(
+                    "{:?}{:?}{:?}{:?}{}{}{}{:?}{:?}{:?}",
+                    k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color, k.value_look, k.warn, k.graph_span
+                );
                 if let Some((i, tint)) = icon {
                     k.icon = i;
                     k.icon_tint = tint;
@@ -920,6 +936,10 @@ impl CtnextApp {
                     Edit::Letters(l) => k.letters = l,
                     Edit::Style(s) => k.style = s,
                     Edit::Accent(a) => k.accent = a,
+                    Edit::ValueLook(v) => k.value_look = v,
+                    Edit::WarnAbove(v) => k.warn.above = v,
+                    Edit::WarnBelow(v) => k.warn.below = v,
+                    Edit::GraphSpan(g) => k.graph_span = g,
                     Edit::Color(c) => {
                         k.color = c;
                         k.page_color = false;
@@ -958,8 +978,13 @@ impl CtnextApp {
                     }
                     _ => {}
                 }
-                let changed =
-                    before != format!("{:?}{:?}{:?}{:?}{}{}{}", k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color) || tint_edit || action_edit;
+                let changed = before
+                    != format!(
+                        "{:?}{:?}{:?}{:?}{}{}{}{:?}{:?}{:?}",
+                        k.style, k.accent, k.block, k.color, k.label, k.icon, k.page_color, k.value_look, k.warn, k.graph_span
+                    )
+                    || tint_edit
+                    || action_edit;
                 k.swap_with_state(state);
                 changed
             }

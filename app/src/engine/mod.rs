@@ -920,6 +920,26 @@ impl Live {
             // a cover takes the icon's place (the Inspector greys the icon out), also while
             // there is no cover
             let icon = if crate::plugins::brings_picture(&owner.action) { "" } else { icon };
+            // a plug-in's number over several keys: large, or with its graph, as on one key
+            let kind = owner.value_look.for_value(text);
+            if picture.is_none() && !text.is_empty() && kind != crate::config::ValueLook::Even {
+                let color = if owner.warn.hit(text) { crate::plugins::Tone::Alert.color() } else { color };
+                let series = (kind == crate::config::ValueLook::Graph).then(|| crate::plugins::series_of(&format!("k{o}"))).flatten();
+                let c = match series {
+                    Some(series) => {
+                        let columns = crate::history::columns(&series, owner.graph_span.seconds(), render::Renderer::graph_columns(cols));
+                        r.block_graph(cols, rows, &owner.label, text, &columns, owner.warn, Default::default(), color, pressed, &look)
+                    }
+                    None => {
+                        let kind = if kind == crate::config::ValueLook::Graph { crate::config::ValueLook::Large } else { kind };
+                        r.block_value(cols, rows, kind, &owner.label, text, color, pressed, icon, tint, &look)
+                    }
+                };
+                if whole {
+                    return c;
+                }
+                return c.crop((i % 4 - o % 4) * 90, (i / 4 - o / 4) * 90, 90, 90);
+            }
             let mut c = r.block(
                 cols,
                 rows,
@@ -953,7 +973,28 @@ impl Live {
         let color = if k.label.is_empty() && k.action == Action::None && k.icon.is_empty() { [0, 0, 0] } else { page.key_color(k) };
         let mut look = render::Look { style: style.unwrap_or(k.style), accent: k.accent, level: None, on: None };
         if let Action::Info { what } = &k.action {
-            return r.key_info(what, k.color, &crate::util::clock::Local::now());
+            // a meter of the Mac with its graph: kept from when it shows
+            if k.value_look == crate::config::ValueLook::Graph
+                && graph_capable(&k.action)
+                && let Some(m) = crate::meters::reading(what)
+            {
+                let series = format!("mac:{what}");
+                crate::history::add(&series, f64::from(m.fraction) * 100.0);
+                let name = if k.label.trim().is_empty() { crate::meters::name(what).to_string() } else { k.label.clone() };
+                let columns = crate::history::columns(&series, k.graph_span.seconds(), GRAPH_COLUMNS);
+                let color = if k.warn.hit(&m.text) { crate::plugins::Tone::Alert.color() } else { k.color };
+                // the memory's pressure as a bar under it; the battery's power beside its name
+                let power = (what == "battery").then(crate::meters::battery).flatten().map(|b| match (b.state, b.plugged) {
+                    (crate::meters::Charge::Charging, _) => render::Power::Charging,
+                    (_, true) => render::Power::Plugged,
+                    _ => render::Power::OnBattery,
+                });
+                let extra = render::GraphExtra { bar: (what == "memory").then(|| (m.fraction, render::severity_of(&m, true))), power };
+                // (the sign says it is charging; the ⚡ in the text would say it twice)
+                let text = if power.is_some() { m.text.trim_end_matches(" ⚡").to_string() } else { m.text.clone() };
+                return r.key_graph(&name, &text, &columns, k.warn, extra, color, pressed, &look);
+            }
+            return r.key_info(what, k.color, pressed, &look, &crate::util::clock::Local::now());
         }
         // a sound output key: lit while its output is the one in use (the others dimmed);
         // "the next one" says which one is in use now
@@ -991,17 +1032,28 @@ impl Live {
                 r.problem_badge(&mut c);
                 return c;
             }
-            let color = face_color(color, &f, false);
-            let label = match (k.label.is_empty(), f.text.is_empty()) {
-                (_, true) => k.label.clone(),
-                (true, false) => f.text.clone(),
-                (false, false) => format!("{}\n{}", k.label, f.text),
-            };
+            // past a limit you set: red, over the colour the plug-in gives
+            let color = if k.warn.hit(&f.text) { crate::plugins::Tone::Alert.color() } else { face_color(color, &f, false) };
             r.set_tiles(false);
             look.level = f.level;
             look.on = f.on;
             let (icon, tint) = state_icon(&k.icon, k.icon_tint, &f);
             let icon = if crate::plugins::brings_picture(&k.action) { "" } else { icon };
+            let kind = k.value_look.for_value(&f.text);
+            if kind == crate::config::ValueLook::Graph
+                && let Some(series) = crate::plugins::series_of(&format!("k{i}"))
+            {
+                let columns = crate::history::columns(&series, k.graph_span.seconds(), GRAPH_COLUMNS);
+                return r.key_graph(&k.label, &f.text, &columns, k.warn, Default::default(), color, pressed, &look);
+            }
+            if !f.text.is_empty() && kind != crate::config::ValueLook::Even {
+                return r.key_value(kind, &k.label, &f.text, color, pressed, icon, tint, &look);
+            }
+            let label = match (k.label.is_empty(), f.text.is_empty()) {
+                (_, true) => k.label.clone(),
+                (true, false) => f.text.clone(),
+                (false, false) => format!("{}\n{}", k.label, f.text),
+            };
             return r.key_styled(&label, color, pressed, icon, tint, &look);
         }
         r.set_tiles(self.letter_tiles);
@@ -1085,6 +1137,11 @@ impl Live {
         if infos.iter().any(|w| crate::config::is_meter(w)) {
             return Some(Duration::from_secs(2));
         }
+        // (a graph moves on with the time, also while its value stays the same; only a
+        // change of its picture is sent)
+        if !self.graph_keys().is_empty() {
+            return Some(Duration::from_secs(10));
+        }
         let keys = !infos.is_empty();
         // (a paused stopwatch shows a time that does not change: no tick needed)
         (keys || wheel == Some(WheelLayout::Info)).then(|| Duration::from_secs(60))
@@ -1163,8 +1220,61 @@ impl Live {
 
     /// Indices of the keys on this page that show the time or the clipboard.
     pub fn info_keys(&self) -> Vec<usize> {
+        let graphs = self.graph_keys();
         (0..self.cur_page().keys.len())
-            .filter(|&i| self.key_shown(i).action.shows_live() || matches!(self.key_shown(i).action, Action::AudioOutput { .. }))
+            .filter(|&i| self.key_shown(i).action.shows_live() || matches!(self.key_shown(i).action, Action::AudioOutput { .. }) || graphs.contains(&i))
+            .collect()
+    }
+
+    /// The graphs of plug-in values on every page of every profile, to keep up to date
+    /// also while they are not shown (a page of graphs behind Fn is full when it comes),
+    /// leaving out what `shown` already measures. Ids "g<profile>:<page>:<key>", the same
+    /// each time, so a plug-in keeps following them.
+    pub fn graph_watches(&self, shown: &[crate::plugins::Watch]) -> Vec<crate::plugins::Watch> {
+        let mut measured: HashSet<String> = shown.iter().map(|w| w.series()).collect();
+        let mut out = Vec::new();
+        for (pi, p) in self.profiles.iter().enumerate() {
+            for (gi, page) in p.pages.iter().enumerate() {
+                for (ki, k) in page.keys.iter().enumerate() {
+                    let Action::Plugin { plugin, action, params, .. } = &k.action else { continue };
+                    if k.value_look != crate::config::ValueLook::Graph || plugin.is_empty() {
+                        continue;
+                    }
+                    let w = crate::plugins::Watch {
+                        id: format!("g{pi}:{gi}:{ki}"),
+                        plugin: plugin.clone(),
+                        action: action.clone(),
+                        params: params.clone(),
+                        page: page.plugins.get(plugin).cloned().unwrap_or_default(),
+                    };
+                    // (the same thing measured once; bounded, however many pages)
+                    if out.len() < MAX_GRAPHS_ELSEWHERE && measured.insert(w.series()) {
+                        out.push(w);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The Mac's meters that a graph shows somewhere, on any page of any profile.
+    pub fn graph_meters(&self) -> BTreeSet<String> {
+        self.profiles
+            .iter()
+            .flat_map(|p| p.pages.iter())
+            .flat_map(|page| page.keys.iter())
+            .filter(|k| k.value_look == crate::config::ValueLook::Graph && graph_capable(&k.action))
+            .filter_map(|k| if let Action::Info { what } = &k.action { Some(what.clone()) } else { None })
+            .collect()
+    }
+
+    /// The keys of this page that show a graph of a plug-in's value or a meter of the Mac.
+    pub fn graph_keys(&self) -> Vec<usize> {
+        (0..self.cur_page().keys.len())
+            .filter(|&i| {
+                let k = self.key_shown(i);
+                k.value_look == crate::config::ValueLook::Graph && graph_capable(&k.action)
+            })
             .collect()
     }
 
@@ -1473,6 +1583,23 @@ impl Fx {
     }
     fn fn_tap(&self) -> bool {
         self.ops.contains(&Op::FnTap)
+    }
+}
+
+/// Columns of a key's graph: one per pixel of its width.
+const GRAPH_COLUMNS: usize = 74;
+/// Graphs kept up to date while not shown, at most (a plug-in asks for each).
+const MAX_GRAPHS_ELSEWHERE: usize = 64;
+/// How often the Mac's meters with a graph are measured while not shown.
+pub(super) const METERS_EVERY: Duration = Duration::from_secs(10);
+
+/// Whether an action's key can show a graph: a plug-in's value, or a meter of the Mac
+/// with one number (not the processor and graphics chip together).
+pub fn graph_capable(a: &Action) -> bool {
+    match a {
+        Action::Plugin { .. } => true,
+        Action::Info { what } => matches!(what.as_str(), "cpu" | "gpu" | "memory" | "battery"),
+        _ => false,
     }
 }
 

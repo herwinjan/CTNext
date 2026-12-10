@@ -1638,3 +1638,37 @@ fn a_started_console_gets_everything_once_more_and_then_its_wheel_every_minute()
     assert_eq!(r.next(), None);
     assert_eq!(r.due(again + Refresh::WHEEL_EVERY * 2), (false, false));
 }
+
+#[test]
+fn graphs_on_other_pages_and_profiles_are_kept_up_to_date_each_once() {
+    use crate::config::{Page, ValueLook};
+    let graph = |entity: &str| KeyBinding {
+        action: Action::Plugin {
+            plugin: "home-assistant".into(),
+            action: "state".into(),
+            params: BTreeMap::from([("entity".into(), entity.into())]),
+            page: None,
+        },
+        value_look: ValueLook::Graph,
+        ..Default::default()
+    };
+    let mut profiles = Config::default().profiles;
+    // the second page of the first profile: two graphs of the same meter and one of another,
+    // a plain value (no graph) and a meter of the Mac
+    let mut page = Page::empty("Graphs", [0, 0, 0]);
+    page.keys[0] = graph("sensor.power");
+    page.keys[1] = graph("sensor.power");
+    page.keys[2] = graph("sensor.co");
+    page.keys[3] = KeyBinding { value_look: ValueLook::Large, ..graph("sensor.temp") };
+    page.keys[4] = KeyBinding { action: Action::Info { what: "cpu".into() }, value_look: ValueLook::Graph, ..Default::default() };
+    profiles[0].pages.push(page);
+    let l = Live::new(profiles, 8, false, false);
+    let elsewhere = l.graph_watches(&[]);
+    let entities: Vec<&str> = elsewhere.iter().map(|w| w.params["entity"].as_str()).collect();
+    assert_eq!(entities, ["sensor.power", "sensor.co"], "each measured once; no graph, not kept");
+    // already measured by what is shown: not twice
+    assert_eq!(l.graph_watches(&elsewhere[..1]).len(), 1);
+    // the same ids each time, so a plug-in keeps following them
+    assert_eq!(l.graph_watches(&[])[0].id, elsewhere[0].id);
+    assert!(l.graph_meters().contains("cpu"));
+}

@@ -473,8 +473,16 @@ pub(super) fn handle(p: &mut Plugin, st: &mut State, msg: &Value) -> Vec<Event> 
         "face" => {
             let id = msg["id"].as_str().unwrap_or("");
             // only for its own keys, as they are now
-            if !st.watch.iter().any(|(w, wire)| wire == id && w.plugin == p.m.id) {
+            let Some(series) = st.watch.iter().find(|(w, wire)| wire == id && w.plugin == p.m.id).map(|(w, _)| w.series()) else {
                 return vec![];
+            };
+            // what it knows from before, for the key's graph: [[unix seconds, value], …]
+            if let Some(past) = msg["history"].as_array() {
+                let past: Vec<(i64, f64)> =
+                    past.iter().take(MAX_HISTORY).filter_map(|p| Some((p.get(0)?.as_i64()?, p.get(1)?.as_f64().filter(|v| v.is_finite())?))).collect();
+                crate::history::add_past(&series, &past);
+                // (once per item every few hours: whether a graph got its history)
+                crate::util::logfile::write(&format!("{}: {} values from before for a graph ({id})", p.m.id, past.len()));
             }
             let face = Face {
                 text: cut(msg["text"].as_str().unwrap_or(""), 60),
@@ -486,6 +494,10 @@ pub(super) fn handle(p: &mut Plugin, st: &mut State, msg: &Value) -> Vec<Event> 
             };
             if st.faces.get(id) == Some(&face) {
                 return vec![];
+            }
+            // its number, for the key's graph
+            if let Some(v) = crate::config::leading_number(&face.text) {
+                crate::history::add(&series, v);
             }
             st.faces.insert(id.to_string(), face);
             vec![Event::Faces]

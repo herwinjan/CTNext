@@ -189,7 +189,7 @@ action's own choice, else the page's, else the default).
 | type | fields | meaning |
 |---|---|---|
 | `ready` | | started |
-| `face` | `id` (from `watch`), `text`, `on` (bool), `level` (0–1), `tone`, or `problem` | what a key shows. `text` goes under the key's name. `on: false` dims the key. `level` draws a bar. `tone` (`"good"`, `"alert"` or `"busy"`) says what the state means: the key takes CTnext's colour for it (green, red, blue) instead of its own; leave it out for the key's own colour. `problem` (a reason, such as "Device not found"): it can't reach what it shows; the key gets a sign, and the reason shows in the Inspector. |
+| `face` | `id` (from `watch`), `text`, `on` (bool), `level` (0–1), `tone`, `history`, or `problem` | what a key shows. `text` goes under the key's name; a `text` that starts with a number (`"118 W"`, `"17,5 °C"`) is kept for the key's graph. `history` (optional, once): what that number was before, as `[[unix seconds, number], …]`, oldest first, at most 3000 and a day back; CTnext fills the key's graph with it instead of starting it from now. `on: false` dims the key. `level` draws a bar. `tone` (`"good"`, `"alert"` or `"busy"`) says what the state means: the key takes CTnext's colour for it (green, red, blue) instead of its own; leave it out for the key's own colour. `problem` (a reason, such as "Device not found"): it can't reach what it shows; the key gets a sign, and the reason shows in the Inspector. |
 | `image` | `id` (from `watch`), `png` (base64), or no `png` to take it away | a picture on a key or block, such as an album cover |
 | `choices` | `id` (from the request), `items`: `[{value, label}]`, or `error` | the answer to `choices` |
 | `log` | `text` | a line in the plug-in's messages |

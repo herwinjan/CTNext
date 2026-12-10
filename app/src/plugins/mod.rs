@@ -55,6 +55,8 @@ const IDLE: Duration = Duration::from_secs(300);
 const CHOICES_FRESH: Duration = Duration::from_secs(20);
 /// Entries taken from a list a plug-in gives (a Home Assistant can have thousands).
 const MAX_CHOICES: usize = 5000;
+/// Values from before in one face message (a day at one a minute, and some).
+const MAX_HISTORY: usize = 3000;
 /// After this many crashes in five minutes, a plug-in is not started again.
 const MAX_CRASHES: usize = 5;
 const MAX_PLUGINS: usize = 32;
@@ -377,6 +379,14 @@ pub struct Watch {
     pub action: String,
     pub params: BTreeMap<String, String>,
     pub page: BTreeMap<String, String>,
+}
+
+impl Watch {
+    /// What it measures, the same on every page and key that shows it (for its graph:
+    /// see `crate::history`).
+    pub fn series(&self) -> String {
+        format!("{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}", self.plugin, self.action, self.params, self.page)
+    }
 }
 
 pub enum Event {
@@ -918,6 +928,12 @@ pub fn face(id: &str) -> Option<Face> {
     let s = host()?.lk();
     let (_, wire) = s.watch.iter().find(|(w, _)| w.id == id)?;
     s.faces.get(wire).cloned()
+}
+
+/// What key or knob `id` measures (see `Watch::series`), while it is watched.
+pub fn series_of(id: &str) -> Option<String> {
+    let s = host()?.lk();
+    s.watch.iter().find(|(w, _)| w.id == id).map(|(w, _)| w.series())
 }
 
 /// The picture a key or block shows now (`id` as in `Watch`).

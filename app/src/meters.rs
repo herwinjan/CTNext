@@ -119,6 +119,24 @@ pub fn reading(what: &str) -> Option<Reading> {
     }
 }
 
+/// A meter's name on its key ("processor").
+pub fn name(what: &str) -> &'static str {
+    match what {
+        "cpu" => t!("processor"),
+        "gpu" => t!("graphics"),
+        "memory" => t!("memory"),
+        "battery" => t!("battery"),
+        _ => "",
+    }
+}
+
+/// The battery as macOS says it now (read at most every 20 seconds); None without one.
+pub fn battery() -> Option<Battery> {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let s = guard.get_or_insert_with(State::default);
+    cached(&mut s.battery, BATTERY_FRESH, battery_now)
+}
+
 /// The battery as a meter: its charge, then what it does and where its power comes from.
 pub fn battery_reading(b: &Battery) -> Reading {
     let state = match b.state {

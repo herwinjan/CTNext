@@ -267,6 +267,14 @@ pub fn hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
     [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
 }
 
+/// The grey a black key's style and accent are drawn in.
+pub const NEUTRAL: [u8; 3] = [128, 128, 136];
+
+/// The colour a style or accent is drawn in: a black key's in grey.
+fn seen_color(c: [u8; 3]) -> [u8; 3] {
+    if c == [0, 0, 0] { NEUTRAL } else { c }
+}
+
 pub fn darken(c: [u8; 3], f: f32) -> [u8; 3] {
     [(c[0] as f32 * f) as u8, (c[1] as f32 * f) as u8, (c[2] as f32 * f) as u8]
 }
@@ -285,7 +293,7 @@ pub struct Renderer {
 
 /// How bad a meter's value is (0 fine, 1 watch it, 2 bad): what the reading says, else
 /// by how full it is (`high_is_bad`) or how empty (a battery).
-fn severity_of(m: &crate::meters::Reading, high_is_bad: bool) -> u8 {
+pub fn severity_of(m: &crate::meters::Reading, high_is_bad: bool) -> u8 {
     if let Some(s) = m.severity {
         return s;
     }
@@ -299,13 +307,36 @@ fn severity_of(m: &crate::meters::Reading, high_is_bad: bool) -> u8 {
     }
 }
 
-/// A meter's bar across a key at height `y`: green, orange or red by `severity`.
-fn meter_bar(c: &mut Canvas, y: f32, fraction: f32, severity: u8) {
-    let color = match severity {
+/// Green, orange or red by `severity` (0 fine, 1 watch it, 2 bad).
+fn severity_color(severity: u8) -> [u8; 3] {
+    match severity {
         0 => [70, 200, 110],
         1 => [240, 160, 40],
         _ => [235, 70, 60],
-    };
+    }
+}
+
+/// What a graph key shows besides its graph: a meter's bar under it (the memory's
+/// pressure), and where the Mac's power comes from beside its name.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GraphExtra {
+    /// (how full, severity) for a thin bar under the graph.
+    pub bar: Option<(f32, u8)>,
+    pub power: Option<Power>,
+}
+
+/// Where the Mac's power comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Power {
+    Charging,
+    /// On the adapter, not charging.
+    Plugged,
+    OnBattery,
+}
+
+/// A meter's bar across a key at height `y`: green, orange or red by `severity`.
+fn meter_bar(c: &mut Canvas, y: f32, fraction: f32, severity: u8) {
+    let color = severity_color(severity);
     c.rounded_rect(10.0, y, 80.0, y + 7.0, 3.5, [60, 60, 66]);
     c.rounded_rect(10.0, y, 10.0 + 70.0 * fraction.clamp(0.0, 1.0), y + 7.0, 3.5, color);
 }
@@ -580,13 +611,14 @@ impl Renderer {
         use crate::config::{Accent, KeyStyle};
         let (w, h) = (c.w as f32, c.h as f32);
         let white = [245, 245, 245];
+        // Dark keeps the colour as it is (a black key stays black); the other styles and
+        // the accents show a black key in grey (black on black would show nothing)
+        let dark = color;
+        let color = seen_color(color);
         let bg = match look.style {
             KeyStyle::Dark | KeyStyle::IconOnly => {
-                if pressed {
-                    darken(color, 0.65)
-                } else {
-                    darken(color, 0.22)
-                }
+                let color = dark;
+                if pressed { darken(color, 0.65) } else { darken(color, 0.22) }
             }
             KeyStyle::Filled => {
                 if pressed {
@@ -637,6 +669,7 @@ impl Renderer {
     /// What goes over a key or block's content: a line at the bottom, a value, on/off.
     fn accent(&self, c: &mut Canvas, look: &Look, color: [u8; 3]) {
         use crate::config::{Accent, KeyStyle};
+        let color = seen_color(color);
         let (w, h) = (c.w as f32, c.h as f32);
         let line = if look.style == KeyStyle::Filled { darken(color, 0.55) } else { color };
         match look.accent {
@@ -696,6 +729,268 @@ impl Renderer {
         }
         self.accent(&mut c, look, color);
         c
+    }
+
+    /// A touch key with a plug-in's value (a temperature, a meter) in `kind` (Large,
+    /// ValueOnly or IconValue; Even is `key_styled` with the two under each other): the
+    /// value large, the name small and dimmer above it, or the picture small above it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn key_value(
+        &self,
+        kind: crate::config::ValueLook,
+        label: &str,
+        value: &str,
+        color: [u8; 3],
+        pressed: bool,
+        icon: &str,
+        tint: bool,
+        look: &Look,
+    ) -> Canvas {
+        self.value_face(90, 90, kind, label, value, color, pressed, icon, tint, look)
+    }
+
+    /// The same over `cols` × `rows` keys, spread over them as a block is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn block_value(
+        &self,
+        cols: usize,
+        rows: usize,
+        kind: crate::config::ValueLook,
+        label: &str,
+        value: &str,
+        color: [u8; 3],
+        pressed: bool,
+        icon: &str,
+        tint: bool,
+        look: &Look,
+    ) -> Canvas {
+        let (cols, rows) = (cols.clamp(1, 4), rows.clamp(1, 3));
+        let c = self.value_face(cols * FACE + 2 * EDGE, rows * FACE + 2 * EDGE, kind, label, value, color, pressed, icon, tint, look);
+        spread(&c, cols, rows)
+    }
+
+    /// `key_value` drawn `w` × `h` (a single key is 90 × 90; the rest grows with it).
+    #[allow(clippy::too_many_arguments)]
+    fn value_face(
+        &self,
+        w: usize,
+        h: usize,
+        kind: crate::config::ValueLook,
+        label: &str,
+        value: &str,
+        color: [u8; 3],
+        pressed: bool,
+        icon: &str,
+        tint: bool,
+        look: &Look,
+    ) -> Canvas {
+        use crate::config::{KeyStyle, ValueLook};
+        let mut c = Canvas::new(w, h, [0, 0, 0]);
+        let (sx, sy) = (w as f32 / 90.0, h as f32 / 90.0);
+        let k = sx.min(sy);
+        let ink = self.face(&mut c, look, color, pressed);
+        // (a bar or line along the bottom takes the lowest part)
+        let bottom = h as f32 - if look.level.is_some() || look.accent != crate::config::Accent::None { 14.0 } else { 8.0 };
+        let pic = if kind == ValueLook::IconValue { self.icon(icon) } else { None };
+        let top = match (kind, pic) {
+            (ValueLook::IconValue, Some(p)) => {
+                let tint = (tint || look.style == KeyStyle::Minimal).then_some(ink);
+                let side = 30.0 * k;
+                c.image(&p, (w as f32 - side) / 2.0, 9.0 * sy, side, side, tint);
+                9.0 * sy + side + 1.0
+            }
+            (ValueLook::ValueOnly, _) => 8.0,
+            _ if label.trim().is_empty() => 8.0,
+            _ => {
+                // the name dimmer, so the value stands out
+                let dim = darken(ink, 0.78);
+                let name = label.replace('\n', " ");
+                self.text_in_box(&mut c, &name, 6.0, 7.0, w as f32 - 12.0, 28.0 * k, 12.0 * k, dim);
+                7.0 + 29.0 * k
+            }
+        };
+        // on one line, smaller if need be: a number broken in two ("84.86.210.2-35") is
+        // misread; only a value that doesn't fit even small goes over lines
+        let room = w as f32 - 10.0;
+        let most = (26.0 * k) as i32;
+        let one_line = (10..=most.max(10)).rev().map(|s| s as f32).find(|s| !value.contains('\n') && self.line_width(*s, value) <= room);
+        self.text_in_box(&mut c, value, 5.0, top, room, bottom - top, one_line.unwrap_or(26.0 * k), ink);
+        self.accent(&mut c, look, color);
+        c
+    }
+
+    /// A touch key with a plug-in's value and a small graph of its last values: the name
+    /// small on top, the value under it, the graph along the bottom. `points`: the values
+    /// over the time shown in columns, oldest first, None where nothing is known yet (see
+    /// `history::Series::columns`); `warn`: the limits past which the line is red.
+    #[allow(clippy::too_many_arguments)]
+    pub fn key_graph(
+        &self,
+        label: &str,
+        value: &str,
+        points: &[Option<f64>],
+        warn: crate::config::Warn,
+        extra: GraphExtra,
+        color: [u8; 3],
+        pressed: bool,
+        look: &Look,
+    ) -> Canvas {
+        self.graph_face(90, 90, label, value, points, warn, extra, color, pressed, look)
+    }
+
+    /// The same over `cols` × `rows` keys, spread over them as a block is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn block_graph(
+        &self,
+        cols: usize,
+        rows: usize,
+        label: &str,
+        value: &str,
+        points: &[Option<f64>],
+        warn: crate::config::Warn,
+        extra: GraphExtra,
+        color: [u8; 3],
+        pressed: bool,
+        look: &Look,
+    ) -> Canvas {
+        let (cols, rows) = (cols.clamp(1, 4), rows.clamp(1, 3));
+        let c = self.graph_face(cols * FACE + 2 * EDGE, rows * FACE + 2 * EDGE, label, value, points, warn, extra, color, pressed, look);
+        spread(&c, cols, rows)
+    }
+
+    /// How many columns the graph of a block `cols` keys wide has (one per pixel of its
+    /// line; 74 on a single key).
+    pub fn graph_columns(cols: usize) -> usize {
+        cols.clamp(1, 4) * FACE + 2 * EDGE - 16
+    }
+
+    /// `key_graph` drawn `w` × `h` (a single key is 90 × 90; the rest grows with it).
+    #[allow(clippy::too_many_arguments)]
+    fn graph_face(
+        &self,
+        w: usize,
+        h: usize,
+        label: &str,
+        value: &str,
+        points: &[Option<f64>],
+        warn: crate::config::Warn,
+        extra: GraphExtra,
+        color: [u8; 3],
+        pressed: bool,
+        look: &Look,
+    ) -> Canvas {
+        let mut c = Canvas::new(w, h, [0, 0, 0]);
+        let (wf, hf) = (w as f32, h as f32);
+        let k = (wf / 90.0).min(hf / 90.0);
+        let ink = self.face(&mut c, look, color, pressed);
+        let dim = darken(ink, 0.78);
+        let name = label.replace('\n', " ");
+        let inner = wf - 12.0;
+        // the name, with where the power comes from beside it (room kept for it)
+        let room = if extra.power.is_some() { 14.0 } else { 0.0 };
+        let name_size = 11.0 * k;
+        let value_top = if name.trim().is_empty() && extra.power.is_none() {
+            8.0
+        } else {
+            self.text_in_box(&mut c, &name, 6.0, 6.0, inner - room, 15.0 * k, name_size, dim);
+            if let Some(power) = extra.power {
+                let nw = if name.trim().is_empty() { 0.0 } else { self.line_width(name_size, &name).min(inner - room) };
+                let x = 6.0 + (inner - room - nw) / 2.0 + nw + 3.0;
+                self.power_sign(&mut c, power, x, 6.0 + (15.0 * k - 11.0) / 2.0, dim);
+            }
+            6.0 + 15.0 * k
+        };
+        let most = (22.0 * k) as i32;
+        let one_line = (10..=most.max(10)).rev().map(|s| s as f32).find(|s| self.line_width(*s, value) <= inner);
+        let value_h = 24.0 * k;
+        self.text_in_box(&mut c, value, 6.0, value_top, inner, value_h, one_line.unwrap_or(22.0 * k), ink);
+        // the graph from under the value to near the bottom
+        let (gx, gw) = (8.0, wf - 16.0);
+        let gy = value_top + value_h + 5.0 * k;
+        match extra.bar {
+            // a thin bar under the graph (the memory's pressure)
+            Some((fraction, severity)) => {
+                self.graph(&mut c, points, warn, gx, gy, gw, (hf - 15.0 - gy).max(4.0), ink);
+                let fraction = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+                c.rounded_rect(gx, hf - 11.0, gx + gw, hf - 6.0, 2.5, darken(ink, 0.3));
+                c.rounded_rect(gx, hf - 11.0, gx + gw * fraction, hf - 6.0, 2.5, severity_color(severity));
+            }
+            None => self.graph(&mut c, points, warn, gx, gy, gw, (hf - 10.0 - gy).max(4.0), ink),
+        }
+        c
+    }
+
+    /// A small sign (11 high) of where the power comes from, its left edge at `x`: a bolt
+    /// (charging), a plug (on the adapter) or a battery (on the battery).
+    fn power_sign(&self, c: &mut Canvas, power: Power, x: f32, y: f32, ink: [u8; 3]) {
+        match power {
+            Power::Charging => match self.icon("tabler:bolt") {
+                Some(p) => c.image(&p, x - 1.0, y - 1.0, 13.0, 13.0, Some(severity_color(0))),
+                None => c.line(x + 6.0, y, x + 3.0, y + 11.0, 2.0, severity_color(0)),
+            },
+            Power::Plugged => {
+                // two pins, the body, the cord
+                c.line(x + 3.0, y, x + 3.0, y + 3.0, 1.5, ink);
+                c.line(x + 7.0, y, x + 7.0, y + 3.0, 1.5, ink);
+                c.rounded_rect(x + 1.0, y + 3.0, x + 9.0, y + 8.0, 1.5, ink);
+                c.line(x + 5.0, y + 8.0, x + 5.0, y + 11.0, 1.5, ink);
+            }
+            Power::OnBattery => {
+                // its outline and its knob
+                c.line(x, y + 2.0, x + 9.0, y + 2.0, 1.2, ink);
+                c.line(x, y + 9.0, x + 9.0, y + 9.0, 1.2, ink);
+                c.line(x, y + 2.0, x, y + 9.0, 1.2, ink);
+                c.line(x + 9.0, y + 2.0, x + 9.0, y + 9.0, 1.2, ink);
+                c.rounded_rect(x + 9.5, y + 4.0, x + 11.0, y + 7.0, 0.5, ink);
+                c.rounded_rect(x + 1.5, y + 3.5, x + 6.0, y + 7.5, 0.5, ink);
+            }
+        }
+    }
+
+    /// A line of `points` in a box, with its area under it lightly filled; red where it is
+    /// past `warn`. The values span the box's height (a flat line in the middle).
+    #[allow(clippy::too_many_arguments)]
+    fn graph(&self, c: &mut Canvas, columns: &[Option<f64>], warn: crate::config::Warn, x0: f32, y0: f32, w: f32, h: f32, ink: [u8; 3]) {
+        let columns: Vec<Option<f64>> = columns.iter().map(|v| v.filter(|v| v.is_finite())).collect();
+        let known: Vec<f64> = columns.iter().flatten().copied().collect();
+        // (the line along the bottom: where nothing is known yet, it is all there is)
+        c.line(x0, y0 + h, x0 + w, y0 + h, 1.0, darken(ink, 0.35));
+        if known.len() < 2 || columns.len() < 2 {
+            return;
+        }
+        let (lo, hi) = known.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+        // a small change stays small: the height spans at least a fifth of the value
+        // itself (memory going from 58 to 62 % is no mountain)
+        let least = 0.2 * lo.abs().max(hi.abs());
+        let (lo, hi) = if hi - lo < least {
+            let mid = (lo + hi) / 2.0;
+            (mid - least / 2.0, mid + least / 2.0)
+        } else {
+            (lo, hi)
+        };
+        let span = hi - lo;
+        let y_of = |v: f64| if span <= f64::EPSILON { y0 + h / 2.0 } else { y0 + h - ((v - lo) / span) as f32 * h };
+        let red = crate::plugins::Tone::Alert.color();
+        let past = |v: f64| warn.above.is_some_and(|a| v > a) || warn.below.is_some_and(|b| v < b);
+        let n = columns.len();
+        let step = w / (n - 1) as f32;
+        // the area under the line, column by column (only where it is known)
+        for px in 0..w as i32 {
+            let t = px as f32 / step;
+            let i = (t as usize).min(n - 2);
+            let (Some(a), Some(b)) = (columns[i], columns[i + 1]) else { continue };
+            let f = (t - i as f32).clamp(0.0, 1.0) as f64;
+            let v = a * (1.0 - f) + b * f;
+            let shade = if past(v) { red } else { ink };
+            for py in y_of(v) as i32..(y0 + h) as i32 {
+                c.blend(x0 as i32 + px, py, shade, 0.22);
+            }
+        }
+        for i in 0..n - 1 {
+            let (Some(a), Some(b)) = (columns[i], columns[i + 1]) else { continue };
+            let line = if past(a) || past(b) { red } else { ink };
+            c.line(x0 + i as f32 * step, y_of(a), x0 + (i + 1) as f32 * step, y_of(b), 1.6, line);
+        }
     }
 
     /// "Can't reach it": a small orange sign at the top right of a key or block.
@@ -1071,22 +1366,29 @@ impl Renderer {
         c
     }
 
-    pub fn key_info(&self, what: &str, color: [u8; 3], t: &crate::util::clock::Local) -> Canvas {
+    /// A key with the clock, the date, the moon or a meter of the Mac, in its style and
+    /// with its accent, like any key (the text in the style's colour).
+    pub fn key_info(&self, what: &str, color: [u8; 3], pressed: bool, look: &Look, t: &crate::util::clock::Local) -> Canvas {
         let mut c = Canvas::new(90, 90, [0, 0, 0]);
-        c.rounded_rect(2.0, 2.0, 88.0, 88.0, 10.0, darken(color, 0.25));
-        let white = [250, 250, 250];
-        let grey = [180, 180, 190];
+        let white = self.face(&mut c, look, color, pressed);
+        let grey = darken(white, 0.72);
+        self.info_content(&mut c, what, white, grey, t);
+        self.accent(&mut c, look, color);
+        c
+    }
+
+    fn info_content(&self, c: &mut Canvas, what: &str, white: [u8; 3], grey: [u8; 3], t: &crate::util::clock::Local) {
         // the processor and the graphics chip together: two rows, each with its bar
         if what == "cpu_gpu" {
             for (row, (name, part)) in [(t!("CPU"), "cpu"), (t!("GPU"), "gpu")].into_iter().enumerate() {
                 let y = 8.0 + row as f32 * 40.0;
                 let m = crate::meters::reading(part);
                 let value = m.as_ref().map(|m| m.text.clone()).unwrap_or_else(|| "—".into());
-                self.text_in_box(&mut c, name, 6.0, y, 36.0, 20.0, 13.0, grey);
-                self.text_in_box(&mut c, &value, 40.0, y, 46.0, 20.0, 17.0, white);
-                meter_bar(&mut c, y + 24.0, m.as_ref().map_or(0.0, |m| m.fraction), m.as_ref().map(|m| severity_of(m, true)).unwrap_or(0));
+                self.text_in_box(c, name, 6.0, y, 36.0, 20.0, 13.0, grey);
+                self.text_in_box(c, &value, 40.0, y, 46.0, 20.0, 17.0, white);
+                meter_bar(c, y + 24.0, m.as_ref().map_or(0.0, |m| m.fraction), m.as_ref().map(|m| severity_of(m, true)).unwrap_or(0));
             }
-            return c;
+            return;
         }
         if let Some((name, high_is_bad)) = match what {
             "cpu" => Some((t!("processor"), true)),
@@ -1095,41 +1397,41 @@ impl Renderer {
             "battery" => Some((t!("battery"), false)),
             _ => None,
         } {
-            self.text_in_box(&mut c, name, 4.0, 6.0, 82.0, 16.0, 13.0, grey);
+            self.text_in_box(c, name, 4.0, 6.0, 82.0, 16.0, 13.0, grey);
             let Some(m) = crate::meters::reading(what) else {
-                self.text_in_box(&mut c, t!("none"), 4.0, 30.0, 82.0, 30.0, 20.0, grey);
-                return c;
+                self.text_in_box(c, t!("none"), 4.0, 30.0, 82.0, 30.0, 20.0, grey);
+                return;
             };
             let (top, size) = if m.detail.is_empty() { (26.0, 26.0) } else { (21.0, 24.0) };
-            self.text_in_box(&mut c, &m.text, 4.0, top, 82.0, 30.0, size, white);
+            self.text_in_box(c, &m.text, 4.0, top, 82.0, 30.0, size, white);
             if !m.detail.is_empty() {
-                self.text_in_box(&mut c, &m.detail, 2.0, 51.0, 86.0, 15.0, 10.0, grey);
+                self.text_in_box(c, &m.detail, 2.0, 51.0, 86.0, 15.0, 10.0, grey);
             }
-            meter_bar(&mut c, 70.0, m.fraction, severity_of(&m, high_is_bad));
-            return c;
+            meter_bar(c, 70.0, m.fraction, severity_of(&m, high_is_bad));
+            return;
         }
         match what {
             "seconds" => {
-                self.text_in_box(&mut c, &t.time_with_seconds(), 3.0, 16.0, 84.0, 36.0, 24.0, white);
-                self.text_in_box(&mut c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
+                self.text_in_box(c, &t.time_with_seconds(), 3.0, 16.0, 84.0, 36.0, 24.0, white);
+                self.text_in_box(c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
             }
             "week" => {
-                self.text_in_box(&mut c, t!("week"), 4.0, 8.0, 82.0, 18.0, 14.0, grey);
-                self.text_in_box(&mut c, &t.iso_week().to_string(), 4.0, 24.0, 82.0, 44.0, 40.0, white);
-                self.text_in_box(&mut c, &t.year.to_string(), 4.0, 66.0, 82.0, 18.0, 13.0, grey);
+                self.text_in_box(c, t!("week"), 4.0, 8.0, 82.0, 18.0, 14.0, grey);
+                self.text_in_box(c, &t.iso_week().to_string(), 4.0, 24.0, 82.0, 44.0, 40.0, white);
+                self.text_in_box(c, &t.year.to_string(), 4.0, 66.0, 82.0, 18.0, 13.0, grey);
             }
             "date" => {
-                self.text_in_box(&mut c, t.weekday_name(), 4.0, 6.0, 82.0, 18.0, 14.0, grey);
-                self.text_in_box(&mut c, &t.day.to_string(), 4.0, 22.0, 82.0, 44.0, 40.0, white);
-                self.text_in_box(&mut c, t.month_short(), 4.0, 64.0, 82.0, 20.0, 15.0, grey);
+                self.text_in_box(c, t.weekday_name(), 4.0, 6.0, 82.0, 18.0, 14.0, grey);
+                self.text_in_box(c, &t.day.to_string(), 4.0, 22.0, 82.0, 44.0, 40.0, white);
+                self.text_in_box(c, t.month_short(), 4.0, 64.0, 82.0, 20.0, 15.0, grey);
             }
             "moon" => {
                 let phase = crate::util::clock::moon_phase(t.unix);
                 c.moon(45.0, 30.0, 20.0, phase);
                 // "Volle maan" / "over 3 dagen" on two lines (in any language)
                 let (name, when) = crate::util::clock::moon_next_lines(t);
-                self.text_in_box(&mut c, &name, 3.0, 52.0, 84.0, 17.0, 13.0, [220, 220, 230]);
-                self.text_in_box(&mut c, &when, 3.0, 69.0, 84.0, 17.0, 12.0, grey);
+                self.text_in_box(c, &name, 3.0, 52.0, 84.0, 17.0, 13.0, darken(white, 0.9));
+                self.text_in_box(c, &when, 3.0, 69.0, 84.0, 17.0, 12.0, grey);
             }
             "clock" => {
                 let (cx, cy) = (45.0, 45.0);
@@ -1141,16 +1443,15 @@ impl Renderer {
                     let a = turns * std::f32::consts::TAU;
                     c.line(cx, cy, cx + len * a.sin(), cy - len * a.cos(), w, white);
                 };
-                hand(&mut c, (t.hour as f32 % 12.0 + t.minute as f32 / 60.0) / 12.0, 18.0, 4.0);
-                hand(&mut c, t.minute as f32 / 60.0, 28.0, 3.0);
+                hand(c, (t.hour as f32 % 12.0 + t.minute as f32 / 60.0) / 12.0, 18.0, 4.0);
+                hand(c, t.minute as f32 / 60.0, 28.0, 3.0);
                 c.disc(cx, cy, 3.0, white);
             }
             _ => {
-                self.text_in_box(&mut c, &t.time(), 3.0, 14.0, 84.0, 40.0, 30.0, white);
-                self.text_in_box(&mut c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
+                self.text_in_box(c, &t.time(), 3.0, 14.0, 84.0, 40.0, 30.0, white);
+                self.text_in_box(c, &t.date_short(), 3.0, 56.0, 84.0, 20.0, 13.0, grey);
             }
         }
-        c
     }
 
     /// Which wheel page of how many: dots low on the round screen (or "3/12" when
@@ -1245,6 +1546,41 @@ fn spread(c: &Canvas, cols: usize, rows: usize) -> Canvas {
 #[cfg(test)]
 mod blocks {
     use super::*;
+
+    /// A graph over several keys (2 × 2) is drawn over all of them: its line reaches
+    /// the lower keys, not only the first.
+    #[test]
+    fn a_graph_over_several_keys_fills_the_block() {
+        let r = Renderer::new();
+        let n = Renderer::graph_columns(2);
+        let points: Vec<Option<f64>> = (0..n).map(|i| Some((i % 10) as f64)).collect();
+        let c = r.block_graph(2, 2, "Power", "1068 W", &points, Default::default(), Default::default(), [200, 40, 30], false, &Look::default());
+        assert_eq!((c.w, c.h), (180, 180));
+        let lower_right = c.crop(90, 90, 90, 90);
+        let lit = lower_right.rgba.chunks(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count();
+        assert!(lit > 20, "the line in the lower right key");
+    }
+
+    /// A black key's styles differ (in grey); in Dark it stays as black as before.
+    #[test]
+    fn a_black_key_shows_its_style_in_grey_and_stays_black_in_dark() {
+        let r = Renderer::new();
+        let draw = |style| r.key_styled("Play", [0, 0, 0], false, "", false, &Look { style, ..Look::default() });
+        let (dark, filled) = (draw(crate::config::KeyStyle::Dark), draw(crate::config::KeyStyle::Filled));
+        assert_ne!(dark.rgba, filled.rgba);
+        // the middle of a Dark key's face, away from its text: black
+        let p = (10 * 90 + 45) * 4;
+        assert_eq!(&dark.rgba[p..p + 3], &[0, 0, 0]);
+    }
+
+    /// A key with the clock or a meter takes the style chosen, like any key.
+    #[test]
+    fn an_info_key_looks_different_in_another_style() {
+        let r = Renderer::new();
+        let t = crate::util::clock::Local::now();
+        let draw = |style| r.key_info("week", [250, 180, 40], false, &Look { style, ..Look::default() }, &t);
+        assert_ne!(draw(crate::config::KeyStyle::Dark).rgba, draw(crate::config::KeyStyle::Filled).rgba);
+    }
 
     /// The marks CTnext puts on the console's screens itself are in the font the screens
     /// are drawn with: one it lacks comes out as an empty box (as "⚠" did).

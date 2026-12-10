@@ -5,7 +5,7 @@
 //! The window only shows and asks; what is changed goes to the app as an `Edit`.
 #![allow(unsafe_code)] // see AGENTS.md: system calls (AppKit, CoreGraphics, keychain, sandbox, DNS-SD)
 
-use crate::config::{Accent, Action, KeyStyle, PALETTE};
+use crate::config::{Accent, Action, GraphSpan, KeyStyle, PALETTE, ValueLook, Warn};
 use crate::plugins_mac::{V, form, hold, label, note, vstack};
 use crate::render::Canvas;
 use crate::settings_mac::{empty, hstack, ns};
@@ -51,6 +51,13 @@ pub enum Edit {
     RemoveState,
     Style(KeyStyle),
     Accent(Accent),
+    /// How a plug-in's value shows on the key.
+    ValueLook(ValueLook),
+    /// The key red above / below this number (None: no limit).
+    WarnAbove(Option<f64>),
+    WarnBelow(Option<f64>),
+    /// How much time its graph shows.
+    GraphSpan(GraphSpan),
     Color([u8; 3]),
     PageColor(bool),
     Symbol(String),
@@ -202,6 +209,23 @@ pub enum Kind {
 }
 
 /// The chosen control as the Inspector shows it.
+/// A touch key's number: how it shows, over what time its graph goes, when it is red.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ValueInfo {
+    pub look: ValueLook,
+    pub span: GraphSpan,
+    pub warn: Warn,
+    /// Where the number comes from (None: the key shows none; these are greyed out).
+    pub source: ValueSource,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ValueSource {
+    None,
+    Plugin,
+    Meter,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Shown {
     /// Which control on which page: when it changes, the window is built anew.
@@ -216,6 +240,9 @@ pub struct Shown {
     pub tint: bool,
     pub style: KeyStyle,
     pub accent: Accent,
+    /// A touch key: how a plug-in's value or a meter shows, its graph, and the limits
+    /// that turn it red.
+    pub value: Option<ValueInfo>,
     pub plugin: bool,
     /// Its plug-in action shows a picture (a cover) in the icon's place.
     pub cover: bool,
@@ -250,6 +277,10 @@ impl PartialEq for Canvas {
 enum Slot {
     Do(Edit),
     Accent(Vec<Accent>),
+    ValueLook(Vec<ValueLook>),
+    GraphSpan(Vec<GraphSpan>),
+    /// A limit's field: above (true) or below.
+    Warn(bool),
     Size(bool),
     Name,
     /// A knob's own text under its name.
@@ -646,6 +677,13 @@ define_class!(
                 match slots.get(sender.tag().max(0) as usize) {
                     Some(Slot::Do(e)) => Some(e.clone()),
                     Some(Slot::Accent(list)) => list.get(index().max(0) as usize).map(|a| Edit::Accent(*a)),
+                    Some(Slot::ValueLook(list)) => list.get(index().max(0) as usize).map(|v| Edit::ValueLook(*v)),
+                    Some(Slot::GraphSpan(list)) => list.get(index().max(0) as usize).map(|g| Edit::GraphSpan(*g)),
+                    Some(Slot::Warn(above)) => {
+                        // (empty or not a number: no limit)
+                        let limit = crate::config::leading_number(&sender.stringValue().to_string());
+                        Some(if *above { Edit::WarnAbove(limit) } else { Edit::WarnBelow(limit) })
+                    }
                     Some(Slot::Size(wide)) => {
                         let n = (index().max(0) + 1) as u8;
                         Some(if *wide { Edit::BlockW(n) } else { Edit::BlockH(n) })
@@ -1208,6 +1246,8 @@ impl Inspector {
                     && a.icon == b.icon
                     && a.block == b.block
                     && a.accent == b.accent
+                    // (another look greys "Graph of" out or in; limits typed are not this)
+                    && a.value.map(|v| (v.look, v.source)) == b.value.map(|v| (v.look, v.source))
                     && a.page_color == b.page_color
                     && a.tint == b.tint
                     && a.action == b.action

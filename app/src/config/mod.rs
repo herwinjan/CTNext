@@ -816,6 +816,137 @@ pub struct KeyBinding {
     /// The letters on its tile when it has no picture (empty: from its name; up to three).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub letters: String,
+    /// How a plug-in's value and the key's name share the key (see `ValueLook`).
+    #[serde(default, skip_serializing_if = "ValueLook::is_default")]
+    pub value_look: ValueLook,
+    /// The key turns red while a plug-in's number is past these (see `Warn`).
+    #[serde(default, skip_serializing_if = "Warn::is_off")]
+    pub warn: Warn,
+    /// How much time its graph shows (with `ValueLook::Graph`).
+    #[serde(default, skip_serializing_if = "GraphSpan::is_default")]
+    pub graph_span: GraphSpan,
+}
+
+/// How much time a key's graph shows.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphSpan {
+    Minutes15,
+    #[default]
+    Hour,
+    Day,
+}
+
+impl GraphSpan {
+    pub const ALL: [GraphSpan; 3] = [GraphSpan::Minutes15, GraphSpan::Hour, GraphSpan::Day];
+
+    fn is_default(&self) -> bool {
+        *self == GraphSpan::Hour
+    }
+
+    pub fn seconds(self) -> i64 {
+        match self {
+            GraphSpan::Minutes15 => 15 * 60,
+            GraphSpan::Hour => 3600,
+            GraphSpan::Day => 24 * 3600,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GraphSpan::Minutes15 => t!("the last 15 minutes"),
+            GraphSpan::Hour => t!("the last hour"),
+            GraphSpan::Day => t!("the last 24 hours"),
+        }
+    }
+}
+
+/// How a touch key with a plug-in's value (a temperature, a meter) shows it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueLook {
+    /// A number large with the name small above it; a word (On, Playing) as before.
+    #[default]
+    Auto,
+    /// The value large, the name small above it.
+    Large,
+    /// The name and the value the same size, one under the other (as before 0.48.8).
+    Even,
+    /// Only the value, large.
+    ValueOnly,
+    /// The key's picture small on top, the value large under it.
+    IconValue,
+    /// The value with a small graph of its last values under it (see `GraphSpan`).
+    Graph,
+}
+
+impl ValueLook {
+    pub const ALL: [ValueLook; 6] = [ValueLook::Auto, ValueLook::Large, ValueLook::Even, ValueLook::ValueOnly, ValueLook::IconValue, ValueLook::Graph];
+
+    fn is_default(&self) -> bool {
+        *self == ValueLook::Auto
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ValueLook::Auto => t!("Automatic: a number large"),
+            ValueLook::Large => t!("Value large, name small"),
+            ValueLook::Even => t!("Name and value the same size"),
+            ValueLook::ValueOnly => t!("Only the value"),
+            ValueLook::IconValue => t!("Picture and value"),
+            ValueLook::Graph => t!("Value with a graph"),
+        }
+    }
+
+    /// What it comes to for this value: Auto is Large for a number, Even for a word.
+    pub fn for_value(self, value: &str) -> ValueLook {
+        match self {
+            ValueLook::Auto if leading_number(value).is_some() => ValueLook::Large,
+            ValueLook::Auto => ValueLook::Even,
+            other => other,
+        }
+    }
+}
+
+/// Limits for a plug-in's number on a key: past one, the key turns red (CO above 50 ppm,
+/// a freezer above -15 °C, a battery below 20 %).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Default)]
+pub struct Warn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub above: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<f64>,
+}
+
+impl Warn {
+    fn is_off(&self) -> bool {
+        self.above.is_none() && self.below.is_none()
+    }
+
+    /// Whether this value is past a limit (a value without a number never is).
+    pub fn hit(&self, value: &str) -> bool {
+        let Some(v) = leading_number(value) else { return false };
+        self.above.is_some_and(|a| a.is_finite() && v > a) || self.below.is_some_and(|b| b.is_finite() && v < b)
+    }
+}
+
+/// The number a value starts with ("17,5 °C", "-3.2 W", "45%"): a comma or a point
+/// as the decimal sign, as plug-ins write it in the language chosen. None for a word,
+/// an address with more than one point ("84.86.210.235") or anything else.
+pub fn leading_number(value: &str) -> Option<f64> {
+    let t = value.trim_start();
+    let end = t.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))).unwrap_or(t.len());
+    let (number, rest) = t.split_at(end);
+    // (a number glued to letters is a name, like "2nd floor"; a unit after a space,
+    // a % or a ° is fine)
+    if rest.chars().next().is_some_and(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let number = number.replace(',', ".");
+    if number.matches('.').count() > 1 || !number.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    number.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 /// The second state of a key with two (see `KeyBinding::second`).

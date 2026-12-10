@@ -13,6 +13,7 @@ mod finalcut;
 mod finalcut_mac;
 mod finalcut_set;
 mod font;
+mod history;
 mod icons;
 mod inspector_mac;
 mod keyboard_mac;

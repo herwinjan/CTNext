@@ -1192,3 +1192,47 @@ fn the_fn_page_follows_its_page_and_older_settings_have_none() {
     p.fix_links();
     assert_eq!(p.square[5].action, Action::MacFn { page: None }, "a page that is not there");
 }
+
+#[test]
+fn a_value_that_starts_with_a_number_is_shown_large_and_a_word_as_before() {
+    use crate::config::ValueLook;
+    for number in ["17,5 °C", "-3.2 W", "45%", "3179 m³", "0"] {
+        assert_eq!(ValueLook::Auto.for_value(number), ValueLook::Large, "{number}");
+    }
+    // a word, an address, a date or a name with a number in it: not a number
+    for word in ["On", "Playing", "84.86.210.235", "2026-12-10", "2nd floor", "", "-", "."] {
+        assert_eq!(ValueLook::Auto.for_value(word), ValueLook::Even, "{word}");
+    }
+    // a look chosen by hand stays, number or not
+    assert_eq!(ValueLook::ValueOnly.for_value("On"), ValueLook::ValueOnly);
+    assert_eq!(ValueLook::Even.for_value("17 °C"), ValueLook::Even);
+}
+
+#[test]
+fn a_key_turns_red_only_past_its_limits() {
+    use crate::config::Warn;
+    let co = Warn { above: Some(50.0), below: None };
+    assert!(co.hit("62 ppm"));
+    assert!(!co.hit("50 ppm"), "at the limit is not past it");
+    assert!(!co.hit("Unavailable"), "no number: never red");
+    let battery = Warn { above: None, below: Some(20.0) };
+    assert!(battery.hit("15%") && !battery.hit("20%") && !battery.hit("80%"));
+    // a comma as the decimal sign, as in Dutch
+    assert!(Warn { above: Some(17.0), below: None }.hit("17,5 °C"));
+    assert!(!Warn::default().hit("1000000"), "no limits: never red");
+}
+
+#[test]
+fn a_key_with_the_value_look_and_limits_untouched_is_written_as_before() {
+    let k = KeyBinding { label: "x".into(), ..Default::default() };
+    let text = serde_json::to_string(&k).unwrap_or_default();
+    assert!(!text.contains("value_look") && !text.contains("warn"), "{text}");
+    // and older settings read with the automatic look and no limits
+    let back: KeyBinding = serde_json::from_str(&text).unwrap_or_default();
+    assert_eq!(back.value_look, crate::config::ValueLook::Auto);
+    assert_eq!(back.warn, crate::config::Warn::default());
+    // limits set come back as set
+    let k = KeyBinding { warn: crate::config::Warn { above: Some(50.0), below: Some(-1.5) }, ..Default::default() };
+    let back: KeyBinding = serde_json::from_str(&serde_json::to_string(&k).unwrap_or_default()).unwrap_or_default();
+    assert_eq!(back.warn, k.warn);
+}

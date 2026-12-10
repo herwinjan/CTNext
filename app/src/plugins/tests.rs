@@ -722,3 +722,36 @@ fn damaged_plugin_messages_and_manifests_are_survived() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+/// A plug-in's number goes into the key's graph, with what it knew from before; a
+/// damaged or oversized history is left out, never a crash.
+#[test]
+fn a_number_and_its_history_go_into_the_graph() {
+    let mut p = plugin("graphs", Path::new("/nonexistent"), true);
+    let w = Watch { id: "k3".into(), plugin: "graphs".into(), action: "state".into(), params: BTreeMap::new(), page: BTreeMap::new() };
+    let series = w.series();
+    let mut st = State {
+        plugins: Vec::new(),
+        setup: BTreeMap::new(),
+        watch: vec![(w, "k3.1".into())],
+        faces: HashMap::new(),
+        images: HashMap::new(),
+        next_id: 1,
+        connections: HashMap::new(),
+        kept: Vec::new(),
+    };
+    let now = crate::history::now();
+    let hour_ago = now - 3600;
+    handle(&mut p, &mut st, &json!({ "type": "face", "id": "k3.1", "text": "118 W", "history": [[hour_ago, 40.0], [hour_ago + 60, 60.0]] }));
+    // four columns of half an hour over the last two hours
+    let graph = crate::history::columns(&series, 2 * 3600, 4);
+    assert_eq!(graph[..2], [None, None], "before its history: nothing");
+    assert_eq!(graph[2], Some(50.0), "an hour ago: from the history");
+    assert_eq!(graph[3], Some(118.0), "now: the number shown");
+    // damaged: wrong shapes, words, too many: left out or cut, no panic
+    let many: Vec<Value> = (0..20_000).map(|i| json!([now - 20_000 + i, i])).collect();
+    for bad in [json!("x"), json!([[1]]), json!([["a", "b"], [null, 3], {"t": 1}]), json!([[1e300, -1e300], [-5, 1e308]]), Value::Array(many)] {
+        handle(&mut p, &mut st, &json!({ "type": "face", "id": "k3.1", "text": "119 W", "history": bad }));
+    }
+    assert!(crate::history::columns(&series, 3600, 10).iter().all(|v| v.is_none_or(f64::is_finite)));
+}

@@ -2,6 +2,27 @@
 
 A summary per version. Small fixes are grouped under the version they belong to.
 
+## 0.49 — December 2026
+
+- Numbers large: a key with a plug-in's number (a temperature, a meter) shows it large,
+  with its name small above it. Per key you choose how a value shows (Appearance →
+  Value): large, name and value the same size, only the value, picture and value, or
+  with a graph.
+- Graphs: a key can show its value with a small graph of the last 15 minutes, hour or
+  day, for a plug-in's number and for the Mac's processor, graphics, memory and battery.
+  Graphs keep measuring on every page, also while not shown, so a page of graphs behind
+  Fn is full when you open it. Home Assistant hands over the last day, so its graphs are
+  full at once. The memory's graph has its pressure bar, the battery's a sign of
+  charging, plugged in or on battery.
+- Red past a limit: a key turns red while its number is above or below what you set
+  (carbon monoxide above 50, a battery below 20); in a graph, that part of the line too.
+- Values and graphs also on a key over several keys (2 × 2, say).
+- Styles everywhere: the clock, date and meter keys take the style chosen; a black key
+  shows the other styles and accents in grey (Dark stays black).
+- Home Assistant names keys without the device's name its other items share ("Power
+  phase 1" instead of "HW-p1meter Power phase 1").
+- Plug-ins can send what a number was before (`history` with a face), for a key's graph.
+
 ## 0.48 — December 2026
 
 - An Fn page: while you hold Fn, the console can show a page of the profile (your

@@ -28,6 +28,23 @@ const QUEUE: usize = 256;
 const MAX_LISTS: usize = 4;
 /// The largest answer taken (all states of a big home).
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
+/// The history handed to CTnext for a key's graph: this far back...
+const HISTORY_SECS: i64 = 24 * 3600;
+/// ...asked again for the same item only after this long (CTnext keeps what it got and
+/// adds the new values itself).
+const HISTORY_AGAIN: Duration = Duration::from_secs(6 * 3600);
+/// The largest history answer taken (a sensor that changes every second, for a piece).
+const MAX_HISTORY_ANSWER: usize = 8 * 1024 * 1024;
+/// The history is asked in pieces of this long, the newest first: a day of a meter that
+/// changes every second is too much for one answer in time.
+const HISTORY_PIECE_SECS: i64 = 2 * 3600;
+/// A history read is handed to a key or wheel place that shows its item this long;
+/// one that shows it later gets a fresh one (asked again).
+const HISTORY_FRESH: Duration = Duration::from_secs(5 * 60);
+/// Not asked again for the same item sooner than this (a place still waiting).
+const HISTORY_RETRY: Duration = Duration::from_secs(60);
+/// Histories being read at once (each on its own thread, so the keys never wait).
+const MAX_HISTORY_READS: usize = 2;
 
 struct Conn {
     name: String,
@@ -53,6 +70,12 @@ struct Shared {
     /// Set here: (until, brightness 0-100) per (connection, light).
     held: HashMap<(String, String), (Instant, i64)>,
     found: Vec<mdns::Found>,
+    /// When the history of an item was last asked, per (connection, item).
+    history_at: HashMap<(String, String), Instant>,
+    /// Histories read, per (connection, item): the values, when they came, and the keys
+    /// (watch ids) they were handed to. Every key that shows the item gets them (the same
+    /// meter on a key and on the wheel, say); kept for a few minutes.
+    history_ready: Ready,
 }
 
 type Sh = Arc<Mutex<Shared>>;
@@ -289,7 +312,10 @@ fn poller(sh: Sh, poke: Receiver<()>) {
         let _ = poke.recv_timeout(POLL);
         while poke.try_recv().is_ok() {}
         let (watch, language) = {
-            let s = lock(&sh);
+            let mut s = lock(&sh);
+            // (a history read is handed over within moments; kept a while for a key shown
+            // a little later)
+            s.history_ready.retain(|_, (_, at, _)| at.elapsed() < HISTORY_AGAIN);
             (s.watch.clone(), s.language.clone())
         };
         let mut read: HashMap<(String, String), Result<Value, String>> = HashMap::new();
@@ -321,10 +347,34 @@ fn poller(sh: Sh, poke: Receiver<()>) {
             })();
             let f = match result {
                 Ok((key, v)) => {
-                    let mut s = lock(&sh);
-                    s.states.insert(key.clone(), v.clone());
-                    let held = s.held.get(&key).filter(|(until, _)| Instant::now() < *until).map(|(_, b)| *b);
-                    face(&language, w, &v, held)
+                    let (held, history_due, past) = {
+                        let mut s = lock(&sh);
+                        s.states.insert(key.clone(), v.clone());
+                        let held = s.held.get(&key).filter(|(until, _)| Instant::now() < *until).map(|(_, b)| *b);
+                        // a number shown on a key: what it was over the last day, once, for
+                        // its graph (read on the side; handed over with a next face)
+                        let number = w.action == "state"
+                            && matches!(param(&w.params, "attribute").as_str(), "" | "state")
+                            && v["state"].as_str().is_some_and(|x| x.parse::<f64>().is_ok());
+                        let hand = if number { hand_history(&mut s.history_ready, &key, &w.id) } else { Hand::Given };
+                        let due = hand == Hand::Missing
+                            && s.history_at.get(&key).is_none_or(|at| at.elapsed() >= HISTORY_RETRY)
+                            && HISTORY_READS.load(Ordering::SeqCst) < MAX_HISTORY_READS;
+                        if due {
+                            s.history_at.insert(key.clone(), Instant::now());
+                        }
+                        // what was read, for each key once
+                        let past = if let Hand::Give(past) = hand { Some(past) } else { None };
+                        (held, due, past)
+                    };
+                    if history_due && let Ok((_, server, token)) = conn_of(&sh, &w.params, &w.context) {
+                        read_history(&sh, key.clone(), server, token);
+                    }
+                    let mut f = face(&language, w, &v, held);
+                    if let Some(past) = past {
+                        f["history"] = json!(past.iter().map(|(t, v)| json!([t, v])).collect::<Vec<_>>());
+                    }
+                    f
                 }
                 // can't reach it: CTnext shows a sign, and the reason in the Inspector
                 Err(e) => json!({ "problem": problem_text(&language, &e) }),
@@ -332,6 +382,135 @@ fn poller(sh: Sh, poke: Receiver<()>) {
             lock(&sh).shown.face(&w.id, f);
         }
     }
+}
+
+type Ready = HashMap<(String, String), (Vec<(i64, f64)>, Instant, Vec<String>)>;
+
+#[derive(Debug, PartialEq)]
+enum Hand {
+    /// Its history, for this key or wheel place now.
+    Give(Vec<(i64, f64)>),
+    /// It got it already (also after showing another page and coming back).
+    Given,
+    /// None read lately: to be asked.
+    Missing,
+}
+
+/// The history of item `key` for watch `id`: each key or wheel place that shows the
+/// item gets it once (the same meter on a key and on the wheel), from a read of the last
+/// few minutes. A place is the watch id without its number after the point, which
+/// changes when a page is shown again.
+fn hand_history(ready: &mut Ready, key: &(String, String), id: &str) -> Hand {
+    let place = id.rsplit_once('.').map(|(p, _)| p).unwrap_or(id);
+    let Some((past, at, given)) = ready.get_mut(key) else { return Hand::Missing };
+    if given.iter().any(|g| g == place) {
+        return Hand::Given;
+    }
+    if at.elapsed() >= HISTORY_FRESH {
+        return Hand::Missing;
+    }
+    given.push(place.to_string());
+    Hand::Give(past.clone())
+}
+
+static HISTORY_READS: AtomicUsize = AtomicUsize::new(0);
+
+/// Reads the history of (connection, item) on its own thread; it is handed over with
+/// the item's next face.
+fn read_history(sh: &Sh, key: (String, String), server: Server, token: String) {
+    HISTORY_READS.fetch_add(1, Ordering::SeqCst);
+    let sh = sh.clone();
+    let started = std::thread::Builder::new().name("history".into()).spawn(move || {
+        let past = history(&server, &token, &key.1);
+        if !past.is_empty() {
+            // (the places that got an older one keep theirs)
+            let mut s = lock(&sh);
+            let given = s.history_ready.remove(&key).map(|(_, _, g)| g).unwrap_or_default();
+            s.history_ready.insert(key, (past, Instant::now(), given));
+        }
+        HISTORY_READS.fetch_sub(1, Ordering::SeqCst);
+    });
+    if started.is_err() {
+        HISTORY_READS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// What item `entity` was over the last day, a value a minute at most ((unix seconds,
+/// value), oldest first), asked in pieces, the newest first. As far back as the server
+/// answers: an old Home Assistant, or one too slow, gives less or nothing, and the
+/// graph then starts later.
+fn history(server: &Server, token: &str, entity: &str) -> Vec<(i64, f64)> {
+    let now = jiff::Timestamp::now().as_second();
+    let mut points = Vec::new();
+    for piece in 0..HISTORY_SECS / HISTORY_PIECE_SECS {
+        let (Ok(start), Ok(end)) =
+            (jiff::Timestamp::from_second(now - (piece + 1) * HISTORY_PIECE_SECS), jiff::Timestamp::from_second(now - piece * HISTORY_PIECE_SECS))
+        else {
+            break;
+        };
+        let path = format!(
+            "/api/history/period/{start}?end_time={}&filter_entity_id={}&minimal_response&no_attributes",
+            http::escape(&end.to_string()),
+            http::escape(entity)
+        );
+        // (why it stops, in CTnext's log: this happens once per item every few hours)
+        let a = match http::request(server, "GET", &path, Some(token), None, MAX_HISTORY_ANSWER) {
+            Ok(a) => a,
+            Err(e) => {
+                io::log(format!("History of {entity}: {e}"));
+                break;
+            }
+        };
+        if !(200..=299).contains(&a.status) {
+            let text: String = a.text().chars().take(120).collect();
+            io::log(format!("History of {entity}: HTTP {}: {text}", a.status));
+            break;
+        }
+        let answer = match a.json() {
+            Ok(v) => v,
+            Err(e) => {
+                io::log(format!("History of {entity}: {e}"));
+                break;
+            }
+        };
+        // (the minutes of this piece: a value a minute keeps a day at 1440)
+        points.extend(per_minute(&history_points(&answer)));
+    }
+    io::log(format!("History of {entity}: {} values", points.len()));
+    per_minute(&points)
+}
+
+/// The numbers in Home Assistant's history answer ([[{state, last_changed}, …]]).
+fn history_points(v: &Value) -> Vec<(i64, f64)> {
+    v.as_array()
+        .and_then(|lists| lists.first())
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let value = e["state"].as_str()?.parse::<f64>().ok().filter(|v| v.is_finite())?;
+            let at: jiff::Timestamp = e["last_changed"].as_str()?.parse().ok()?;
+            Some((at.as_second(), value))
+        })
+        .collect()
+}
+
+/// At most one value a minute: the average of each minute (a day is 1440 at most).
+fn per_minute(points: &[(i64, f64)]) -> Vec<(i64, f64)> {
+    let mut points = points.to_vec();
+    points.sort_by_key(|p| p.0);
+    let mut out: Vec<(i64, f64, u32)> = Vec::new();
+    for (t, v) in points {
+        let minute = t - t.rem_euclid(60);
+        match out.last_mut() {
+            Some((m, sum, n)) if *m == minute => {
+                *sum += v;
+                *n += 1;
+            }
+            _ => out.push((minute, v, 1)),
+        }
+    }
+    out.into_iter().map(|(m, sum, n)| (m, sum / f64::from(n))).collect()
 }
 
 /// The server gave no answer at all (not an error about one item).
@@ -596,8 +775,37 @@ fn choices(sh: &Sh, list: &str, context: &Map<String, Value>) -> Result<Vec<(Str
             Some((id.to_string(), format!("{name} · {id}"), name.to_string()))
         })
         .collect();
+    // the name for on a key: without the device's name that its other items share
+    let names: Vec<String> = items.iter().map(|i| i.2.clone()).collect();
+    for (item, short) in items.iter_mut().zip(short_names(&names)) {
+        item.2 = short;
+    }
     items.sort_by_key(|i| i.1.to_lowercase());
     Ok(items)
+}
+
+/// Shorter names for on a key: the words at the start that a name shares with all the
+/// other names that start with its first word (a device's name, "HW-p1meter" or
+/// "FRITZ!Box 7583 VDSL") are left out, so "HW-p1meter Power phase 1" becomes "Power
+/// phase 1". A name that is the only one of its kind, or that would be left empty,
+/// stays whole.
+fn short_names(names: &[String]) -> Vec<String> {
+    // (a few thousand items at most; bounded words per name)
+    let words: Vec<Vec<&str>> = names.iter().map(|n| n.split_whitespace().take(40).collect()).collect();
+    words
+        .iter()
+        .zip(names)
+        .map(|(w, name)| {
+            let Some(first) = w.first() else { return name.clone() };
+            let kin: Vec<&Vec<&str>> = words.iter().filter(|o| o.first() == Some(first)).collect();
+            if kin.len() < 2 {
+                return name.clone();
+            }
+            // how many words all of its kind share
+            let shared = (1..w.len()).take_while(|&n| kin.iter().all(|o| o.len() > n && o[n] == w[n])).count() + 1;
+            if shared >= w.len() { name.clone() } else { w[shared..].join(" ") }
+        })
+        .collect()
 }
 
 fn answer_choices(sh: &Sh, msg: &Value, busy: &Arc<AtomicUsize>) {
@@ -698,6 +906,8 @@ fn main() {
         shown: Shown::default(),
         states: HashMap::new(),
         held: HashMap::new(),
+        history_at: HashMap::new(),
+        history_ready: HashMap::new(),
         found: Vec::new(),
     }));
     let (poke_tx, poke_rx) = mpsc::channel();
@@ -745,6 +955,72 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_that_shows_an_item_gets_its_history_once() {
+        let mut ready: Ready = HashMap::new();
+        let key = ("home".to_string(), "sensor.power".to_string());
+        assert_eq!(hand_history(&mut ready, &key, "k11.5"), Hand::Missing, "nothing read yet: ask");
+        ready.insert(key.clone(), (vec![(1, 2.0)], Instant::now(), Vec::new()));
+        // the wheel first, then the key: both get it (the key once got nothing)
+        assert!(matches!(hand_history(&mut ready, &key, "w0.5"), Hand::Give(_)));
+        assert!(matches!(hand_history(&mut ready, &key, "k11.5"), Hand::Give(_)));
+        assert_eq!(hand_history(&mut ready, &key, "w0.5"), Hand::Given, "not twice");
+        // the same key after another page was shown (a new number): it has it already
+        assert_eq!(hand_history(&mut ready, &key, "k11.9"), Hand::Given);
+        // a place showing it later than a few minutes: asked afresh, not an old one
+        if let Some(old) = Instant::now().checked_sub(HISTORY_FRESH + Duration::from_secs(1))
+            && let Some(entry) = ready.get_mut(&key)
+        {
+            entry.1 = old;
+            assert_eq!(hand_history(&mut ready, &key, "k3.9"), Hand::Missing);
+        }
+    }
+
+    #[test]
+    fn the_history_for_a_graph_is_its_numbers_at_most_one_a_minute() {
+        let answer = json!([[
+            { "entity_id": "sensor.power", "state": "100", "last_changed": "2026-12-10T10:00:05+00:00", "attributes": {} },
+            { "state": "120", "last_changed": "2026-12-10T10:00:35.123456+00:00" },
+            { "state": "unavailable", "last_changed": "2026-12-10T10:01:00+00:00" },
+            { "state": "90", "last_changed": "2026-12-10T10:02:10+00:00" },
+            { "state": "80", "last_changed": "not a time" }
+        ]]);
+        let points = per_minute(&history_points(&answer));
+        assert_eq!(points.len(), 2, "two minutes with a number; no word, no broken time");
+        assert_eq!(points[0].1, 110.0, "the minute's average");
+        assert!(points[0].0 < points[1].0 && points[1].0 - points[0].0 == 120);
+        // damaged answers: nothing, no panic
+        for bad in [json!(null), json!([]), json!([{}]), json!([[1, "x", null]]), json!("text")] {
+            assert!(history_points(&bad).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_name_on_a_key_leaves_out_the_device_name_its_other_items_share() {
+        let names: Vec<String> = [
+            "HW-p1meter Power phase 1",
+            "HW-p1meter Power phase 2",
+            "HW-p1meter Energy import",
+            "FRITZ!Box 7583 VDSL Download throughput",
+            "FRITZ!Box 7583 VDSL External IP",
+            "Gas meter Gas",
+            "Kitchen",
+            "Kitchen light",
+            "",
+        ]
+        .map(String::from)
+        .to_vec();
+        let short = short_names(&names);
+        assert_eq!(short[0], "Power phase 1", "the device's name, not the words only some share");
+        assert_eq!(short[2], "Energy import");
+        assert_eq!(short[3], "Download throughput", "all the words every item of the device has");
+        assert_eq!(short[5], "Gas meter Gas", "the only one of its kind stays whole");
+        assert_eq!(short[6], "Kitchen", "nothing would be left: whole");
+        assert_eq!(short[7], "light");
+        assert_eq!(short[8], "");
+        assert_eq!(short.len(), names.len());
+    }
 
     fn st(state: &str, attrs: Value) -> Value {
         json!({ "entity_id": "sensor.x", "state": state, "attributes": attrs })

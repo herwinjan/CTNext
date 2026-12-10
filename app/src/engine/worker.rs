@@ -262,6 +262,8 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
     let mut more_input = false;
     // pictures sent again although nothing changed (see Refresh)
     let mut refresh = Refresh::default();
+    // the Mac's meters with a graph somewhere: measured also while not shown
+    let mut meters_at = Instant::now();
     loop {
         let mut wait = if more_input {
             Duration::ZERO
@@ -273,6 +275,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         if let Some(at) = refresh.next() {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
+        wait = wait.min(meters_at.saturating_duration_since(Instant::now()));
         // a clock on the console: wake up at the next second or minute
         let tick = live.lk().clock_tick();
         let mut clock_at = None;
@@ -296,6 +299,17 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         // screens and stop requests (the rest comes on the next round)
         batch.extend(rx.try_iter().take(MAX_BATCH));
         let mut fx = Fx::default();
+        if Instant::now() >= meters_at {
+            // (not under the lock: reading the battery asks macOS)
+            let meters = live.lk().graph_meters();
+            for what in &meters {
+                if let Some(m) = crate::meters::reading(what) {
+                    crate::history::add(&format!("mac:{what}"), f64::from(m.fraction) * 100.0);
+                }
+            }
+            // (nothing to measure: looked at again in a minute, for a graph added since)
+            meters_at = Instant::now() + if meters.is_empty() { Duration::from_secs(60) } else { METERS_EVERY };
+        }
         match refresh.due(Instant::now()) {
             (true, _) => {
                 // as if the console showed nothing of ours: everything goes again
@@ -447,7 +461,15 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
         // in the window is there
         let want = {
             let l = live.lk();
-            if (online && dev.is_some()) || l.drawing_shown { l.plugin_watch() } else { Vec::new() }
+            if (online && dev.is_some()) || l.drawing_shown {
+                // what is shown, and the graphs elsewhere (kept up to date unseen)
+                let mut shown = l.plugin_watch();
+                let elsewhere = l.graph_watches(&shown);
+                shown.extend(elsewhere);
+                shown
+            } else {
+                Vec::new()
+            }
         };
         if want != watching {
             watching = want.clone();
