@@ -15,19 +15,55 @@ other products are used only to say what CTnext works with.
 
 ## What it does
 
+**The console**
 - A profile per app: CTnext switches when another app comes to the front. For an app
-  CTnext has no ready-made profile for: click **+** under the profiles, then choose the
-  app under **Profile settings → For app**.
-- Key pages, knob pages and wheel pages, with swipes to move between them.
-- Actions: shortcuts, text, macros, opening apps, volume and media keys, shell commands.
-- **Lightroom Classic**: sliders on the knobs and the wheel, tools, masks, crop, ratings
-  and presets, through a small Lightroom plug-in that CTnext installs itself.
+  without a ready-made profile: click **+** under the profiles, then choose the app under
+  **Profile settings → For app**.
+- Key pages, knob pages and wheel pages, with swipes between them; a page that shows
+  while you hold **Fn** (your meters or graphs, say); the wheel's screen as areas to tap,
+  a list to scroll through, a clock or a colour wheel.
+- Keys over several positions (an album cover over four keys), keys with up to 8 states
+  (on/off, or a round of choices), styles, colours, symbols, apps' icons or your own
+  pictures; the lamps of the round and square buttons.
+- The console goes dark while the Mac is locked or asleep, and is back as soon as you are.
+
+**Apps**
+- **Lightroom Classic**: sliders on the knobs and the wheel, tools, masks, crop, ratings,
+  develop and export presets, through a small Lightroom plug-in that CTnext installs
+  itself. See [Setting up Lightroom Classic](#setting-up-lightroom-classic).
+- **Final Cut Pro**: colour wheels, colour board, curves and colour adjustments on the
+  knobs and the wheel, a clip's opacity, scale and position, effects and transitions on a
+  key, and a shortcut set in which the commands without a key have one.
+- **DaVinci Resolve**: its colour controls on the knobs and the wheel; jog and shuttle.
+- **Premiere Pro** and **Capture One**: your original profile's commands press your own
+  shortcuts.
 - Your old layout: a profile exported from the Loupedeck software (`.lp5`) can be
-  imported (File → Import Original Loupedeck Profile…). See
-  [Bringing your old profiles along](#bringing-your-old-profiles-along).
-- Plug-ins that run in a sandbox. Four come with CTnext: Home Assistant, Music Assistant,
-  Bang & Olufsen and AI agents. [app/plugins/README.md](app/plugins/README.md) says how
-  to write one.
+  imported. See [Bringing your old profiles along](#bringing-your-old-profiles-along).
+- Shortcuts are pressed as your keyboard has them (German, French…).
+
+**Actions**
+- Shortcuts, text, macros, opening apps, files and folders, links, shell commands,
+  Raycast, mouse clicks, volume, media keys, the sound output, playing a sound, the Mac
+  screen's brightness, and going to a page or profile.
+
+**What a key can show**
+- The clock, date, week and moon; a stopwatch; what you copied (and paste it).
+- The Mac's processor, graphics, memory (with its pressure) and battery.
+- A plug-in's value (a temperature, solar power, what is playing) large, with a **graph**
+  of the last 15 minutes, hour or day, and **red** above or below a limit you set. Graphs
+  keep measuring on every page, so a page of graphs is full when you open it.
+
+**Plug-ins**
+- Separate programs in a macOS sandbox, each allowed by you. Five come with CTnext:
+  **Home Assistant**, **Music Assistant**, **Bang & Olufsen**, **OBS Studio** and **AI
+  agents** (which coding agent is busy or waiting). [app/plugins/README.md](app/plugins/README.md)
+  says how to write one.
+
+**And**
+- An AI agent can set up your console for you (off until you switch it on). See
+  [Letting an AI agent set up your console](#letting-an-ai-agent-set-up-your-console).
+- Undo and redo of every change, backups, export and import of profiles.
+- CTnext tells you when a newer version is out.
 - English, Dutch and German; more languages can be added as a file
   ([app/locales/README.md](app/locales/README.md)).
 
@@ -190,6 +226,9 @@ tells you what it took over.
   colour pages of an imported profile get dials and a wheel page for these, and every
   workspace gets a wheel page *Jog / Shuttle / Scroll*. Tried with DaVinci Resolve 21 in
   English.
+- **Premiere Pro**: the original's Premiere commands come over by name and press the
+  shortcuts of your own Premiere Pro: CTnext reads Premiere's shortcut file (`.kys`).
+  With another set in Premiere, choose **File → Use a Premiere Pro Shortcut File…**.
 - **Capture One**: the original software worked with keys here too. It put a shortcut set
   of its own in Capture One (*LogiPlugin_Default*), in which Capture One's commands have
   a key, also "exposure up" and "exposure down". If that set is still on your Mac, CTnext
