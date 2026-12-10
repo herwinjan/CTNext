@@ -59,9 +59,14 @@ other products are used only to say what CTnext works with.
   agents** (which coding agent is busy or waiting). [app/plugins/README.md](app/plugins/README.md)
   says how to write one.
 
-**And**
-- An AI agent can set up your console for you (off until you switch it on). See
+**AI agents (MCP)**
+- CTnext has an **MCP server** built in: an AI agent such as Claude Code or Codex can read
+  your profiles and pages and set up keys, knobs, buttons and the wheel for you (*"make a
+  page for Photoshop with my ten most used tools"*). Off until you switch it on; actions
+  that start something are shown to you first, and every change can be undone. See
   [Letting an AI agent set up your console](#letting-an-ai-agent-set-up-your-console).
+
+**And**
 - Undo and redo of every change, backups, export and import of profiles.
 - CTnext tells you when a newer version is out.
 - English, Dutch and German; more languages can be added as a file
