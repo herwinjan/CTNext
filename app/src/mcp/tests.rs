@@ -125,6 +125,37 @@ fn an_action_that_starts_something_is_asked_about_once_not_again_when_it_stays()
     assert_eq!(review.len(), 1);
 }
 
+/// What the owner is asked to approve looks like what it does: a command or link with a
+/// line break, a direction override or an invisible character is refused. Text to type
+/// keeps its lines.
+#[test]
+fn what_an_agent_sets_to_start_cannot_hide_part_of_itself_in_the_question() {
+    let before = profiles();
+    let set = |action: Value| {
+        let args = json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 1, "action": action }] });
+        run(&before, "set_controls", args)
+    };
+    assert!(set(json!({ "type": "Shell", "command": "say hi" })).is_ok());
+    assert!(set(json!({ "type": "Shell", "command": "say hi\nrm -rf ~/Documents" })).is_err(), "a line break");
+    assert!(set(json!({ "type": "OpenUrl", "url": "https://example.org/\u{202E}gpj.exe" })).is_err(), "turned around");
+    assert!(set(json!({ "type": "OpenApp", "name": "Safari\u{200B}" })).is_err(), "invisible");
+    assert!(set(json!({ "type": "Text", "text": "Dear all,\n\nthanks" })).is_ok(), "typed lines");
+}
+
+/// A macro's waits together stay within minutes, also spread over macros inside it.
+#[test]
+fn the_waits_of_an_agents_macro_stay_within_minutes_together() {
+    let before = profiles();
+    let set = |n: usize| {
+        let inner = json!({ "type": "Sequence", "steps": vec![json!({ "type": "Wait", "ms": 60_000 }); n] });
+        let args = json!({ "profile": name(&before), "changes": [{ "control": "key", "page": 1, "number": 1,
+            "action": { "type": "Sequence", "steps": [inner.clone(), inner] } }] });
+        run(&before, "set_controls", args)
+    };
+    assert!(set(5).is_ok(), "ten minutes");
+    assert!(set(6).is_err(), "twelve");
+}
+
 #[test]
 fn a_plugin_action_is_only_set_for_a_plugin_that_may_run_and_an_action_it_has() {
     let before = profiles();

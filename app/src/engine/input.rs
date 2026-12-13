@@ -22,6 +22,80 @@ fn on_rim(x: u16, y: u16) -> bool {
 pub(super) const GHOST_SPOT_HELD: Duration = Duration::from_millis(300);
 pub(super) const GHOST_SPOT_MEMORY: Duration = Duration::from_secs(60);
 
+/// A report this far from the last one (the larger of across and down) while a finger is
+/// down is a second finger. Seen on 13 Dec, measured that way: two fingers 74 and 127
+/// points apart; one finger swiped as fast as the owner could, steps of at most 42 points
+/// (slowly: at most 12).
+pub(super) const WHEEL_JUMP: u16 = 60;
+
+/// Two fingers on the wheel screen. The console reports both with the same number (seen
+/// on 13 Dec; three or four fingers: at most two), so lifting the second looked like the
+/// first moving there: a swipe nobody made, or a tap in the wrong place. Returns true
+/// when this report belongs to such a touch and does nothing; the touch ends when both
+/// fingers lifted.
+/// What a report on the wheel screen is part of.
+enum Fingers {
+    One,
+    /// Two fingers: does nothing (yet).
+    Two,
+    /// Two fingers lifted after a short touch: a tap with two fingers.
+    TwoTapped,
+}
+
+/// Two fingers down and up within this is a tap with two fingers.
+pub(super) const TWO_FINGER_TAP: Duration = Duration::from_millis(800);
+
+fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> Fingers {
+    let last = live.wheel_last.replace((x, y));
+    let near = |a: (u16, u16)| a.0.abs_diff(x).max(a.1.abs_diff(y)) <= WHEEL_JUMP;
+    // (one whose second end never came: forgotten after a while)
+    if live.wheel_two.is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5)) {
+        live.wheel_two = None;
+    }
+    if let Some(mut two) = live.wheel_two {
+        // which finger this is: the nearer one
+        let dist = |a: (u16, u16)| u32::from(a.0.abs_diff(x)) + u32::from(a.1.abs_diff(y));
+        let i = usize::from(!two.lifted && dist(two.fingers[1]) < dist(two.fingers[0]));
+        if two.lifted {
+            if ended {
+                live.wheel_two = None;
+                live.wheel_last = None;
+                return if now.duration_since(two.at) < TWO_FINGER_TAP { Fingers::TwoTapped } else { Fingers::Two };
+            }
+            if !near(two.fingers[0]) {
+                // a finger elsewhere: the other one's end was not reported; a new touch
+                live.wheel_two = None;
+                return Fingers::One;
+            }
+            two.fingers[0] = (x, y);
+        } else if ended {
+            two.fingers = [two.fingers[1 - i], two.fingers[1 - i]];
+            two.lifted = true;
+        } else {
+            two.fingers[i] = (x, y);
+        }
+        live.wheel_two = Some(two);
+        return Fingers::Two;
+    }
+    // (a touch whose end never came, older than 2 s, makes way: see wheel_touched)
+    let down = live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) <= Duration::from_secs(2));
+    if !ended
+        && down
+        && let Some(first) = last.filter(|l| !near(*l))
+    {
+        live.wheel_two = Some(crate::engine::TwoFingers { at: now, fingers: [first, (x, y)], lifted: false });
+        live.wheel_touch = None;
+        live.wheel_slide = None;
+        live.list_slide = None;
+        live.slid = false;
+        return Fingers::Two;
+    }
+    if ended {
+        live.wheel_last = None;
+    }
+    Fingers::One
+}
+
 /// A touch on the wheel screen shorter than this counts as a tap.
 pub(super) const WHEEL_TAP: std::time::Duration = std::time::Duration::from_millis(600);
 /// ...but one standing still on the outer rim shorter than this is a ghost (see is_ghost).
@@ -59,7 +133,7 @@ pub(super) fn handle_input(live: &mut Live, ev: InputEvent, fx: &mut Fx) {
 pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
     live.used(c);
     live.pressed.insert(c);
-    if live.fn_held_by.is_some() {
+    if live.fn_held_by.is_some() || live.mac_fn_by.is_some() {
         // Fn is used together with something else: not a tap
         live.fn_combined = true;
     }
@@ -119,7 +193,9 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
     };
     if live.fn_held_by.is_some_and(|f| f != c) && fn_action != Action::None {
         // the Mac must not see Fn with this action
-        fx.push_mac_fn(false);
+        if live.mac_fn_by.is_some() {
+            fx.push_mac_fn(false);
+        }
         live.fn_action_by = Some(c);
         apply(live, fn_action, fx);
         return;
@@ -168,19 +244,24 @@ pub(super) fn pressed(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
         }
         return;
     }
-    if let Action::MacFn { page } = action {
+    if let Action::MacFn { page, to } = action {
         // (the same for Fn: one "down" per button)
-        if live.fn_held_by == Some(c) {
+        if live.fn_held_by == Some(c) || live.mac_fn_by == Some(c) {
             return;
         }
         // held for as long as the button is held
-        live.fn_held_by = Some(c);
-        live.fn_down_at = Some(now);
-        live.fn_combined = false;
-        fx.push_mac_fn(true);
-        // its page meanwhile (the Fn page), else knobs with an Fn action show it
-        if let Some(page) = page {
-            live.start_peek(c, page);
+        if to.mac() {
+            live.mac_fn_by = Some(c);
+            live.fn_down_at = Some(now);
+            live.fn_combined = false;
+            fx.push_mac_fn(true);
+        }
+        if to.console() {
+            live.fn_held_by = Some(c);
+            // its page meanwhile (the Fn page), else knobs with an Fn action show it
+            if let Some(page) = page {
+                live.start_peek(c, page);
+            }
         }
         fx.all = true;
         return;
@@ -208,7 +289,7 @@ pub(super) fn released(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
     if live.fn_action_by == Some(c) {
         live.fn_action_by = None;
         // Fn still held: give it back to the Mac
-        if live.fn_held_by.is_some() {
+        if live.mac_fn_by.is_some() {
             fx.push_mac_fn(true);
         }
     }
@@ -216,8 +297,12 @@ pub(super) fn released(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
     fx.all |= live.end_peek(c);
     if live.fn_held_by == Some(c) {
         live.fn_held_by = None;
-        fx.push_mac_fn(false);
         // (and their own action again once it is let go)
+        fx.all = true;
+    }
+    if live.mac_fn_by == Some(c) {
+        live.mac_fn_by = None;
+        fx.push_mac_fn(false);
         fx.all = true;
         // a short press on its own, like tapping the Globe/Fn key
         let short = live.fn_down_at.take().is_some_and(|t| now.duration_since(t) < FN_TAP);
@@ -233,7 +318,7 @@ pub(super) fn released(live: &mut Live, c: Control, now: Instant, fx: &mut Fx) {
 /// A knob or the wheel was turned.
 pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &mut Fx) {
     live.used(c);
-    if live.fn_held_by.is_some() {
+    if live.fn_held_by.is_some() || live.mac_fn_by.is_some() {
         live.fn_combined = true;
     }
     if c == Control::Wheel
@@ -267,11 +352,16 @@ pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &
     // a knob with Fn held: its own Fn turn (the Mac must not see Fn with it)
     let fn_turn = if delta > 0 { b.fn_right.clone() } else { b.fn_left.clone() };
     if matches!(c, Control::Knob(_)) && live.fn_held_by.is_some() && !live.peeking_with_fn() && fn_turn != Action::None {
-        fx.push_mac_fn(false);
+        let mac = live.mac_fn_by.is_some();
+        if mac {
+            fx.push_mac_fn(false);
+        }
         for _ in 0..delta.unsigned_abs().min(10) {
             apply(live, fn_turn.clone(), fx);
         }
-        fx.push_mac_fn(true);
+        if mac {
+            fx.push_mac_fn(true);
+        }
         if let Control::Knob(i) = c {
             fx.strips[(i >= 3) as usize] = true;
         }
@@ -285,7 +375,7 @@ pub(super) fn turned(live: &mut Live, c: Control, delta: i8, now: Instant, fx: &
         live.wheel_icon = (b.icon.clone(), b.icon_tint);
     }
     // on the Fn page: what the knob does there, without the Mac seeing Fn
-    let fn_page = live.peeking_with_fn();
+    let fn_page = live.peeking_with_fn() && live.mac_fn_by.is_some();
     if fn_page {
         fx.push_mac_fn(false);
     }
@@ -317,9 +407,11 @@ pub(super) fn touched(live: &mut Live, x: u16, y: u16, id: u8, ended: bool, now:
                 live.used(Control::Key(k as u8));
                 fx.keys.insert(k);
                 // on the Fn page: the key does what it does there, without the Mac seeing Fn
-                let fn_page = live.peeking_with_fn();
-                if fn_page {
+                if live.peeking_with_fn() {
                     live.fn_combined = true;
+                }
+                let fn_page = live.peeking_with_fn() && live.mac_fn_by.is_some();
+                if fn_page {
                     fx.push_mac_fn(false);
                 }
                 let a = live.press_key(k);
@@ -416,6 +508,20 @@ const WHEEL_SWIPE: i32 = 70;
 const SLIDE_JUMP: i32 = 60;
 
 pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant, fx: &mut Fx) {
+    match second_finger(live, x, y, ended, now) {
+        Fingers::One => {}
+        Fingers::Two => return,
+        Fingers::TwoTapped => {
+            // what the wheel page does with a tap of two fingers (by default: back to
+            // the page's own wheel)
+            if let Some(a) = live.cur_wheel_page().map(|w| w.two_fingers.clone()).filter(|a| *a != Action::None) {
+                fx.buzz = true;
+                fx.wheel = true;
+                apply(live, a, fx);
+            }
+            return;
+        }
+    }
     // a slide over a colour wheel is no tap (as a turn of the wheel is none)
     if colour_slide(live, x, y, ended, fx)
         && let Some(touch) = live.wheel_touch.as_mut()

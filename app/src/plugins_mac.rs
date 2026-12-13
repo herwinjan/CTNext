@@ -269,7 +269,7 @@ fn symbol(id: &str) -> &'static str {
 /// What a plug-in may do, in words.
 fn may_do(m: &Manifest) -> String {
     let mut out = if m.network() {
-        t!("May use the network: to reach devices in your home. (macOS cannot limit a program to the home network: it could also reach the internet, but it has none of your files to send.)").to_string()
+        t!("May use the network: to reach devices in your home. (macOS cannot limit a program to the home network: it could also reach the internet and services running on this Mac, but it has none of your files to send.)").to_string()
     } else {
         t!("No network.").to_string()
     };

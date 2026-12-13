@@ -613,7 +613,9 @@ pub(super) fn supervise() {
                 // what it should show, when that could not be sent before
                 send_watch(p, &st.watch, &st.setup);
                 let needed = needed(&p.m, &st.watch, &st.kept);
-                if p.proc.is_some() && !needed && p.last_use.elapsed() > IDLE {
+                // (one holding what "Pause and resume" paused keeps it until the resume)
+                let holding = p.m.pauses && crate::hush::active();
+                if p.proc.is_some() && !needed && !holding && p.last_use.elapsed() > IDLE {
                     stop(p);
                     p.note(t!("Stopped: not needed").into());
                     changed = true;

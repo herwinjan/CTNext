@@ -798,6 +798,12 @@ impl Inspector {
             Action::HoldPage { .. } => {
                 Some(t!("While you hold the button, the console shows this page and its keys and knobs work; let go, and you are back."))
             }
+            Action::MacFn { to: crate::config::FnTo::Mac, .. } if info.button && self.path.get().1.is_none() => {
+                Some(t!("Only the Mac sees Fn held: the console shows no page, and keys and knobs do what they always do."))
+            }
+            Action::MacFn { to: crate::config::FnTo::Console, .. } if info.button && self.path.get().1.is_none() => {
+                Some(t!("Only the console's Fn: its page and the Fn actions of keys and knobs; the Mac does not see Fn."))
+            }
             Action::MacFn { .. } if info.button && self.path.get().1.is_none() => {
                 Some(t!("While you hold Fn, the console can show a page of this profile: your meters, say. Let go, and you are back."))
             }
@@ -813,6 +819,9 @@ impl Inspector {
             }
             Action::Back => Some(t!("Back to the profile and page from before the last switch on the console.")),
             Action::Media { command } if command == "pause" => Some(t!("Pauses what is playing, and Music, Spotify and Podcasts when they are open.")),
+            Action::Media { command } if command == "hush" => Some(t!(
+                "Pauses what plays (on the Mac and on the devices of plug-ins such as Bang & Olufsen) and lights the button; pressed again, exactly that plays again."
+            )),
             Action::Unavailable { .. } => Some(t!("This original command is not available in CTnext yet.")),
             Action::FinalCutApply { .. } => Some(t!(
                 "Applies an effect or a transition of Final Cut Pro to what is selected there, while Final Cut Pro is in front. Type its name as Final Cut's browser shows it. CTnext looks it up in the browser and double-clicks it, so the pointer jumps there and back."
@@ -921,13 +930,24 @@ impl Inspector {
                 rows.push(vec![empty(mtm), b.v()]);
             }
             // the Fn button: a page while it is held (not in a macro: there it is only tapped)
-            Action::MacFn { page } if info.button && self.path.get().1.is_none() => {
+            Action::MacFn { page, to } if info.button && self.path.get().1.is_none() => {
+                let names: Vec<String> = crate::config::FnTo::ALL.iter().map(|f| f.name().to_string()).collect();
+                let values: Vec<String> = (0..crate::config::FnTo::ALL.len()).map(|i| i.to_string()).collect();
+                let chosen = crate::config::FnTo::ALL.iter().position(|f| f == to);
+                add!(t!("Works for:"), self.list_field(&names, chosen, Field::Choose(ChooseField::FnTo, values), w));
                 let mut names = vec![t!("None").to_string()];
                 names.extend(info.pages.iter().cloned());
                 let mut values = vec![String::new()];
                 values.extend((0..info.pages.len()).map(|i| i.to_string()));
-                let chosen = Some(page.filter(|p| *p < info.pages.len()).map_or(0, |p| p + 1));
-                add!(t!("Page meanwhile:"), self.list_field(&names, chosen, Field::Choose(ChooseField::FnPage, values), w));
+                let chosen = page.filter(|p| *p < info.pages.len()).map_or(0, |p| p + 1);
+                if to.console() {
+                    add!(t!("Page meanwhile:"), self.list_field(&names, Some(chosen), Field::Choose(ChooseField::FnPage, values), w));
+                } else {
+                    // only the Mac's Fn: the console shows no page (rule 13a: greyed out)
+                    let p = self.popup(&names, chosen, Slot::Tabs, w);
+                    p.setEnabled(false);
+                    add!(t!("Page meanwhile:"), p.v());
+                }
             }
             Action::GotoPage { page } | Action::HoldPage { page } | Action::GotoKnobPage { page } | Action::GotoWheelPage { page } => {
                 let (names, which) = match a {

@@ -934,6 +934,84 @@ fn set_watch(sh: &Sh, poke: &Sender<()>, msg: &Value) {
     let _ = poke.send(());
 }
 
+/// A "Pause and resume" request from CTnext.
+struct Hush {
+    on: bool,
+    context: Map<String, Value>,
+    /// Other plug-ins taking part.
+    others: bool,
+}
+
+/// CTnext's "Pause and resume": pauses the page's device when it plays and remembers it,
+/// or plays again the one it paused. One request at a time, in the order they came.
+fn husher(sh: Sh, poke: Sender<()>, rx: Receiver<Hush>) {
+    let mut paused: Vec<String> = Vec::new();
+    while let Ok(Hush { on, context, others }) = rx.recv() {
+        // only the page's device (else the default): speakers that hang on it, such as
+        // BeoLabs, play along and are left alone (waits while devices are being found)
+        let devices: Vec<mdns::Found> = if on {
+            match pick(&sh, &Map::new(), &context, true) {
+                Ok(d) => vec![d],
+                Err(e) => {
+                    let language = lock(&sh).language.clone();
+                    report(tr(&language, e));
+                    Vec::new()
+                }
+            }
+        } else {
+            lock(&sh).devices.clone()
+        };
+        let playing = |d: &mdns::Found| read_playback(&sh, d).is_ok_and(|p| takes_part(&p, others));
+        let command = |d: &mdns::Found, c: &str| {
+            if let Err(e) = api(&sh, d, "POST", &format!("playback/command/{c}"), None) {
+                report(e);
+            }
+        };
+        paused = hush_step(on, &devices, std::mem::take(&mut paused), playing, command);
+        // the keys showing play or pause follow
+        let _ = poke.send(());
+    }
+}
+
+/// Whether a device's playing is paused here: it plays, and it is not an AirPlay stream
+/// while another plug-in takes part (Music Assistant sends those: it pauses and plays them
+/// at the source, which is quick; through the device, playing again was slow or failed).
+fn takes_part(p: &Playback, others: bool) -> bool {
+    p.state == "started" && !(others && p.source_id == "airPlay")
+}
+
+/// One "Pause and resume" step: `on` pauses the devices that play and gives them (with
+/// those paused before), else the paused ones play again and none stays remembered.
+fn hush_step(
+    on: bool,
+    devices: &[mdns::Found],
+    paused: Vec<String>,
+    mut playing: impl FnMut(&mdns::Found) -> bool,
+    mut command: impl FnMut(&mdns::Found, &str),
+) -> Vec<String> {
+    if on {
+        let mut now: Vec<String> = Vec::new();
+        for d in devices {
+            if playing(d) {
+                command(d, "pause");
+                now.push(d.serial.clone());
+            }
+        }
+        // (asked twice without a "play" between: the first ones stay remembered)
+        for s in paused {
+            if !now.contains(&s) {
+                now.push(s);
+            }
+        }
+        now
+    } else {
+        for d in devices.iter().filter(|d| paused.contains(&d.serial)) {
+            command(d, "play");
+        }
+        Vec::new()
+    }
+}
+
 fn main() {
     let sh: Sh = Arc::new(Mutex::new(Shared {
         started: Instant::now(),
@@ -964,6 +1042,11 @@ fn main() {
         let sh = sh.clone();
         std::thread::spawn(move || poller(sh, poke_rx));
     }
+    let (hush_tx, hush_rx) = mpsc::channel();
+    {
+        let (sh, poke) = (sh.clone(), poke_tx.clone());
+        std::thread::spawn(move || husher(sh, poke, hush_rx));
+    }
     let (queue, incoming) = mpsc::sync_channel(QUEUE);
     {
         let (sh, poke) = (sh.clone(), poke_tx.clone());
@@ -979,6 +1062,13 @@ fn main() {
             "run" => start_action(&queue, &msg),
             "choices" => answer_choices(&sh, &msg),
             "watch" => set_watch(&sh, &poke_tx, &msg),
+            "hush" => {
+                let _ = hush_tx.send(Hush {
+                    on: msg["on"].as_bool().unwrap_or(false),
+                    context: msg["context"].as_object().cloned().unwrap_or_default(),
+                    others: msg["others"].as_array().is_some_and(|o| !o.is_empty()),
+                });
+            }
             "stop" => break,
             _ => {}
         }
@@ -990,6 +1080,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Pause and resume": only the devices that played are paused, and only those play
+    /// again; a device that was off stays off.
+    #[test]
+    fn pause_and_resume_plays_again_only_the_devices_that_played() {
+        let dev = |s: &str| mdns::Found { serial: s.into(), name: s.into(), host: String::new(), port: 0 };
+        let devices = [dev("theatre"), dev("kitchen")];
+        let mut told = Vec::new();
+        let paused = hush_step(true, &devices, Vec::new(), |d| d.serial == "theatre", |d, c| told.push(format!("{c} {}", d.serial)));
+        assert_eq!(told, ["pause theatre"]);
+        let left = hush_step(false, &devices, paused, |_| true, |d, c| told.push(format!("{c} {}", d.serial)));
+        assert_eq!(told, ["pause theatre", "play theatre"], "the kitchen, not playing before, stays off");
+        assert!(left.is_empty());
+    }
+
+    /// An AirPlay stream is left to the other plug-in taking part (it sends it); with
+    /// none, the device pauses it itself.
+    #[test]
+    fn an_airplay_stream_is_left_to_another_plugin_that_takes_part() {
+        let p = Playback { state: "started".into(), source_id: "airPlay".into(), ..Default::default() };
+        assert!(!takes_part(&p, true));
+        assert!(takes_part(&p, false));
+        let radio = Playback { source_id: "netRadio".into(), ..p.clone() };
+        assert!(takes_part(&radio, true));
+    }
 
     fn w(action: &str, params: Value) -> Watch {
         Watch { id: "k1".into(), action: action.into(), params: params.as_object().cloned().unwrap_or_default(), context: Map::new() }

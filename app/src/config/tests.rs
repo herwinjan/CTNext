@@ -27,7 +27,7 @@ fn an_empty_fn_button_gets_the_macs_fn_and_a_page_button_keeps_its_own_page() {
     let mut p = Profile::general();
     assert_eq!(p.standard_fixed(true, 5), None);
     p.square[5].action = Action::Shell { command: String::new() };
-    assert_eq!(p.standard_fixed(true, 5), Some(Action::MacFn { page: None }));
+    assert_eq!(p.standard_fixed(true, 5), Some(Action::MacFn { page: None, to: FnTo::Both }));
     // a page button that jumps to another page keeps its own page
     p.round[0].action = Action::GotoPage { page: 4 };
     assert_eq!(p.standard_fixed(false, 0), None);
@@ -1172,25 +1172,25 @@ fn a_knobs_fn_actions_from_outside_are_judged_too() {
 #[test]
 fn the_fn_page_follows_its_page_and_older_settings_have_none() {
     let old: Action = serde_json::from_str(r#"{"type":"MacFn"}"#).unwrap();
-    assert_eq!(old, Action::MacFn { page: None });
+    assert_eq!(old, Action::MacFn { page: None, to: FnTo::Both });
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"type":"MacFn"}"#, "written as before");
     let mut p = Profile::general();
     while p.pages.len() < 4 {
         p.pages.push(Page::empty("", [0, 0, 0]));
     }
-    p.square[5].action = Action::MacFn { page: Some(2) };
+    p.square[5].action = Action::MacFn { page: Some(2), to: FnTo::Both };
     p.square[0].action = Action::HoldPage { page: 2 };
     p.insert_page(0, Page::empty("", [0, 0, 0]));
-    assert_eq!(p.square[5].action, Action::MacFn { page: Some(3) });
+    assert_eq!(p.square[5].action, Action::MacFn { page: Some(3), to: FnTo::Both });
     assert_eq!(p.square[0].action, Action::HoldPage { page: 3 });
     assert!(p.move_page(3, 1));
-    assert_eq!(p.square[5].action, Action::MacFn { page: Some(1) });
+    assert_eq!(p.square[5].action, Action::MacFn { page: Some(1), to: FnTo::Both });
     p.remove_page(1);
-    assert_eq!(p.square[5].action, Action::MacFn { page: None });
+    assert_eq!(p.square[5].action, Action::MacFn { page: None, to: FnTo::Both });
     assert_eq!(p.square[0].action, Action::None);
-    p.square[5].action = Action::MacFn { page: Some(99) };
+    p.square[5].action = Action::MacFn { page: Some(99), to: FnTo::Both };
     p.fix_links();
-    assert_eq!(p.square[5].action, Action::MacFn { page: None }, "a page that is not there");
+    assert_eq!(p.square[5].action, Action::MacFn { page: None, to: FnTo::Both }, "a page that is not there");
 }
 
 #[test]

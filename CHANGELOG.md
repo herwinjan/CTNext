@@ -2,6 +2,24 @@
 
 What changed per version, in short.
 
+## 0.50 — December 2026
+
+- The Fn button can work for the Mac and the console (as before), for the console only
+  (its Fn page and the Fn actions of keys and knobs; the Mac sees no Fn), or for the Mac
+  only (the Mac's Fn key; the console stays as it is): Action → "Works for".
+- Pause and resume (Media control): one press pauses what plays, on the Mac (YouTube in a
+  browser, Music, Spotify…) and on the page's Bang & Olufsen device and Music Assistant
+  player, and lights the button; the next press plays exactly that again, and nothing that
+  was not playing. Plug-ins can take part (`"pauses": true`, the `hush` message).
+- Two fingers on the wheel's screen: a quick tap with two fingers takes the big wheel back
+  to the page's own wheel, or does what you choose per wheel page ("Tapped with two
+  fingers"); two fingers never make a swipe or a tap by mistake any more. A new action,
+  "Back to the page's wheel", does the same from any key or button.
+- Safety, from an outside review: an imported Lightroom profile stays within the limits
+  of any profile; what an AI agent asks you to approve can hide nothing (no line breaks,
+  invisible or direction characters), and its macros wait at most 10 minutes together;
+  allowing a plug-in the network now says it could also reach services on this Mac.
+
 ## 0.49 — December 2026
 
 - Numbers large: a key with a plug-in's number (a temperature, a meter) shows it large,
@@ -142,7 +160,8 @@ A version of fixes, from an outside review of the code; most of it you would nev
 - Hardening all round: CTnext no longer crashes on damaged settings, imports, plug-in
   messages or console data; quitting saves what was waiting and releases held keys.
 - Export files carry your own pictures; backups are kept for a month.
-- Plug-ins with network access reach the network only, not local services on the Mac.
+- Plug-ins with network access reach the network only, not the Mac's local sockets (such
+  as Docker's or the ssh agent's).
 
 ## 0.30 – 0.32
 

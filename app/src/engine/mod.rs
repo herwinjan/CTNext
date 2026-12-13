@@ -50,8 +50,12 @@ pub struct Live {
     /// "Advanced view" is on: traces for finding faults go to the log too.
     pub trace: bool,
     pub pressed: HashSet<Control>,
-    /// The button that holds the Mac's Fn key down, if any.
+    /// The button holding the console's Fn (its Fn page, the Fn actions of keys and
+    /// knobs), if any.
     pub fn_held_by: Option<Control>,
+    /// The button holding the Mac's Fn key down, if any (the same button, unless it
+    /// works for only one of the two).
+    pub mac_fn_by: Option<Control>,
     /// When the Fn button went down, and whether anything else was used meanwhile.
     pub fn_down_at: Option<Instant>,
     pub fn_combined: bool,
@@ -104,6 +108,12 @@ pub struct Live {
     /// The finger on the wheel screen slid through a list or over a colour wheel (so
     /// that touch was no tap, and not because the wheel turned).
     pub slid: bool,
+    /// Where the console last reported a finger on the wheel screen.
+    pub wheel_last: Option<(u16, u16)>,
+    /// Two fingers on the wheel screen (the console gives them the same number: the
+    /// second shows as a jump), see `input::second_finger`. Such a touch is no tap,
+    /// swipe or slide.
+    pub wheel_two: Option<TwoFingers>,
     /// Ring around the wheel's screen (setting, see Config::wheel_ring).
     pub wheel_ring: u8,
     /// Apps that never switch the profile (empty: the option is off).
@@ -545,6 +555,7 @@ impl Live {
             trace: false,
             pressed: HashSet::new(),
             fn_held_by: None,
+            mac_fn_by: None,
             fn_down_at: None,
             fn_combined: false,
             fn_action_by: None,
@@ -572,6 +583,8 @@ impl Live {
             wheel_back: None,
             lr_slider: None,
             slid: false,
+            wheel_last: None,
+            wheel_two: None,
             wheel_slide: None,
             wheel_ring: 0,
             ignored_apps: Vec::new(),
@@ -617,16 +630,16 @@ impl Live {
     }
 
     pub fn prof(&self) -> &Profile {
-        &self.profiles[self.profile.min(self.profiles.len() - 1)]
+        &self.profiles[self.profile.min(self.profiles.len().saturating_sub(1))]
     }
 
     pub fn cur_page(&self) -> &Page {
         let p = self.prof();
-        &p.pages[self.page.min(p.pages.len() - 1)]
+        &p.pages[self.page.min(p.pages.len().saturating_sub(1))]
     }
 
     pub fn knob_page(&self) -> &Page {
-        &self.prof().knob_pages()[self.knob_page.min(self.prof().knob_pages().len() - 1)]
+        &self.prof().knob_pages()[self.knob_page.min(self.prof().knob_pages().len().saturating_sub(1))]
     }
 
     /// Horizontal swipes change keys; vertical swipes change both knob strips.
@@ -753,7 +766,7 @@ impl Live {
             self.key_states.clear();
         }
         self.profiles = profiles;
-        self.profile = shown.min(self.profiles.len() - 1);
+        self.profile = shown.min(self.profiles.len().saturating_sub(1));
         // (within the pages it has: the window clamps first now, a new caller might not)
         self.page = page.min(self.prof().pages.len().saturating_sub(1));
         let page = self.page;
@@ -762,7 +775,7 @@ impl Live {
             self.show_wheel_page(self.prof().default_wheel(page));
             return;
         }
-        self.knob_page = self.knob_page.min(self.prof().knob_pages().len() - 1);
+        self.knob_page = self.knob_page.min(self.prof().knob_pages().len().saturating_sub(1));
         // (a wheel page removed: the one for the key page)
         if self.wheel_page.is_some_and(|w| w >= self.prof().wheel_pages.len()) {
             self.show_wheel_page(self.prof().default_wheel(page));
@@ -782,7 +795,7 @@ impl Live {
         let leaving = self.prof().name.clone();
         self.left_at.insert(leaving, (self.page, self.knob_page, self.wheel_page));
         self.profile = i;
-        self.page = if crate::lightroom::is_classic(&self.prof().app) { self.prof().lightroom_page.min(self.prof().pages.len() - 1) } else { 0 };
+        self.page = if crate::lightroom::is_classic(&self.prof().app) { self.prof().lightroom_page.min(self.prof().pages.len().saturating_sub(1)) } else { 0 };
         self.knob_page = self.prof().default_knobs(self.page);
         self.show_wheel_page(self.prof().default_wheel(self.page));
         // back to where it was left, as far as those pages are still there
@@ -790,7 +803,7 @@ impl Live {
             && page < self.prof().pages.len()
         {
             self.page = page;
-            self.knob_page = knobs.min(self.prof().knob_pages().len() - 1);
+            self.knob_page = knobs.min(self.prof().knob_pages().len().saturating_sub(1));
             self.show_wheel_page(wheel.filter(|w| *w < self.prof().wheel_pages.len()));
         }
         self.touches.clear();
@@ -866,6 +879,9 @@ impl Live {
                 return if self.keyboard_locked { [255, 40, 30] } else { [255, 255, 255] };
             }
         }
+        if is_hush(&b.action) {
+            return hush_lamp(b.color);
+        }
         if b.action == Action::None && b.fn_action == Action::None { [0, 0, 0] } else { b.color }
     }
 
@@ -881,6 +897,7 @@ impl Live {
             // the same for another profile
             Action::GotoProfile { ref name } if *name != self.prof().name => render::darken(b.color, 0.5),
             Action::None => [0, 0, 0],
+            ref a if is_hush(a) => hush_lamp(b.color),
             _ => b.color,
         }
     }
@@ -1356,7 +1373,7 @@ impl Live {
         } else if let Some(c) = self.crop.take() {
             if let Some((page, knobs)) = c.back {
                 self.set_page(page);
-                self.knob_page = knobs.min(self.prof().knob_pages().len() - 1);
+                self.knob_page = knobs.min(self.prof().knob_pages().len().saturating_sub(1));
             }
             self.wheel_note = Default::default();
             true
@@ -1545,6 +1562,10 @@ impl Fx {
     /// Plug-in actions (also in macros) get the settings of the page they were asked on.
     fn fill_plugin_page(&self, a: &mut Action) {
         a.walk_mut(&mut |x| {
+            // (the media action has no place for it: kept apart, see hush::set_page)
+            if is_hush(x) {
+                crate::hush::set_page(self.plugin_page.clone());
+            }
             if let Action::Plugin { plugin, page, .. } = x
                 && page.is_none()
             {
@@ -1603,6 +1624,15 @@ pub fn graph_capable(a: &Action) -> bool {
     }
 }
 
+/// Two fingers on the wheel screen: since when, where each is, and whether one lifted
+/// (then the first is the one still down).
+#[derive(Clone, Copy, Debug)]
+pub struct TwoFingers {
+    pub at: Instant,
+    pub fingers: [(u16, u16); 2],
+    pub lifted: bool,
+}
+
 /// What the console shows now (a fingerprint of each picture, the lamps, the brightness).
 #[derive(Default)]
 struct Shown {
@@ -1626,6 +1656,10 @@ fn apply(live: &mut Live, a: Action, fx: &mut Fx) {
     // where we are, for "Terug" (only when this action really moves)
     let here = (live.profile, live.page);
     let moves = matches!(a, Action::NextPage | Action::PrevPage | Action::GotoPage { .. } | Action::MainProfile | Action::GotoProfile { .. });
+    // "Pause and resume": its button's lamp shows whether something is paused
+    if is_hush(&a) {
+        fx.all = true;
+    }
     apply_here(live, a, fx);
     if moves && (live.profile, live.page) != here {
         live.back.push(here);
@@ -1633,6 +1667,16 @@ fn apply(live: &mut Live, a: Action, fx: &mut Fx) {
             live.back.remove(0);
         }
     }
+}
+
+/// "Pause and resume" (media).
+fn is_hush(a: &Action) -> bool {
+    matches!(a, Action::Media { command } if command == "hush")
+}
+
+/// The lamp of a "Pause and resume" button: lit while something is paused, dim otherwise.
+fn hush_lamp(color: [u8; 3]) -> [u8; 3] {
+    if crate::hush::active() { color } else { render::darken(color, 0.25) }
 }
 
 /// How many steps "Terug" remembers.
@@ -1671,7 +1715,7 @@ fn apply_here(live: &mut Live, a: Action, fx: &mut Fx) {
         // (only as long as a round or square button is held: see `input::pressed`)
         Action::HoldPage { .. } => {}
         Action::GotoKnobPage { page } => {
-            live.knob_page = page.min(live.prof().knob_pages().len() - 1);
+            live.knob_page = page.min(live.prof().knob_pages().len().saturating_sub(1));
             fx.all = true;
         }
         Action::MainProfile => {
@@ -1680,6 +1724,11 @@ fn apply_here(live: &mut Live, a: Action, fx: &mut Fx) {
         }
         Action::GotoWheelPage { page } => {
             live.show_wheel_page(Some(page));
+            fx.wheel = true;
+        }
+        Action::WheelHome => {
+            let home = live.prof().default_wheel(live.page);
+            live.show_wheel_page(home);
             fx.wheel = true;
         }
         Action::Brightness { step } => {

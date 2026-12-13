@@ -402,6 +402,15 @@ fn page_number(p: &Profile, args: &Value) -> Result<usize, String> {
     index(args, "page", p.pages.len(), "page")
 }
 
+/// The waits of one macro together, at most (10 minutes).
+const MAX_TOTAL_WAIT_MS: u64 = 600_000;
+
+/// A character that shows as nothing or changes how the text around it shows (the
+/// direction marks and overrides, zero-width characters, the soft hyphen).
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 /// A text from outside: within its length, without control characters.
 fn clean(text: &str, max: usize, what: &str) -> Result<String, String> {
     if text.chars().count() > max {
@@ -458,7 +467,7 @@ fn action_json(a: &Action) -> Value {
         | Action::GotoKnobPage { page }
         | Action::GotoWheelPage { page }
         | Action::HoldPage { page }
-        | Action::MacFn { page: Some(page) } = x
+        | Action::MacFn { page: Some(page), .. } = x
         {
             *page = page.saturating_add(1);
         }
@@ -623,6 +632,13 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         if t.trim().is_empty() {
             return Err(format!("The {what} is empty."));
         }
+        // the owner approves what the question shows: nothing in it may look different
+        // from what it does (a line break pushing the rest out of sight, a character that
+        // turns text around or is invisible). Text to type may have its lines and tabs.
+        let typed = what == "text";
+        if t.chars().any(|c| is_hidden(c) || (c.is_control() && !(typed && matches!(c, '\n' | '\t')))) {
+            return Err(format!("The {what} has a line break, a control character or an invisible character in it."));
+        }
         Ok(())
     };
     let step = |v: i32, max: i32, what: &str| if (-max..=max).contains(&v) { Ok(()) } else { Err(format!("\"{what}\" goes from -{max} to {max}.")) };
@@ -649,7 +665,8 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         | Action::Mute
         | Action::NextPage
         | Action::PrevPage
-        | Action::MacFn { page: None }
+        | Action::MacFn { page: None, .. }
+        | Action::WheelHome
         | Action::KeyboardMode
         | Action::MainProfile
         | Action::Back
@@ -709,7 +726,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             step(*dx, 500, "dx")?;
             step(*dy, 500, "dy")?;
         }
-        Action::GotoPage { page: n } | Action::HoldPage { page: n } | Action::MacFn { page: Some(n) } => page(n, l.pages, "page")?,
+        Action::GotoPage { page: n } | Action::HoldPage { page: n } | Action::MacFn { page: Some(n), .. } => page(n, l.pages, "page")?,
         Action::GotoKnobPage { page: n } => page(n, l.knob_pages, "knob page")?,
         Action::GotoWheelPage { page: n } => page(n, l.wheel_pages, "wheel page")?,
         Action::Unavailable { .. } => return Err("\"Unavailable\" marks a command CTnext cannot do: it cannot be set.".into()),
@@ -776,6 +793,21 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             }
             for s in steps.iter_mut() {
                 *s = checked(std::mem::take(s), l, depth + 1)?;
+            }
+            // its waits together, macros inside it too: a key is not busy for hours
+            // (each wait alone is at most a minute, but there can be thousands)
+            if depth == 0 {
+                let mut total: u64 = 0;
+                for s in steps.iter_mut() {
+                    s.walk_mut(&mut |x| {
+                        if let Action::Wait { ms } = x {
+                            total = total.saturating_add(*ms as u64);
+                        }
+                    });
+                }
+                if total > MAX_TOTAL_WAIT_MS {
+                    return Err(format!("The waits of a macro come to at most {} minutes together.", MAX_TOTAL_WAIT_MS / 60_000));
+                }
             }
         }
         Action::Plugin { plugin, action, params, .. } => {
@@ -1086,7 +1118,8 @@ An action is a JSON object with a "type". Page numbers count from 1.
 {"type":"Volume","step":5}     the Mac's volume up (or down with a negative step); for a knob: left -5, right 5
 {"type":"SetVolume","level":30}
 {"type":"Mute"}
-{"type":"Media","command":"playpause"}     playpause, pause, play, next, previous
+{"type":"Media","command":"playpause"}     playpause, pause, hush, play, next, previous
+                                            (hush: pauses what plays and lights the button; pressed again, that plays again)
 {"type":"Brightness","step":1}             the console's own screen brightness
 {"type":"Scroll","dx":0,"dy":-3}           scrolls; for a knob or the wheel
 {"type":"Mouse","dx":10,"dy":0,"drag":false}
@@ -1095,6 +1128,7 @@ An action is a JSON object with a "type". Page numbers count from 1.
 ## Moving around on the console
 {"type":"NextPage"} {"type":"PrevPage"} {"type":"GotoPage","page":2}
 {"type":"GotoKnobPage","page":1} {"type":"GotoWheelPage","page":1}
+{"type":"WheelHome"}              the big wheel back to the wheel of the page shown
 {"type":"HoldPage","page":5}               shows page 5 while the round or square button is held
 {"type":"GotoProfile","name":"Photoshop"} {"type":"MainProfile"} {"type":"Back"}
 
@@ -1143,6 +1177,8 @@ Put all of these in one set_controls call: the owner then gets one question. Ref
 {"type":"None"}            does nothing
 {"type":"MacFn"}           the Mac's Fn key, held (the console's Fn buttons)
 {"type":"MacFn","page":5}  the same, and page 5 is shown while it is held (the Fn page)
+{"type":"MacFn","page":5,"to":"console"}  only the console's Fn (page and Fn actions); the Mac sees no Fn
+{"type":"MacFn","to":"mac"} only the Mac's Fn key; no page, no Fn actions on the console
 {"type":"KeyboardMode"}    the console's keyboard mode (the Keyboard button)
 
 ## Good practice

@@ -73,7 +73,7 @@ impl CtnextApp {
                     } else {
                         self.agent_backup(now);
                         self.cfg.profiles = profiles;
-                        self.page = self.page.min(self.prof().pages.len() - 1);
+                        self.page = self.page.min(self.prof().pages.len().saturating_sub(1));
                         self.changed(now);
                         self.log(t!("An AI agent changed profile \"{name}\" (undo with ⌘Z)", name = profile));
                         (true, said)

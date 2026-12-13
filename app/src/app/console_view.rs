@@ -620,7 +620,9 @@ pub(super) fn navigation_in(a: &Action) -> Option<Action> {
     match a {
         Action::Sequence { steps } => steps.iter().rev().find(|s| is_navigation(s)).cloned(),
         // a page shown while held (the Fn page): to that page, to fill it in
-        Action::HoldPage { page } | Action::MacFn { page: Some(page) } => Some(Action::GotoPage { page: *page }),
+        Action::HoldPage { page } => Some(Action::GotoPage { page: *page }),
+        // (for the Mac only it shows no page)
+        Action::MacFn { page: Some(page), to } if to.console() => Some(Action::GotoPage { page: *page }),
         a => is_navigation(a).then(|| a.clone()),
     }
 }
@@ -633,6 +635,7 @@ pub(super) fn is_navigation(a: &Action) -> bool {
             | Action::PrevPage
             | Action::GotoKnobPage { .. }
             | Action::GotoWheelPage { .. }
+            | Action::WheelHome
             | Action::GotoProfile { .. }
             | Action::MainProfile
             | Action::Back
@@ -658,8 +661,8 @@ mod tests {
         // a workspace button of an imported Lightroom profile: its page, not Lightroom
         let workspace = Action::Sequence { steps: vec![Action::Lightroom { parameter: "LibraryGrid".into(), direction: 0 }, Action::GotoPage { page: 5 }] };
         assert_eq!(navigation_in(&workspace), Some(Action::GotoPage { page: 5 }));
-        assert_eq!(navigation_in(&Action::MacFn { page: Some(4) }), Some(Action::GotoPage { page: 4 }), "the Fn page");
-        assert_eq!(navigation_in(&Action::MacFn { page: None }), None);
+        assert_eq!(navigation_in(&Action::MacFn { page: Some(4), to: crate::config::FnTo::Both }), Some(Action::GotoPage { page: 4 }), "the Fn page");
+        assert_eq!(navigation_in(&Action::MacFn { page: None, to: crate::config::FnTo::Both }), None);
         let keys = Action::Sequence { steps: vec![Action::Shortcut { keys: "cmd+q".into() }] };
         assert_eq!(navigation_in(&keys), None);
     }

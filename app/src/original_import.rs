@@ -24,6 +24,8 @@ const UNAVAILABLE: [u8; 3] = [185, 125, 45];
 const MAX_WHEEL_ITEMS: usize = 32;
 /// How deep a macro may call other macros: a macro that calls itself must end.
 const MAX_DEPTH: usize = 4;
+/// The most commands of a macro's own looked into for a step's key.
+const MAX_INLINE: usize = 1000;
 
 /// What an import made.
 pub struct Made {
@@ -652,7 +654,10 @@ impl Source<'_> {
         if depth >= MAX_DEPTH {
             return Action::Unavailable { command: m.name.chars().take(200).collect() };
         }
-        let inline = m.raw["actionEditorCommands"].as_array().cloned().unwrap_or_default();
+        // looked into, not copied, and only as far as a macro can have steps: a file with
+        // a huge list must not make every step of every macro slow
+        let all = m.raw["actionEditorCommands"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let inline = &all[..all.len().min(MAX_INLINE)];
         let mut steps = Vec::new();
         for a in m.raw[list].as_array().into_iter().flatten().filter_map(|a| a.as_str()).take(MAX_STEPS) {
             let own_key = inline.iter().find(|c| string(c, "name") == a).and_then(|c| self.own_key(c["actionParameters"]["keyboardKey"].as_str()?));

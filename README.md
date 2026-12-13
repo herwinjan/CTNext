@@ -20,8 +20,9 @@ other products are used only to say what CTnext works with.
   without a ready-made profile: click **+** under the profiles, then choose the app under
   **Profile settings → For app**.
 - Key pages, knob pages and wheel pages, with swipes between them; a page that shows
-  while you hold **Fn** (your meters or graphs, say); the wheel's screen as areas to tap,
-  a list to scroll through, a clock or a colour wheel.
+  while you hold **Fn** (your meters or graphs, say), with Fn working for the console,
+  the Mac or both; the wheel's screen as areas to tap, a list to scroll through, a clock
+  or a colour wheel, and a tap with two fingers to go back to the page's own wheel.
 - Keys over several positions (an album cover over four keys), keys with up to 8 states
   (on/off, or a round of choices), styles, colours, symbols, apps' icons or your own
   pictures; the lamps of the round and square buttons.
@@ -45,6 +46,8 @@ other products are used only to say what CTnext works with.
 - Shortcuts, text, macros, opening apps, files and folders, links, shell commands,
   Raycast, mouse clicks, volume, media keys, the sound output, playing a sound, the Mac
   screen's brightness, and going to a page or profile.
+- **Pause and resume**: one press pauses what plays (on the Mac, and on your Bang &
+  Olufsen or Music Assistant player), the next plays exactly that again.
 
 **What a key can show**
 - The clock, date, week and moon; a stopwatch; what you copied (and paste it).

@@ -361,6 +361,7 @@ impl CtnextApp {
             if ui
                 .add_enabled(self.cfg.profiles.len() > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
                 .on_hover_text(t!("Delete this profile (⌘Z undoes it)"))
+                .on_disabled_hover_text(t!("The only profile cannot be deleted"))
                 .clicked()
             {
                 remove_profile = Some(self.profile);
@@ -376,7 +377,7 @@ impl CtnextApp {
             }
             self.fresh = Some(p.name.clone());
             self.cfg.profiles.push(p);
-            let n = self.cfg.profiles.len() - 1;
+            let n = self.cfg.profiles.len().saturating_sub(1);
             self.set_profile(n);
             self.changed(now);
         }
@@ -677,6 +678,7 @@ impl CtnextApp {
             if ui
                 .add_enabled(n_pages > 1, egui::Button::new(egui::RichText::new("−").size(16.0)))
                 .on_hover_text(t!("Delete this page (⌘Z undoes it)"))
+                .on_disabled_hover_text(t!("The only page cannot be deleted"))
                 .clicked()
             {
                 let pg = self.page;
@@ -1039,13 +1041,17 @@ impl CtnextApp {
         p.pages.clear();
         crate::lightroom::prepare(&mut p);
         p.normalise();
+        // (the import keeps within these; checked as for any profile from outside)
+        if let Some(why) = p.too_big() {
+            return self.not_imported(t!("Importing failed: {e}", e = why.clone()), why);
+        }
         if let Err(e) = crate::lightroom::install() {
             self.log(e);
         }
         self.profile_reader.reload();
         let name = p.name.clone();
         crate::config::add_profiles(&mut self.cfg.profiles, vec![p]);
-        let last = self.cfg.profiles.len() - 1;
+        let last = self.cfg.profiles.len().saturating_sub(1);
         self.set_profile(last);
         self.changed(now);
         self.log(t!("Profile \"{name}\" made from your original Loupedeck profile", name = name));
@@ -1091,7 +1097,7 @@ impl CtnextApp {
             }
             None => {
                 crate::config::add_profiles(&mut self.cfg.profiles, vec![made.profile]);
-                self.cfg.profiles.len() - 1
+                self.cfg.profiles.len().saturating_sub(1)
             }
         };
         let name = self.cfg.profiles[last].name.clone();
@@ -1294,7 +1300,7 @@ impl CtnextApp {
     pub(super) fn add_profiles(&mut self, found: Vec<Profile>, from: &str, now: f64) {
         let n = found.len();
         crate::config::add_profiles(&mut self.cfg.profiles, found);
-        let last = self.cfg.profiles.len() - 1;
+        let last = self.cfg.profiles.len().saturating_sub(1);
         self.set_profile(last);
         self.changed(now);
         self.log(t!("{n} profile(s) imported from {from}", n = n, from = from));

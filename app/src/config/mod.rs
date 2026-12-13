@@ -130,6 +130,9 @@ pub enum Action {
     MacFn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page: Option<usize>,
+        /// Who sees Fn held: the Mac, the console (the Fn page and Fn actions), or both.
+        #[serde(default, skip_serializing_if = "FnTo::is_both")]
+        to: FnTo,
     },
     /// Shows a page of the profile for as long as the button is held; let go, the page
     /// before comes back (round and square buttons only).
@@ -140,6 +143,9 @@ pub enum Action {
     GotoWheelPage {
         page: usize,
     },
+    /// The big wheel back to the one of the page shown (its own wheel page, or the
+    /// profile's plain wheel).
+    WheelHome,
     /// Hold a modifier key (alt, cmd, shift, ctrl) down for as long as the button is held.
     HoldKey {
         key: String,
@@ -250,8 +256,14 @@ pub const SYSTEM: [(&str, &str); 10] = [
 pub const CLICKS: [(&str, &str); 3] = [("left", "Click"), ("right", "Right-click"), ("double", "Double-click")];
 
 /// The media commands, with their names in the editor.
-pub const MEDIA: [(&str, &str); 5] =
-    [("playpause", "Play/pause"), ("pause", "Pause everything"), ("play", "Play"), ("next", "Next track"), ("previous", "Previous track")];
+pub const MEDIA: [(&str, &str); 6] = [
+    ("playpause", "Play/pause"),
+    ("pause", "Pause everything"),
+    ("hush", "Pause and resume"),
+    ("play", "Play"),
+    ("next", "Next track"),
+    ("previous", "Previous track"),
+];
 
 /// What an info key can show.
 pub const INFO: &[(&str, &str)] = &[
@@ -361,7 +373,7 @@ pub fn wait_ms(text: &str) -> Option<u32> {
 }
 /// Pages (and knob pages, wheel pages) one profile may have, parts of a wheel page.
 pub const MAX_PAGES: usize = 100;
-const MAX_WHEEL_ITEMS: usize = 64;
+pub(crate) const MAX_WHEEL_ITEMS: usize = 64;
 const MAX_TEXT: usize = 10_000;
 
 impl Action {
@@ -516,7 +528,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 43] = [
+    pub const KINDS: [&'static str; 44] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -539,7 +551,7 @@ impl Action {
         "Several actions",
         "Wait",
         "macOS function",
-        "The Mac's Fn key (hold)",
+        "Fn (hold)",
         "Go to wheel page",
         "Hold key (Alt, Cmd…)",
         "Move / drag the mouse",
@@ -560,6 +572,7 @@ impl Action {
         "Sound output",
         "Play a sound",
         "Show a page while held",
+        "Back to the page's wheel",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -607,6 +620,7 @@ impl Action {
             Action::AudioOutput { .. } => 40,
             Action::PlaySound { .. } => 41,
             Action::HoldPage { .. } => 42,
+            Action::WheelHome => 43,
         }
     }
 
@@ -633,7 +647,7 @@ impl Action {
             19 => Action::Sequence { steps: vec![Action::None] },
             20 => Action::Wait { ms: 300 },
             21 => Action::System { function: "mission_control".into() },
-            22 => Action::MacFn { page: None },
+            22 => Action::MacFn { page: None, to: FnTo::Both },
             23 => Action::GotoWheelPage { page: 0 },
             24 => Action::HoldKey { key: "alt".into() },
             25 => Action::Mouse { dx: 2, dy: 0, drag: false },
@@ -654,6 +668,7 @@ impl Action {
             40 => Action::AudioOutput { device: String::new() },
             41 => Action::PlaySound { path: String::new() },
             42 => Action::HoldPage { page: 0 },
+            43 => Action::WheelHome,
             _ => Action::None,
         }
     }
@@ -742,10 +757,14 @@ impl Action {
                 if parts.is_empty() { t!("Several actions (empty)").into() } else { parts.join(" → ") }
             }
             Action::Wait { ms } => t!("Wait {s} s", s = seconds_text(*ms)),
-            Action::MacFn { page: None } => t!("The Mac's Fn key").into(),
-            Action::MacFn { page: Some(page) } => t!("The Mac's Fn key, page {p0} meanwhile", p0 = page + 1),
+            Action::MacFn { to: FnTo::Mac, .. } => t!("The Mac's Fn key only").into(),
+            Action::MacFn { page: None, to: FnTo::Both } => t!("The Mac's Fn key").into(),
+            Action::MacFn { page: Some(page), to: FnTo::Both } => t!("The Mac's Fn key, page {p0} meanwhile", p0 = page + 1),
+            Action::MacFn { page: None, to: FnTo::Console } => t!("The console's Fn only").into(),
+            Action::MacFn { page: Some(page), to: FnTo::Console } => t!("The console's Fn only, page {p0} meanwhile", p0 = page + 1),
             Action::HoldPage { page } => t!("Page {p0} while held", p0 = page + 1),
             Action::GotoWheelPage { page } => t!("Wheel page {p0}", p0 = page + 1),
+            Action::WheelHome => t!("Back to the page's wheel").into(),
             Action::KeyboardMode => "Keyboard mode".into(),
             Action::MainProfile => "Go to main profile".into(),
             Action::SetVolume { level } => t!("Volume to {level}%", level = level),
@@ -825,6 +844,43 @@ pub struct KeyBinding {
     /// How much time its graph shows (with `ValueLook::Graph`).
     #[serde(default, skip_serializing_if = "GraphSpan::is_default")]
     pub graph_span: GraphSpan,
+}
+
+/// Who an Fn button works for: the Mac's Fn key, the console's Fn (its Fn page and the
+/// controls' Fn actions), or both (as before this choice existed).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum FnTo {
+    #[default]
+    Both,
+    Console,
+    Mac,
+}
+
+impl FnTo {
+    pub const ALL: [FnTo; 3] = [FnTo::Both, FnTo::Console, FnTo::Mac];
+
+    fn is_both(&self) -> bool {
+        *self == FnTo::Both
+    }
+
+    /// The Mac's Fn key is held.
+    pub fn mac(self) -> bool {
+        self != FnTo::Console
+    }
+
+    /// The console's Fn: the Fn page and the Fn actions of keys and knobs.
+    pub fn console(self) -> bool {
+        self != FnTo::Mac
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FnTo::Both => t!("Mac and console"),
+            FnTo::Console => t!("Console only"),
+            FnTo::Mac => t!("Mac only"),
+        }
+    }
 }
 
 /// How much time a key's graph shows.
@@ -1280,7 +1336,7 @@ impl WheelLayout {
 }
 
 /// One page of the big wheel's round screen.
-#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct WheelPage {
     pub name: String,
     pub layout: WheelLayout,
@@ -1307,6 +1363,33 @@ pub struct WheelPage {
     /// 3 highlights).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub colour_wheel: u8,
+    /// A tap with two fingers on the wheel's screen (unset: back to the page's wheel).
+    #[serde(default = "wheel_home", skip_serializing_if = "is_wheel_home")]
+    pub two_fingers: Action,
+}
+
+impl Default for WheelPage {
+    fn default() -> Self {
+        WheelPage {
+            name: String::new(),
+            layout: WheelLayout::default(),
+            items: Vec::new(),
+            turn: KnobBinding::default(),
+            tap_next: false,
+            group: String::new(),
+            ring: [0, 0, 0],
+            colour_wheel: 0,
+            two_fingers: wheel_home(),
+        }
+    }
+}
+
+fn wheel_home() -> Action {
+    Action::WheelHome
+}
+
+fn is_wheel_home(a: &Action) -> bool {
+    *a == Action::WheelHome
 }
 
 fn is_zero(n: &u8) -> bool {

@@ -117,6 +117,10 @@ Users add a plug-in with **CTnext → Plug-ins… → Add a plug-in…**. CTnext
 - `"background"`: it is not stopped while a profile uses it, so it can notice something (and buzz)
   while another page is shown.
 
+**`pauses`**: `true` when the plug-in takes part in CTnext's "Pause and resume" (a media
+button that pauses what plays and, pressed again, plays exactly that again). It then gets
+`hush` messages (see the conversation).
+
 **`params`** (of an action)
 
 | `type` | What it is | Options |
@@ -159,6 +163,8 @@ attributes of the item chosen in the setting before it, for example.
 
 **`shows`**
 - The action shows something on its key, or under its knob: a value, or on/off.
+- With `"shows_only": true` it only shows: a press does nothing, and no `run` is sent for it
+  (a sensor's value, say).
 
 **`translations`**
 - Texts by language code. Keys are the English texts of the manifest: names, descriptions and option
@@ -178,6 +184,7 @@ to **stderr** goes to the plug-in's messages in the Plug-ins window, so it is fi
 | `choices` | `id` (number), `list`, `context` | give the list named `list` |
 | `watch` | `items`: `[{id, action, params, context}]` | the shown actions now on the console (all of them, each time) |
 | `connections` | `items`: `[{id, name, values}]` | all its connections, with every field (also the secrets). Comes after `hello` and again whenever they change. |
+| `hush` | `on`, `context`, `others` | only with `"pauses": true`: `true`, pause what plays on the device of `context` (the page's, as for an action there) and remember it; `false`, play again what you paused (and forget it). `others`: the ids of the other plug-ins taking part, so you can leave them what they send (B&O leaves an AirPlay stream to Music Assistant). A plug-in holding what it paused is not stopped until the `false`. |
 | `stop` | | end now (closing stdin means the same) |
 
 `context` holds the settings that apply: the page's own settings on top of the defaults,

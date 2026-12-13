@@ -1,12 +1,13 @@
 {
   "id": "bang-olufsen",
   "name": "Bang & Olufsen",
-  "version": "1.0.8",
+  "version": "1.0.10",
   "author": "CTnext",
   "description": "Controls Bang & Olufsen speakers and TVs on your home network (Beosound, Beolab, Beovision: the Mozart platform), through B&O's open Mozart API.",
   "program": "bang-olufsen",
   "protocol": 1,
   "permissions": ["network"],
+  "pauses": true,
   "page_settings": [
     { "id": "device", "name": "B&O device", "choices": "devices" }
   ],

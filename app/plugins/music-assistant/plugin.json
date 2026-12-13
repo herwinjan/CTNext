@@ -1,7 +1,7 @@
 {
   "id": "music-assistant",
   "name": "Music Assistant",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "author": "CTnext",
   "description": "What plays on your Music Assistant players: title and artist, the album cover (over a block of keys), the time in the song, and play/pause, next, volume. Works with one or more Music Assistant servers in your home network.",
   "program": "music-assistant",
@@ -9,6 +9,7 @@
   "permissions": [
     "network"
   ],
+  "pauses": true,
   "connections": {
     "name": "Server",
     "fields": [

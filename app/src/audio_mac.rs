@@ -103,6 +103,67 @@ fn default_output() -> Option<AudioObjectID> {
     (status == 0 && id != 0).then_some(id)
 }
 
+const PROCESSES: u32 = code(b"prs#");
+const PROCESS_PID: u32 = code(b"ppid");
+const PROCESS_BUNDLE: u32 = code(b"pbid");
+const PROCESS_PLAYING: u32 = code(b"piro");
+/// More programs using sound than a Mac runs: a bigger answer is not believed.
+const MAX_PROCESSES: usize = 1024;
+
+/// The programs sending sound to an output now, by bundle id (CTnext itself left out). A
+/// paused player may stay in it for up to a minute (seen: Chrome after pausing YouTube).
+pub fn sounding_apps() -> Vec<String> {
+    let address = Address { selector: PROCESSES, scope: GLOBAL, element: MAIN };
+    let mut size = 0u32;
+    // SAFETY: a valid address struct and an out-parameter for the size.
+    if unsafe { AudioObjectGetPropertyDataSize(SYSTEM, &address, 0, std::ptr::null(), &mut size) } != 0 {
+        return Vec::new();
+    }
+    let n = (size as usize / std::mem::size_of::<AudioObjectID>()).min(MAX_PROCESSES);
+    let mut ids = vec![0 as AudioObjectID; n];
+    let mut size = (n * std::mem::size_of::<AudioObjectID>()) as u32;
+    // SAFETY: `ids` holds `size` bytes, as passed.
+    if unsafe { AudioObjectGetPropertyData(SYSTEM, &address, 0, std::ptr::null(), &mut size, ids.as_mut_ptr().cast()) } != 0 {
+        return Vec::new();
+    }
+    ids.truncate(size as usize / std::mem::size_of::<AudioObjectID>());
+    let me = std::process::id() as i32;
+    let mut apps: Vec<String> = ids
+        .into_iter()
+        .filter(|&id| number(id, PROCESS_PLAYING) != Some(0))
+        .filter(|&id| number(id, PROCESS_PID) != Some(me as u32))
+        .filter_map(|id| text(id, PROCESS_BUNDLE))
+        .filter(|b| !b.is_empty())
+        .collect();
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
+/// A 32-bit property of a Core Audio object.
+fn number(id: AudioObjectID, selector: u32) -> Option<u32> {
+    let address = Address { selector, scope: GLOBAL, element: MAIN };
+    let mut v = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the answer is one 32-bit value, which `v` has room for.
+    let status = unsafe { AudioObjectGetPropertyData(id, &address, 0, std::ptr::null(), &mut size, (&mut v as *mut u32).cast()) };
+    (status == 0).then_some(v)
+}
+
+/// A text property of a Core Audio object.
+fn text(id: AudioObjectID, selector: u32) -> Option<String> {
+    let address = Address { selector, scope: GLOBAL, element: MAIN };
+    let mut s: CFStringRef = std::ptr::null();
+    let mut size = std::mem::size_of::<CFStringRef>() as u32;
+    // SAFETY: the answer is one CFStringRef, which `s` has room for.
+    let status = unsafe { AudioObjectGetPropertyData(id, &address, 0, std::ptr::null(), &mut size, (&mut s as *mut CFStringRef).cast()) };
+    if status != 0 || s.is_null() {
+        return None;
+    }
+    // SAFETY: Core Audio hands out a string we own ("Copy" rule): released when dropped.
+    Some(unsafe { CFString::wrap_under_create_rule(s) }.to_string())
+}
+
 /// The sound outputs (their names, as Sound settings shows them) and which one is used.
 fn outputs_with_ids() -> (Vec<(AudioObjectID, String)>, Option<AudioObjectID>) {
     let list = all_devices().into_iter().filter(|&id| is_output(id)).filter_map(|id| name_of(id).map(|n| (id, n))).collect();

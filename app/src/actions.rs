@@ -67,6 +67,8 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::FinalCut { control, step } => crate::finalcut_mac::adjust(control, *step),
         Action::Resolve { control, step } => crate::finalcut_mac::resolve_adjust(control, *step),
         Action::FinalCutApply { what, name } => crate::finalcut_mac::apply_named(what == "transition", name),
+        // the console's Fn only: nothing for the Mac
+        Action::MacFn { to: crate::config::FnTo::Console, .. } => Ok(()),
         // "Probeer" in the editor: a short press of the Mac's Fn key
         Action::MacFn { .. } => mac_fn(true).and_then(|_| mac_fn(false)),
         Action::HoldKey { key } => hold_key(key, true).and_then(|_| hold_key(key, false)),
@@ -204,6 +206,11 @@ fn media(command: &str) -> Result<(), String> {
             if !mac_media::remote(mac_media::MR_PLAY) {
                 return Err(t!("Cannot play: no app found that plays something").into());
             }
+            Ok(())
+        }
+        // pauses what plays and remembers it; the next press plays that again
+        "hush" => {
+            crate::hush::toggle(&mut MacPlayers);
             Ok(())
         }
         "pause" => {
@@ -431,6 +438,73 @@ fn open_app_cmd(name: &str) -> Command {
     let mut c = Command::new("open");
     c.args(["-a", name]);
     c
+}
+
+/// Runs a script and gives its answer, or None when it fails or takes longer than
+/// `limit` (a question of macOS about permission must not hold up the console).
+fn osascript_answer(script: &str, limit: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    let mut c = Command::new("osascript");
+    c.args(["-e", script]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = c.spawn().ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().ok()? {
+            Some(status) if status.success() => {
+                let mut out = String::new();
+                let _ = child.stdout.take()?.take(4000).read_to_string(&mut out);
+                return Some(out.trim().to_string());
+            }
+            Some(_) => return None,
+            None if start.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
+/// The Mac's side of "Pause and resume" (see `hush`).
+pub struct MacPlayers;
+
+/// The players asked by name whether they play (and told to play again by name).
+const SCRIPTED_PLAYING: &str = r#"
+set out to ""
+if application "Music" is running then
+  if player state of application "Music" is playing then set out to out & "Music,"
+end if
+if application "Spotify" is running then
+  if player state of application "Spotify" is playing then set out to out & "Spotify,"
+end if
+return out
+"#;
+
+impl crate::hush::Players for MacPlayers {
+    fn sounding(&mut self) -> Vec<String> {
+        crate::audio_mac::sounding_apps()
+    }
+    fn scripted_playing(&mut self) -> Vec<String> {
+        let out = osascript_answer(SCRIPTED_PLAYING, std::time::Duration::from_secs(3)).unwrap_or_default();
+        out.split(',').map(str::trim).filter(|s| crate::hush::SCRIPTED.contains(s)).map(String::from).collect()
+    }
+    fn pause_now_playing(&mut self) {
+        mac_media::remote(mac_media::MR_PAUSE);
+    }
+    fn play_now_playing(&mut self) {
+        mac_media::remote(mac_media::MR_PLAY);
+    }
+    fn pause_app(&mut self, app: &str) {
+        // (only the names in hush::SCRIPTED come here)
+        let _ = osascript(&format!("tell application \"{app}\" to pause"));
+    }
+    fn play_app(&mut self, app: &str) {
+        let _ = osascript(&format!("tell application \"{app}\" to play"));
+    }
+    fn tell_plugins(&mut self, hush: bool) {
+        crate::plugins::hush(hush, &crate::hush::page());
+    }
 }
 
 fn osascript(script: &str) -> Result<(), String> {
@@ -1828,8 +1902,15 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         // (a count of its own: other tests start programs at the same time)
         static MINE: AtomicUsize = AtomicUsize::new(0);
-        let waiter = spawn_counted(Command::new("true"), &MINE).unwrap();
+        // a program that runs until the test lets it end (it waits for its input to
+        // close): "while it runs" is then certain, not a race with a program that
+        // ends at once
+        let (input, close) = std::io::pipe().unwrap();
+        let mut c = Command::new("cat");
+        c.stdin(input).stdout(std::process::Stdio::null());
+        let waiter = spawn_counted(c, &MINE).unwrap();
         assert_eq!(MINE.load(Ordering::SeqCst), 1, "counted while it runs");
+        drop(close);
         waiter.unwrap().join().unwrap();
         assert_eq!(MINE.load(Ordering::SeqCst), 0, "counted down when it ended");
         MINE.store(MAX_STARTED, Ordering::SeqCst);

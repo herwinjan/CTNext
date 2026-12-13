@@ -641,14 +641,19 @@ fn relabel_wheel_pages(profile: &mut Profile) -> bool {
 /// The original's wheel pages, in the order of the export.
 fn imported_wheel_pages(first: usize) -> Vec<crate::config::WheelPage> {
     use crate::config::{WheelLayout, WheelPage};
-    let touches = sources("Schermtoetsen");
-    let knobs = sources("Draaiknoppen");
+    let mut touches = sources("Schermtoetsen");
+    let mut knobs = sources("Draaiknoppen");
+    // (the same limits as `upgrade`, so a page these point at is there)
+    touches.truncate(crate::config::MAX_PAGES.saturating_sub(first + 3));
+    knobs.truncate(crate::config::MAX_PAGES);
     let wheels = sources("Wiel");
     wheels
         .iter()
+        .take(crate::config::MAX_PAGES)
         .map(|w| {
             let params = &w.raw["parameters"];
-            let actions: Vec<&str> = params["actions"].as_str().unwrap_or("").split(',').filter(|a| !a.is_empty()).collect();
+            let actions: Vec<&str> =
+                params["actions"].as_str().unwrap_or("").split(',').filter(|a| !a.is_empty()).take(crate::config::MAX_WHEEL_ITEMS).collect();
             let adjustment = params["adjustment"].as_str().unwrap_or("");
             let turn = |raw: &str| KnobBinding {
                 label: title(raw),
@@ -916,7 +921,12 @@ pub fn upgrade(profile: &mut Profile) {
         ("Library", _) => 2,
         _ => 3,
     });
-    let knobs = sources("Draaiknoppen");
+    let mut knobs = sources("Draaiknoppen");
+    // within what a profile may have (a file from outside: never a huge profile, which
+    // would be kept and built again at every start); the starter pages and the
+    // personal ones come first
+    touches.truncate(crate::config::MAX_PAGES.saturating_sub(first + 3));
+    knobs.truncate(crate::config::MAX_PAGES);
     let workspaces = sources("Werkruimten");
     let mut baseline = Profile::general();
     baseline.pages = (0..first).map(|_| Page::empty("", PALETTE[1])).collect();
@@ -1391,8 +1401,8 @@ mod fixed_import {
         for (i, k) in p.square.iter().enumerate() {
             eprintln!("vierkant {i}: {} = {} | Fn: {}", k.label, k.action.describe(), k.fn_action.describe());
         }
-        assert_eq!(p.square[5].action, Action::MacFn { page: None });
-        assert_eq!(p.square[10].action, Action::MacFn { page: None });
+        assert_eq!(p.square[5].action, Action::MacFn { page: None, to: crate::config::FnTo::Both });
+        assert_eq!(p.square[10].action, Action::MacFn { page: None, to: crate::config::FnTo::Both });
         // a workspace of the original's Library: Lightroom goes to the Library, and the
         // console to the workspace's page
         assert!(

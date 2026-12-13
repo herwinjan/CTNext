@@ -466,6 +466,8 @@ pub enum ChooseField {
     Page,
     /// The page shown while the Fn button is held ("" none).
     FnPage,
+    /// Who the Fn button works for (an index into `crate::config::FnTo::ALL`).
+    FnTo,
     KnobPage,
     WheelPage,
     Profile,
@@ -561,7 +563,8 @@ fn changed_action(a: &Action, f: &Field, text: &str, index: isize, on: bool) -> 
                 (ChooseField::Page, Action::GotoPage { page } | Action::HoldPage { page })
                 | (ChooseField::KnobPage, Action::GotoKnobPage { page })
                 | (ChooseField::WheelPage, Action::GotoWheelPage { page }) => *page = v.parse().ok()?,
-                (ChooseField::FnPage, Action::MacFn { page }) => *page = v.parse().ok(),
+                (ChooseField::FnPage, Action::MacFn { page, .. }) => *page = v.parse().ok(),
+                (ChooseField::FnTo, Action::MacFn { to, .. }) => *to = *crate::config::FnTo::ALL.get(v.parse::<usize>().ok()?)?,
                 (ChooseField::Profile, Action::GotoProfile { name }) => *name = v,
                 (ChooseField::Media, Action::Media { command }) => *command = v,
                 (ChooseField::System, Action::System { function }) => *function = v,

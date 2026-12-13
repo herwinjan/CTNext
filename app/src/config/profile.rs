@@ -241,7 +241,7 @@ impl Profile {
             let gone = match a {
                 Action::GotoPage { page } | Action::HoldPage { page } => *page >= pages,
                 // (the Fn button stays the Fn button, without its page)
-                Action::MacFn { page } => {
+                Action::MacFn { page, .. } => {
                     if page.is_some_and(|p| p >= pages) {
                         *page = None;
                     }
@@ -295,7 +295,7 @@ impl Profile {
         let shift = |p: usize| if p >= index { p + 1 } else { p };
         let shared_knobs = self.knob_pages.is_empty();
         self.for_each_action_mut(&mut |a| match a {
-            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = shift(*page),
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page), .. } => *page = shift(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = shift(*page),
             _ => {}
         });
@@ -346,8 +346,8 @@ impl Profile {
                 *a = Action::None
             }
             Action::HoldPage { page } if *page == index => *a = Action::None,
-            Action::MacFn { page } if *page == Some(index) => *page = None,
-            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = remap(*page),
+            Action::MacFn { page, .. } if *page == Some(index) => *page = None,
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page), .. } => *page = remap(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = remap(*page),
             _ => {}
         });
@@ -371,7 +371,7 @@ impl Profile {
         self.pages.insert(to, page);
         let map = |i: usize| moved_index(i, from, to);
         self.for_each_action_mut(&mut |a| match a {
-            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page) } => *page = map(*page),
+            Action::GotoPage { page } | Action::HoldPage { page } | Action::MacFn { page: Some(page), .. } => *page = map(*page),
             Action::GotoKnobPage { page } if shared_knobs => *page = map(*page),
             _ => {}
         });
@@ -661,12 +661,12 @@ impl Profile {
             key("Undo", [255, 255, 255], sc("cmd+z")),
             key("Save", [255, 255, 255], sc("cmd+s")),
             key(t!("Keys"), [255, 255, 255], Action::KeyboardMode),
-            key("Fn", FN_BLUE, Action::MacFn { page: None }),
+            key("Fn", FN_BLUE, Action::MacFn { page: None, to: FnTo::Both }),
             key("A ▲", [255, 255, 255], sc("up")),
             key("B ▼", [255, 255, 255], sc("down")),
             key("C ←", [255, 255, 255], sc("left")),
             key("D →", [255, 255, 255], sc("right")),
-            key("Fn", FN_BLUE, Action::MacFn { page: None }),
+            key("Fn", FN_BLUE, Action::MacFn { page: None, to: FnTo::Both }),
             key("E", [255, 255, 255], sc("escape")),
         ];
         // as the original: Fn+Home = main profile, Fn+Enter = Escape
@@ -803,7 +803,7 @@ impl Profile {
             for i in [5, 10] {
                 let k = &mut self.square[i];
                 if k.action == Action::None && k.label.trim().eq_ignore_ascii_case("fn") {
-                    k.action = Action::MacFn { page: None };
+                    k.action = Action::MacFn { page: None, to: FnTo::Both };
                 }
             }
         }

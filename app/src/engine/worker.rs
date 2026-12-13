@@ -138,6 +138,8 @@ pub(super) fn forget_input(l: &mut Live, fx: &mut Fx) {
     l.touch_began.clear();
     l.pressed.clear();
     l.wheel_touch = None;
+    l.wheel_last = None;
+    l.wheel_two = None;
     l.fn_down_at = None;
     l.fn_action_by = None;
     if l.keyboard_held.take().is_some() {
@@ -148,6 +150,9 @@ pub(super) fn forget_input(l: &mut Live, fx: &mut Fx) {
         fx.all |= l.end_peek(peek.by);
     }
     if l.fn_held_by.take().is_some() {
+        fx.all = true;
+    }
+    if l.mac_fn_by.take().is_some() {
         // never leave the Mac's Fn key stuck
         fx.push_mac_fn(false);
     }
@@ -427,6 +432,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                             | Action::GotoPage { .. }
                             | Action::GotoKnobPage { .. }
                             | Action::GotoWheelPage { .. }
+                            | Action::WheelHome
                             | Action::MainProfile
                             | Action::GotoProfile { .. }
                             | Action::Back

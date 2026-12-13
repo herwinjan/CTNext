@@ -131,6 +131,9 @@ pub struct ActionSpec {
     /// It shows a picture (a cover) instead of the key's icon.
     #[serde(default)]
     pub picture: bool,
+    /// It only shows something: a press does nothing (and is not sent to the plug-in).
+    #[serde(default)]
+    pub shows_only: bool,
 }
 
 /// What one connection of a plug-in has: e.g. "Server" with an address and a token.
@@ -169,6 +172,10 @@ pub struct Manifest {
     pub connections: Option<ConnSpec>,
     #[serde(default)]
     pub actions: Vec<ActionSpec>,
+    /// Takes part in "Pause and resume": gets `{"type":"hush","on":true}` to pause what
+    /// plays and remember it, and `"on":false` to play that again.
+    #[serde(default)]
+    pub pauses: bool,
     /// language -> English text -> translation
     #[serde(default)]
     pub translations: BTreeMap<String, BTreeMap<String, String>>,
@@ -843,13 +850,47 @@ pub fn run(plugin: &str, action: &str, params: &BTreeMap<String, String>, page: 
     if !allowed(p, &st.setup) {
         return Err(t!("Plug-in \"{p0}\" is not allowed (see Plug-ins)", p0 = p.m.name));
     }
-    if p.m.action(action).is_none() {
+    let Some(spec) = p.m.action(action) else {
         return Err(t!("Plug-in \"{p0}\" has no action \"{action}\"", p0 = p.m.name, action = action));
+    };
+    // one that only shows (a sensor's value): a press does nothing
+    if spec.shows_only {
+        return Ok(());
     }
     p.last_use = Instant::now();
     ensure_running(p)?;
     let msg = json!({ "type": "run", "action": action, "params": settled(params), "context": ctx });
     send(p, msg)
+}
+
+/// "Pause and resume": tells the allowed plug-ins that take part to pause what plays
+/// (`on`), or to play again what they paused. Started if needed: the pause must reach
+/// them; the resume only goes to the running ones, as a stopped one has nothing paused.
+pub fn hush(on: bool, page: &BTreeMap<String, BTreeMap<String, String>>) {
+    let Some(h) = host() else { return };
+    let mut s = h.lk();
+    let st = &mut *s;
+    // the others taking part: a plug-in can leave to them what they play (B&O leaves an
+    // AirPlay stream to Music Assistant, which sends it)
+    let taking: Vec<String> = st.plugins.iter().filter(|p| p.m.pauses && allowed(p, &st.setup)).map(|p| p.m.id.clone()).collect();
+    for p in st.plugins.iter_mut().filter(|p| p.m.pauses) {
+        if !allowed(p, &st.setup) {
+            continue;
+        }
+        if on {
+            p.last_use = Instant::now();
+            if let Err(e) = ensure_running(p) {
+                p.note(e);
+                continue;
+            }
+        } else if p.proc.is_none() {
+            continue;
+        }
+        // its device or player: the page's (else the default), as for its actions there
+        let ctx = context(&st.setup, &p.m.id, page.get(&p.m.id).unwrap_or(&BTreeMap::new()), &BTreeMap::new());
+        let others: Vec<&String> = taking.iter().filter(|id| **id != p.m.id).collect();
+        let _ = send(p, json!({ "type": "hush", "on": on, "context": ctx, "others": others }));
+    }
 }
 
 /// The keys and knobs that show plug-in actions now (all of them, each time).

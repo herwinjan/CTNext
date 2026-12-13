@@ -313,9 +313,24 @@ impl CtnextApp {
             }
             Control::Round(i) | Control::Square(i) => {
                 let b = if matches!(c, Control::Round(_)) { p.round.get(i as usize)? } else { p.square.get(i as usize)? };
+                // the lamp as the console shows it now (dim for another page, or for
+                // "Pause and resume" while nothing is paused); round or square as the button
+                let shown = {
+                    let l = self.engine.live.lk();
+                    match c {
+                        Control::Round(i) => l.led_color(i as usize),
+                        _ => l.square_color(i as usize),
+                    }
+                };
+                let color = if shown == [0, 0, 0] { b.color } else { shown };
                 let mut lamp = Canvas::new(90, 90, [0, 0, 0]);
-                lamp.disc(45.0, 45.0, 40.0, [24, 24, 28]);
-                lamp.ring(45.0, 45.0, 36.0, 41.0, b.color);
+                if matches!(c, Control::Round(_)) {
+                    lamp.disc(45.0, 45.0, 40.0, [24, 24, 28]);
+                    lamp.ring(45.0, 45.0, 36.0, 41.0, color);
+                } else {
+                    lamp.rounded_rect(4.0, 4.0, 86.0, 86.0, 14.0, color);
+                    lamp.rounded_rect(9.0, 9.0, 81.0, 81.0, 10.0, [24, 24, 28]);
+                }
                 r.text_in_box(&mut lamp, if b.label.is_empty() { "" } else { &b.label }, 14.0, 20.0, 62.0, 50.0, 18.0, [235, 235, 240]);
                 Some(Shown {
                     act: Some(self.button_info(b)),
@@ -325,7 +340,11 @@ impl CtnextApp {
                     key,
                     kind: Kind::Button,
                     title: c.name(),
-                    subtitle: shared,
+                    subtitle: if matches!(&b.action, Action::Media { command } if command == "hush") {
+                        t!("same on every page · its lamp is bright while something is paused, dim while not").to_string()
+                    } else {
+                        shared
+                    },
                     name: b.label.clone(),
                     color: b.color,
                     page_color: false,
@@ -499,8 +518,8 @@ impl CtnextApp {
     }
 
     /// A wheel page's actions: turning (clock, or no area picked); per area its name, tap
-    /// and turns; per slider its name and turns (which: 1/2 the page's turn, 10 + 3·item +
-    /// 0 tap, 1 left, 2 right).
+    /// and turns; per slider its name and turns; a tap with two fingers (which: 1/2 the
+    /// page's turn, 4 two fingers, 10 + 3·item + 0 tap, 1 left, 2 right).
     fn wheel_page_info(&self, wp: &crate::config::WheelPage) -> ActionInfo {
         use crate::config::WheelLayout;
         let mut actions = Vec::new();
@@ -541,6 +560,8 @@ impl CtnextApp {
             actions.push((1, l, wp.turn.left.clone()));
             actions.push((2, r, wp.turn.right.clone()));
         }
+        // a tap with two fingers on the wheel's screen
+        actions.push((4, t!("Tapped with two fingers:").to_string(), wp.two_fingers.clone()));
         let mut info = self.action_info(actions);
         // in a profile for Lightroom: fill in a slider in one go
         if crate::lightroom::is_classic(&self.prof().app) && !matches!(wp.layout, WheelLayout::Clock | WheelLayout::Info) {
@@ -636,6 +657,7 @@ impl CtnextApp {
                     let a = match w {
                         1 => wp.turn.left.clone(),
                         2 => wp.turn.right.clone(),
+                        4 => wp.two_fingers.clone(),
                         w => wp
                             .items
                             // (3 to 9 is no part: nothing, not a number below 0)
@@ -740,6 +762,7 @@ impl CtnextApp {
                         match *w {
                             1 => wp.turn.left = a.clone(),
                             2 => wp.turn.right = a.clone(),
+                            4 => wp.two_fingers = a.clone(),
                             w if w >= 10 => {
                                 let j = (w - 10) / 3;
                                 if wp.items.len() <= j {

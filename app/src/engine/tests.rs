@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::Config;
+use crate::config::{Config, FnTo};
 
 /// A finger that has been on the wheel screen for a moment (a real tap, no ghost).
 fn age_touch(l: &mut Live) {
@@ -375,7 +375,7 @@ fn a_lost_release_with_nothing_after_it_still_lets_go() {
 fn a_down_reported_twice_is_let_go_by_one_release() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
     l.profiles[0].round[3].action = Action::HoldKey { key: "shift".into() };
-    l.profiles[0].square[5].action = Action::MacFn { page: None };
+    l.profiles[0].square[5].action = Action::MacFn { page: None, to: FnTo::Both };
     let mut fx = Fx::default();
     for c in [Control::Round(3), Control::Square(5)] {
         handle_input(&mut l, InputEvent::Pressed(c), &mut fx);
@@ -810,7 +810,7 @@ fn a_macro_goes_whole_to_one_runner() {
 #[test]
 fn fn_button_holds_the_mac_fn_key_until_released() {
     let mut l = Live::new(Config::default().profiles, 8, false, false);
-    assert_eq!(l.profiles[0].square[5].action, Action::MacFn { page: None });
+    assert_eq!(l.profiles[0].square[5].action, Action::MacFn { page: None, to: FnTo::Both });
     let mut fx = Fx::default();
     handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
     // A ▲ has no Fn action of its own: the Mac's Fn stays down (Fn+up = Page Up)
@@ -835,7 +835,7 @@ fn empty_fn_buttons_are_linked_to_the_mac_fn_key_once() {
     p.square[10].action = Action::None;
     p.square[10].label = "Eigen".into();
     p.normalise();
-    assert_eq!(p.square[5].action, Action::MacFn { page: None });
+    assert_eq!(p.square[5].action, Action::MacFn { page: None, to: FnTo::Both });
     assert_eq!(p.square[10].action, Action::None);
     // a later choice for "niets" stays
     p.square[5].action = Action::None;
@@ -954,6 +954,56 @@ fn a_swipe_over_the_wheels_screen_goes_to_the_next_wheel_page_of_the_workspace()
         slide(&mut l, &mut fx, (200, 120), to);
         assert_eq!(l.wheel_page, Some(0), "{to:?}");
     }
+}
+
+/// Two fingers on the wheel screen: the console gives both the same number, so the
+/// second lifting is no swipe of the first and no tap of one finger. A quick tap with
+/// two fingers does the wheel page's two-finger action (by default: back to the page's
+/// own wheel); held long, nothing. After both lifted, a swipe works again.
+#[test]
+fn two_fingers_on_the_wheel_screen_tap_their_own_action_and_never_swipe() {
+    use crate::config::WheelPage;
+    let page = |name: &str| WheelPage { name: name.into(), group: "Edit".into(), ..Default::default() };
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = vec![page("jog"), page("nav")];
+    l.profiles[0].wheel_pages[1].two_fingers = Action::Shortcut { keys: "cmd+z".into() };
+    let mut fx = Fx::default();
+    let touch = |l: &mut Live, fx: &mut Fx, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, fx);
+        age_touch(l);
+    };
+    // as seen on the console: down, down elsewhere, up of the second, up of the first
+    let two = |l: &mut Live, fx: &mut Fx| {
+        touch(l, fx, 145, 126, false);
+        touch(l, fx, 71, 98, false);
+        touch(l, fx, 71, 98, true);
+        touch(l, fx, 145, 126, true);
+    };
+    // on "jog" (two fingers unset): back to the page's own wheel, the plain one here
+    l.show_wheel_page(Some(0));
+    two(&mut l, &mut fx);
+    assert_eq!(l.wheel_page, l.prof().default_wheel(l.page), "home, not a swipe to \"nav\"");
+    assert!(fx.run().is_empty(), "no tap of one finger");
+    // on "nav": its own action
+    l.show_wheel_page(Some(1));
+    let mut fx = Fx::default();
+    two(&mut l, &mut fx);
+    assert_eq!(fx.run(), vec![Action::Shortcut { keys: "cmd+z".into() }]);
+    assert_eq!(l.wheel_page, Some(1));
+    // held long: nothing
+    let mut fx = Fx::default();
+    touch(&mut l, &mut fx, 145, 126, false);
+    touch(&mut l, &mut fx, 71, 98, false);
+    if let Some(t) = l.wheel_two.as_mut() {
+        t.at -= Duration::from_secs(2);
+    }
+    touch(&mut l, &mut fx, 71, 98, true);
+    touch(&mut l, &mut fx, 145, 126, true);
+    assert!(fx.run().is_empty());
+    // one finger again: a swipe goes back to "jog"
+    touch(&mut l, &mut fx, 80, 120, false);
+    touch(&mut l, &mut fx, 200, 125, true);
+    assert_eq!(l.wheel_page, Some(0));
 }
 
 /// A list opened by tapping an area of a selector wheel page: a swipe sideways goes
@@ -1523,7 +1573,7 @@ fn with_fn_held_a_knob_does_its_fn_turn() {
     p.pages[0].knobs[0].left = sc("l");
     p.pages[0].knobs[0].fn_left = sc("fl");
     let fn_button = Control::Square(5);
-    assert_eq!(p.square[5].action, Action::MacFn { page: None }, "the general profile's Fn button");
+    assert_eq!(p.square[5].action, Action::MacFn { page: None, to: FnTo::Both }, "the general profile's Fn button");
     let mut l = Live::new(vec![p], 8, false, false);
     let turn = |l: &mut Live| {
         let mut fx = Fx::default();
@@ -1560,7 +1610,7 @@ fn with_fn_page() -> crate::config::Profile {
     p.pages[3].keys[0].action = sc("p4");
     p.pages[3].knobs[0].left = sc("k4");
     p.pages[0].knobs[0].fn_left = sc("fn-turn");
-    p.square[5].action = Action::MacFn { page: Some(3) };
+    p.square[5].action = Action::MacFn { page: Some(3), to: FnTo::Both };
     p
 }
 
@@ -1590,6 +1640,62 @@ fn holding_fn_shows_the_fn_page_and_letting_go_goes_back() {
     assert_eq!(l.page, 0);
     assert!(!fx.fn_tap(), "used together with a key: no tap");
     assert_eq!(tap(&mut l, 0), vec![sc("p1")]);
+}
+
+/// An Fn button for the console only shows its Fn page and gives the knobs their Fn
+/// actions, but the Mac never sees Fn: not held, not let go, not tapped.
+#[test]
+fn an_fn_button_for_the_console_only_never_gives_the_mac_fn() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut p = with_fn_page();
+    p.square[5].action = Action::MacFn { page: Some(3), to: FnTo::Console };
+    p.square[10].action = Action::MacFn { page: None, to: FnTo::Console };
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    assert_eq!(l.page, 3, "its page");
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 1, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::Touch { x: 100, y: 40, id: 1, ended: true }, &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert_eq!(fx.run(), vec![sc("p4")]);
+    assert_eq!(l.page, 0, "back");
+    // without a page: a knob's Fn turn, and a short press alone is no tap of the Mac's Fn
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(10)), &mut fx);
+    let mut turn = Fx::default();
+    handle_input(&mut l, InputEvent::Turned(Control::Knob(0), -1), &mut turn);
+    assert_eq!(turn.run(), vec![sc("fn-turn")]);
+    handle_input(&mut l, InputEvent::Released(Control::Square(10)), &mut fx);
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(10)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(10)), &mut fx);
+    assert_eq!(fx.mac_fn(), Vec::<bool>::new(), "the Mac saw no Fn");
+    assert_eq!(turn.mac_fn(), Vec::<bool>::new());
+    assert!(!fx.fn_tap());
+}
+
+/// An Fn button for the Mac only holds the Mac's Fn (a short press taps it) and leaves
+/// the console as it is: no Fn page, and knobs do their own turn, not their Fn turn.
+#[test]
+fn an_fn_button_for_the_mac_only_leaves_the_console_as_it_is() {
+    let sc = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut p = with_fn_page();
+    p.pages[0].knobs[0].left = sc("k1");
+    p.square[5].action = Action::MacFn { page: Some(3), to: FnTo::Mac };
+    let mut l = Live::new(vec![p], 8, false, false);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    assert_eq!(l.page, 0, "no Fn page");
+    assert_eq!(fx.mac_fn(), vec![true]);
+    let mut turn = Fx::default();
+    handle_input(&mut l, InputEvent::Turned(Control::Knob(0), -1), &mut turn);
+    assert_eq!(turn.run(), vec![sc("k1")], "the knob's own turn");
+    assert_eq!(turn.mac_fn(), Vec::<bool>::new(), "the Mac keeps Fn held");
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert_eq!(fx.mac_fn(), vec![false]);
+    let mut fx = Fx::default();
+    handle_input(&mut l, InputEvent::Pressed(Control::Square(5)), &mut fx);
+    handle_input(&mut l, InputEvent::Released(Control::Square(5)), &mut fx);
+    assert!(fx.fn_tap(), "a short press alone taps the Mac's Fn");
 }
 
 /// "Show a page while held" on a square button shows that page until it is let go; the

@@ -943,8 +943,8 @@ impl CtnextApp {
         self.cfg.profiles = profiles;
         // undo, redo or a backup can put back any arrangement: "Terug" starts afresh
         self.engine.live.lk().back.clear();
-        self.profile = self.cfg.profiles.iter().position(|p| p.name == shown).unwrap_or(self.profile).min(self.cfg.profiles.len() - 1);
-        self.page = self.page.min(self.prof().pages.len() - 1);
+        self.profile = self.cfg.profiles.iter().position(|p| p.name == shown).unwrap_or(self.profile).min(self.cfg.profiles.len().saturating_sub(1));
+        self.page = self.page.min(self.prof().pages.len().saturating_sub(1));
         self.push_settings();
         self.engine.send(EngineIn::Redraw);
         self.preview_dirty = true;
@@ -986,7 +986,7 @@ impl CtnextApp {
             }
             self.seen_gen = l.generation;
             self.page = l.page;
-            self.profile = l.profile.min(self.cfg.profiles.len() - 1);
+            self.profile = l.profile.min(self.cfg.profiles.len().saturating_sub(1));
             self.pressed = l.pressed.clone();
             self.profile_why = l.why.clone();
             // a control used on the console is the one to edit (Fn and keyboard mode aside)
@@ -994,7 +994,7 @@ impl CtnextApp {
                 && n != self.seen_used
             {
                 self.seen_used = n;
-                if !matches!(c, Control::Unknown(_)) && l.fn_held_by.is_none() && !l.keyboard_mode() {
+                if !matches!(c, Control::Unknown(_)) && l.fn_held_by.is_none() && l.mac_fn_by.is_none() && !l.keyboard_mode() {
                     self.selected = Some(c);
                 }
             }

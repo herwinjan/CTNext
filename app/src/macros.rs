@@ -67,6 +67,7 @@ pub fn is_console_step(a: &Action) -> bool {
             | Action::GotoPage { .. }
             | Action::GotoKnobPage { .. }
             | Action::GotoWheelPage { .. }
+            | Action::WheelHome
             | Action::MainProfile
             | Action::GotoProfile { .. }
             | Action::Back

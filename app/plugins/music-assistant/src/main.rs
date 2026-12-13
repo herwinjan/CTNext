@@ -88,6 +88,8 @@ struct Shared {
     /// with it (see COVER_RETRY).
     covers: Vec<(String, Option<String>, Instant, Duration)>,
     found: Vec<mdns::Found>,
+    /// What CTnext's "Pause and resume" paused: (the page's settings then, the player).
+    hushed: Vec<(Map<String, Value>, String)>,
 }
 
 /// A change made here: until when it counts, and the volume or mute it set.
@@ -517,7 +519,36 @@ fn playback_command(what: &str) -> &'static str {
     }
 }
 
+/// The job of a "Pause and resume" request (no action of the plug-in has this id).
+const HUSH: &str = "\u{0}hush";
+
+/// "Pause and resume": pauses the page's player when it plays and remembers it, or plays
+/// again the ones paused (with the server they were on).
+fn hush(sh: &Sh, job: &Job) -> Result<(), String> {
+    let language = lock(sh).language.clone();
+    if job.params.get("on").and_then(Value::as_bool) == Some(true) {
+        let (conn, server, token) = conn_of(sh, &Map::new(), &job.context)?;
+        // what plays right now, not what was read a while ago
+        let list = players(sh, &conn, &server, &token, Duration::ZERO)?;
+        let p = player_of(sh, &list, &Map::new(), &job.context)?;
+        if p.playing() {
+            command(&language, &server, &token, "players/cmd/pause", json!({ "player_id": p.id }))?;
+            lock(sh).hushed.push((job.context.clone(), p.id));
+        }
+        return Ok(());
+    }
+    let paused = std::mem::take(&mut lock(sh).hushed);
+    for (context, id) in paused {
+        let (_, server, token) = conn_of(sh, &Map::new(), &context)?;
+        command(&language, &server, &token, "players/cmd/play", json!({ "player_id": id }))?;
+    }
+    Ok(())
+}
+
 fn run(sh: &Sh, job: &Job, steps: i64) -> Result<(), String> {
+    if job.action == HUSH {
+        return hush(sh, job);
+    }
     let language = lock(sh).language.clone();
     let (conn, server, token) = conn_of(sh, &job.params, &job.context)?;
     let list = players(sh, &conn, &server, &token, FRESH)?;
@@ -695,6 +726,7 @@ fn main() {
         held: HashMap::new(),
         covers: Vec::new(),
         found: Vec::new(),
+        hushed: Vec::new(),
     }));
     let (poke_tx, poke_rx) = mpsc::channel();
     let (status_tx, status_rx) = mpsc::channel();
@@ -727,6 +759,13 @@ fn main() {
         "run" => {
             let language = lock(&sh).language.clone();
             start_action(&queue, msg, &language);
+        }
+        // CTnext's "Pause and resume" (in line with the actions, see `hush`)
+        "hush" => {
+            let mut params = Map::new();
+            params.insert("on".into(), json!(msg["on"].as_bool().unwrap_or(false)));
+            let job = Job { action: HUSH.into(), params, context: msg["context"].as_object().cloned().unwrap_or_default() };
+            let _ = queue.try_send(job);
         }
         "choices" => answer_choices(&sh, msg, &busy),
         "watch" => {
@@ -820,6 +859,7 @@ mod tests {
             held: HashMap::new(),
             covers: Vec::new(),
             found: Vec::new(),
+            hushed: Vec::new(),
         }));
         let not_a_list = answering("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"result\":{}}");
         assert!(players(&sh, "c1", &not_a_list, "t", Duration::ZERO).is_err());
@@ -838,6 +878,7 @@ mod tests {
             held: HashMap::new(),
             covers: Vec::new(),
             found: Vec::new(),
+            hushed: Vec::new(),
         }));
         let refused = answering("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(cover(&sh, &refused, "t", "/imageproxy?path=a"), None);
