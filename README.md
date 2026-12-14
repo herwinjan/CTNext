@@ -36,8 +36,10 @@ other products are used only to say what CTnext works with.
   knobs and the wheel, a clip's opacity, scale and position, effects and transitions on a
   key, and a shortcut set in which the commands without a key have one.
 - **DaVinci Resolve**: its colour controls on the knobs and the wheel; jog and shuttle.
-- **Premiere Pro** and **Capture One**: your original profile's commands press your own
-  shortcuts.
+- **Premiere Pro**: your original profile's commands press your own shortcuts, and its
+  dials turn a clip's position, scale, opacity, crop and Lumetri Color through CTnext's
+  panel in Premiere (a test version).
+- **Capture One**: your original profile's commands press your own shortcuts.
 - Your old layout: a profile exported from the Loupedeck software (`.lp5`) can be
   imported. See [Bringing your old profiles along](#bringing-your-old-profiles-along).
 - Shortcuts are pressed as your keyboard has them (German, French…).
@@ -237,6 +239,14 @@ tells you what it took over.
 - **Premiere Pro**: the original's Premiere commands come over by name and press the
   shortcuts of your own Premiere Pro: CTnext reads Premiere's shortcut file (`.kys`).
   With another set in Premiere, choose **File → Use a Premiere Pro Shortcut File…**.
+  The original's dials that change a setting of a clip (Motion, Opacity, Crop and Lumetri
+  Color) go through CTnext's own panel in Premiere: choose **File → Connect Premiere
+  Pro…**, click *Install* in Creative Cloud, then in Premiere **Window → UXP Plugins →
+  CTnext** and dock the panel. While it is open, those dials change the clips you select
+  (Lumetri Color must be on the clip; settings with keyframes are left alone for now).
+  Needs Premiere Pro 25.6 or newer. **A test version:** it was made without a Premiere to
+  try it on; the panel's *Report for CTnext* button writes what Premiere shows of the
+  selected clip into CTnext's log, which helps put it right.
 - **Capture One**: the original software worked with keys here too. It put a shortcut set
   of its own in Capture One (*LogiPlugin_Default*), in which Capture One's commands have
   a key, also "exposure up" and "exposure down". If that set is still on your Mac, CTnext

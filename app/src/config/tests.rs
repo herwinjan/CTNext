@@ -49,6 +49,41 @@ fn removing_a_wheel_page_fixes_links() {
     assert_eq!(p.wheel_defaults.get(&1), Some(&1));
 }
 
+/// Moving or duplicating a wheel page keeps every link on the page it meant: a button
+/// that goes to it, the page a key page starts with, the profile's default, and an
+/// area of another wheel page.
+#[test]
+fn moving_or_duplicating_a_wheel_page_keeps_links_on_the_same_pages() {
+    let named = |n: &str| WheelPage { name: n.into(), ..Default::default() };
+    let mut p = Profile::general();
+    p.wheel_pages = vec![named("a"), named("b"), named("c")];
+    p.wheel_pages[0].items = vec![KnobBinding { press: Action::GotoWheelPage { page: 2 }, ..Default::default() }];
+    p.wheel_defaults.insert(0, 2);
+    p.wheel_default = Some(1);
+    p.pages[0].keys[0].action = Action::GotoWheelPage { page: 2 };
+    let at = |p: &Profile, page: usize| p.wheel_pages[page].name.clone();
+    let links = |p: &Profile| {
+        let key = match &p.pages[0].keys[0].action {
+            Action::GotoWheelPage { page } => at(p, *page),
+            _ => String::new(),
+        };
+        let area = p.wheel_pages.iter().find(|w| w.name == "a").and_then(|w| match &w.items[0].press {
+            Action::GotoWheelPage { page } => Some(at(p, *page)),
+            _ => None,
+        });
+        (key, area, p.wheel_defaults.get(&0).map(|w| at(p, *w)), p.wheel_default.map(|w| at(p, w)))
+    };
+    let before = links(&p);
+    assert!(p.move_wheel_page(2, 0));
+    assert_eq!(p.wheel_pages.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+    assert_eq!(links(&p), before);
+    assert_eq!(p.duplicate_wheel_page(0), Some(1));
+    assert_eq!(p.wheel_pages.len(), 4);
+    assert_eq!(links(&p), before);
+    // nowhere to go: nothing moves
+    assert!(!p.move_wheel_page(0, 9) && !p.move_wheel_page(1, 1));
+}
+
 #[test]
 fn inserting_a_page_keeps_links_right() {
     let mut p = Profile::general();

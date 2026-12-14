@@ -191,6 +191,7 @@ pub(super) const KIND_GROUPS: &[(&str, &[usize])] = &[
     ("LIGHTROOM", &[15]),
     ("FINAL CUT PRO", &[33, 34]),
     ("DAVINCI RESOLVE", &[35]),
+    ("PREMIERE PRO", &[44]),
     ("PLUG-INS", &[32]),
     ("CONSOLE", &[9, 10, 11, 42, 17, 23, 43, 30, 28, 31, 27, 12, 26, 39]),
     ("OTHER", &[19, 20, 0]),
@@ -242,6 +243,7 @@ pub(super) fn kind_symbol(kind: usize) -> &'static str {
         40 => "🎧",
         41 => "🔔",
         42 => "👁",
+        44 => "🎬",
         _ => "•",
     }
 }

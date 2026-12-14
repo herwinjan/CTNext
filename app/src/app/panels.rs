@@ -84,6 +84,17 @@ pub(super) fn needs_attention(plugins: &[PluginState], used: &std::collections::
         .collect()
 }
 
+/// What the wheel list's buttons and menu do to a wheel page.
+#[derive(Clone, Copy, PartialEq)]
+enum WheelDo {
+    New,
+    Duplicate,
+    Rename,
+    Up,
+    Down,
+    Delete,
+}
+
 /// What a knob page's buttons and menu can ask for.
 #[derive(Clone, Copy, PartialEq)]
 enum KnobDo {
@@ -246,6 +257,200 @@ impl CtnextApp {
         self.page_list(ui, now, rename);
         self.page_plugin_settings(ui, now);
         self.knob_page_choice(ui, now);
+        self.wheel_list(ui, now);
+    }
+
+    /// The screens of the big wheel in their order (the order a swipe goes through
+    /// them): the plain wheel first, then the wheel pages. Click one to see and edit
+    /// it, drag it or use the arrows to move it; new, duplicate and delete below.
+    fn wheel_list(&mut self, ui: &mut egui::Ui, now: f64) {
+        ui.add_space(10.0);
+        section(ui, t!("WHEEL"));
+        let n = self.prof().wheel_pages.len();
+        let shown = self.engine.live.lk().wheel_page.filter(|i| *i < n);
+        let groups = self.prof().wheel_pages.iter().any(|w| !w.group.is_empty());
+        let mut pick: Option<Option<usize>> = None;
+        let mut asked: Option<(WheelDo, usize)> = None;
+        let mut rows: Vec<(usize, Rect)> = Vec::new();
+        let mut rename_end: Option<Option<(usize, String)>> = None;
+        egui::ScrollArea::vertical().id_salt("wheel-pages").max_height(220.0).show(ui, |ui| {
+            if sidebar_row(ui, shown.is_none(), None, None, t!("Plain wheel")).on_hover_text(t!("What the wheel does without a wheel page")).clicked() {
+                pick = Some(None);
+            }
+            for i in 0..n {
+                let w = &self.cfg.profiles[self.profile].wheel_pages[i];
+                let (name, group, ring) = (w.name.clone(), w.group.clone(), w.ring);
+                if groups && (i == 0 || self.cfg.profiles[self.profile].wheel_pages[i - 1].group != group) {
+                    let title = if group.is_empty() { t!("No workspace").to_string() } else { group };
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(title).small().strong().color(Color32::from_gray(140)));
+                }
+                if let Some((j, text)) = &mut self.wheel_renaming
+                    && *j == i
+                {
+                    match rename_field(ui, text, &mut self.rename_focus) {
+                        Some(true) => rename_end = Some(Some((i, text.clone()))),
+                        Some(false) => rename_end = Some(None),
+                        None => {}
+                    }
+                    continue;
+                }
+                let dot = (ring != [0, 0, 0]).then(|| c32(ring));
+                let r = sidebar_row(ui, shown == Some(i), None, dot, &name);
+                rows.push((i, r.rect));
+                if r.drag_started() {
+                    self.wheel_dragging = Some(i);
+                }
+                if r.double_clicked() {
+                    asked = Some((WheelDo::Rename, i));
+                } else if r.clicked() {
+                    pick = Some(Some(i));
+                }
+                r.context_menu(|ui| {
+                    let room = n < crate::config::MAX_PAGES;
+                    let full = t!("At most {p0} wheel pages", p0 = crate::config::MAX_PAGES);
+                    for (what, label, on) in [
+                        (WheelDo::Rename, t!("Rename"), true),
+                        (WheelDo::Duplicate, t!("Duplicate"), room),
+                        (WheelDo::New, t!("New wheel page after this one"), room),
+                        (WheelDo::Up, t!("Move up"), i > 0),
+                        (WheelDo::Down, t!("Move down"), i + 1 < n),
+                        (WheelDo::Delete, t!("Delete"), true),
+                    ] {
+                        if what == WheelDo::Delete {
+                            ui.separator();
+                        }
+                        let why = match what {
+                            WheelDo::Up => t!("Already the first wheel page"),
+                            WheelDo::Down => t!("Already the last wheel page"),
+                            _ => full.as_str(),
+                        };
+                        if ui.add_enabled(on, egui::Button::new(label)).on_disabled_hover_text(why).clicked() {
+                            asked = Some((what, i));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(from) = self.wheel_dragging
+            && let Some((from, to)) = drag_rows(ui, from, &rows)
+        {
+            self.wheel_dragging = None;
+            if self.prof_mut().move_wheel_page(from, to) {
+                self.wheel_moved(shown.map(|s| crate::config::moved_index(s, from, to)), now);
+            }
+        }
+        // let go somewhere else (outside the window, say): nothing moves
+        if self.wheel_dragging.is_some() && ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+            self.wheel_dragging = None;
+        }
+        // the buttons below act on the wheel page shown (not on the plain wheel)
+        let room = n < crate::config::MAX_PAGES;
+        let full = t!("At most {p0} wheel pages", p0 = crate::config::MAX_PAGES);
+        let plain = t!("The plain wheel stays first; choose a wheel page");
+        ui.horizontal(|ui| {
+            let button = |ui: &mut egui::Ui, on: bool, text: &str, size: f32, tip: &str, why: &str| {
+                ui.add_enabled(on, egui::Button::new(egui::RichText::new(text).size(size))).on_hover_text(tip).on_disabled_hover_text(why).clicked()
+            };
+            if button(ui, room, "+", 16.0, t!("New wheel page after the one shown"), &full) {
+                asked = Some((WheelDo::New, shown.unwrap_or(n)));
+            }
+            let on = shown.is_some();
+            if let Some(i) = shown.or(Some(0)) {
+                if button(ui, on && room, "⧉", 15.0, t!("Duplicate this wheel page"), if on { &full } else { plain }) {
+                    asked = Some((WheelDo::Duplicate, i));
+                }
+                if button(ui, on && i > 0, "↑", 15.0, t!("Move this wheel page up"), if on { t!("Already the first wheel page") } else { plain }) {
+                    asked = Some((WheelDo::Up, i));
+                }
+                if button(ui, on && i + 1 < n, "↓", 15.0, t!("Move this wheel page down"), if on { t!("Already the last wheel page") } else { plain }) {
+                    asked = Some((WheelDo::Down, i));
+                }
+                if button(ui, on, "−", 16.0, t!("Delete this wheel page (⌘Z undoes it)"), plain) {
+                    asked = Some((WheelDo::Delete, i));
+                }
+            }
+        });
+        ui.label(egui::RichText::new(t!("Swipe over the wheel's screen to go from one to the next, in this order.")).small().color(Color32::from_gray(120)));
+        match rename_end {
+            Some(Some((i, text))) => {
+                self.wheel_renaming = None;
+                let text = text.trim().to_string();
+                if !text.is_empty()
+                    && let Some(w) = self.prof_mut().wheel_pages.get_mut(i)
+                {
+                    w.name = text;
+                    self.changed(now);
+                }
+            }
+            Some(None) => self.wheel_renaming = None,
+            None => {}
+        }
+        if let Some(to) = pick {
+            self.show_wheel_screen(to);
+        }
+        if let Some((what, i)) = asked {
+            self.wheel_do(what, i, now);
+        }
+    }
+
+    /// Shows wheel screen `to` (None: the plain wheel) on the console and in the
+    /// Inspector.
+    fn show_wheel_screen(&mut self, to: Option<usize>) {
+        self.wheel_renaming = None;
+        self.selected = Some(Control::Wheel);
+        self.wheel_edit = to;
+        self.push_settings();
+        self.engine.live.lk().show_wheel_page(to);
+        self.engine.send(EngineIn::Redraw);
+        self.preview_dirty = true;
+    }
+
+    /// After wheel pages changed places: saved, and `shown` on the console.
+    fn wheel_moved(&mut self, shown: Option<usize>, now: f64) {
+        self.changed(now);
+        self.show_wheel_screen(shown);
+    }
+
+    /// Does to wheel page `i` what the list's buttons or menu asked (`New` with `i` past
+    /// the end: a new one at the end).
+    fn wheel_do(&mut self, what: WheelDo, i: usize, now: f64) {
+        let n = self.prof().wheel_pages.len();
+        match what {
+            WheelDo::New if n < crate::config::MAX_PAGES => {
+                let at = (i + 1).min(n);
+                let group = self.prof().wheel_pages.get(i).map(|w| w.group.clone()).unwrap_or_default();
+                let page = crate::config::WheelPage { name: t!("Wheel page {p0}", p0 = n + 1), group, ..Default::default() };
+                // (put in at the end, then moved: links follow the move)
+                self.prof_mut().wheel_pages.push(page);
+                self.prof_mut().move_wheel_page(n, at);
+                self.wheel_moved(Some(at), now);
+            }
+            WheelDo::Duplicate => {
+                if let Some(at) = self.prof_mut().duplicate_wheel_page(i) {
+                    self.wheel_moved(Some(at), now);
+                }
+            }
+            WheelDo::Up if i > 0 && i < n => {
+                self.prof_mut().move_wheel_page(i, i - 1);
+                self.wheel_moved(Some(i - 1), now);
+            }
+            WheelDo::Down if i + 1 < n => {
+                self.prof_mut().move_wheel_page(i, i + 1);
+                self.wheel_moved(Some(i + 1), now);
+            }
+            WheelDo::Delete if i < n => {
+                self.prof_mut().remove_wheel_page(i);
+                let home = self.prof().default_wheel(self.page);
+                self.wheel_moved(home, now);
+            }
+            WheelDo::Rename if i < n => {
+                self.wheel_renaming = Some((i, self.prof().wheel_pages[i].name.clone()));
+                self.rename_focus = true;
+            }
+            _ => {}
+        }
     }
 
     /// The profiles, with the buttons to add and remove one. Gives back a rename that
@@ -433,6 +638,23 @@ impl CtnextApp {
                         ui.add_enabled(false, egui::Button::new(t!("Use the active app")))
                             .on_disabled_hover_text(t!("Click in another app first: CTnext then knows which one was active"));
                     }
+                }
+                // Another profile for the same app: only the higher one in the list is ever
+                // chosen by itself, so say so (one click on "Use the active app" while
+                // coming from another app gives a profile that app without it being seen).
+                let mine = self.cfg.profiles[pi].app.clone();
+                let bundle_at = |p: &str| actions::bundle_id_of(p);
+                if let Some(other) =
+                    self.cfg.profiles.iter().enumerate().find(|(j, p)| *j != pi && actions::same_app(&mine, &p.app, &bundle_at)).map(|(_, p)| p.name.clone())
+                {
+                    ui.label(
+                        egui::RichText::new(t!(
+                            "Profile “{p0}” is also for this app. With that app in front, CTnext picks the one higher in the list.",
+                            p0 = other
+                        ))
+                        .small()
+                        .color(Color32::from_rgb(230, 170, 60)),
+                    );
                 }
                 // (its app is chosen: the profile just made needs no coming back to)
                 if previous_app != self.cfg.profiles[pi].app {
@@ -1162,6 +1384,29 @@ impl CtnextApp {
         );
         self.log(text.clone());
         MessageDialog::new().set_level(MessageLevel::Info).set_title(t!("Premiere Pro shortcuts")).set_description(text).show();
+    }
+
+    /// "Connect Premiere Pro…": CTnext's plug-in for Premiere goes to Creative Cloud to be
+    /// installed, and the amber Premiere dials of every profile that it can turn get
+    /// their action. Says what to do in Premiere then.
+    pub(super) fn premiere_link(&mut self, now: f64) {
+        use rfd::{MessageDialog, MessageLevel};
+        let title = t!("Connect Premiere Pro");
+        let linked: usize = self.cfg.profiles.iter_mut().map(crate::premiere_link::relink).sum();
+        if linked > 0 {
+            self.changed(now);
+        }
+        let installed = crate::premiere_link::install();
+        let text = match &installed {
+            Ok(_) => t!(
+                "Creative Cloud now asks whether to install CTnext's plug-in in Premiere Pro: click Install. Then, in Premiere Pro, choose Window → UXP Plugins → CTnext, and dock that panel where it can stay open: while it is open, CTnext's Premiere actions change the clips you select. {p0} dial(s) and key(s) of your profiles now use it.",
+                p0 = linked.to_string()
+            ),
+            Err(e) => t!("CTnext's plug-in for Premiere Pro could not be handed to Creative Cloud: {e}", e = e),
+        };
+        self.log(text.clone());
+        let level = if installed.is_ok() { MessageLevel::Info } else { MessageLevel::Warning };
+        MessageDialog::new().set_level(level).set_title(title).set_description(text).show();
     }
 
     pub(super) fn final_cut_set(&mut self, now: f64) {

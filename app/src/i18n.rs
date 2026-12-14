@@ -253,6 +253,8 @@ mod tests {
             all.push_str(&std::fs::read_to_string(p).unwrap_or_default());
         }
         all.push_str(&std::fs::read_to_string("lightroom/CTnext.lrplugin/Init.lua").unwrap_or_default());
+        // (and in CTnext's plug-in for Premiere Pro, whose messages the log translates)
+        all.push_str(&std::fs::read_to_string("premiere/CTnext/index.js").unwrap_or_default());
         let quoted = |k: &str| {
             let esc = k.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
             let lua = k.replace('\'', "\\'");

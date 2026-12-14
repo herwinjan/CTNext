@@ -34,8 +34,10 @@ fn a_longer_touch_at_the_ghost_spot_is_a_ghost_too() {
     l.remember_ghost(45, 195, now);
     // after ghosts there, the same touch (as seen on 22 Nov 12:39) is a ghost
     assert!(l.ghost_spot_near(46, 194, 46, 194, ms(126), now));
-    // but not a longer press, a moving finger, another spot, or long after
-    assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(400), now));
+    // and one of 445 ms (seen on 14 Dec, counted as a tap then); but not a press longer
+    // than a tap, a moving finger, another spot, or long after
+    assert!(l.ghost_spot_near(45, 195, 45, 195, ms(445), now));
+    assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(800), now));
     assert!(!l.ghost_spot_near(45, 195, 70, 170, ms(126), now));
     assert!(!l.ghost_spot_near(120, 200, 120, 200, ms(126), now));
     assert!(!l.ghost_spot_near(45, 195, 45, 195, ms(126), now + Duration::from_secs(61)));
@@ -929,11 +931,16 @@ fn a_swipe_over_the_wheels_screen_goes_to_the_next_wheel_page_of_the_workspace()
     use crate::config::{WheelPage, wheel_step};
     let page = |name: &str, group: &str| WheelPage { name: name.into(), group: group.into(), ..Default::default() };
     let pages = [page("jog", "Edit"), page("colour", "Color"), page("nav", "Edit"), page("own", "")];
+    let mut imported = crate::config::Profile::empty();
+    imported.wheel_pages = pages.to_vec();
+    imported.wheel_pages_added = true;
+    let step = |p: &crate::config::Profile, from: Option<usize>, delta: isize| wheel_step(p, from, delta);
     // next and previous inside the group, stopping at its ends
-    assert_eq!((wheel_step(&pages, 0, 1), wheel_step(&pages, 2, -1)), (Some(2), Some(0)));
-    assert_eq!((wheel_step(&pages, 2, 1), wheel_step(&pages, 0, -1), wheel_step(&pages, 1, 1)), (None, None, None));
-    // a page without a group, and one that is not there, go nowhere
-    assert_eq!((wheel_step(&pages, 3, 1), wheel_step(&pages, 9, 1), wheel_step(&[], 0, 1)), (None, None, None));
+    assert_eq!((step(&imported, Some(0), 1), step(&imported, Some(2), -1)), (Some(Some(2)), Some(Some(0))));
+    assert_eq!((step(&imported, Some(2), 1), step(&imported, Some(0), -1), step(&imported, Some(1), 1)), (None, None, None));
+    // in an imported profile, a page without a group, the plain wheel and a page that
+    // is not there go nowhere
+    assert_eq!((step(&imported, Some(3), 1), step(&imported, None, 1), step(&imported, Some(9), 1)), (None, None, None));
 
     // on the console: a finger from right to left over the wheel's screen
     let mut l = Live::new(Config::default().profiles, 8, false, false);
@@ -954,6 +961,304 @@ fn a_swipe_over_the_wheels_screen_goes_to_the_next_wheel_page_of_the_workspace()
         slide(&mut l, &mut fx, (200, 120), to);
         assert_eq!(l.wheel_page, Some(0), "{to:?}");
     }
+}
+
+/// In a profile made in CTnext itself, a swipe over the wheel's screen goes from the
+/// plain wheel through the wheel pages without a group, in their order, as a swipe
+/// goes through the key pages; it stops at both ends. Imported pages of a workspace
+/// stay among themselves.
+#[test]
+fn a_swipe_goes_from_the_plain_wheel_through_the_wheel_pages_made_in_ctnext() {
+    use crate::config::WheelPage;
+    let page = |name: &str, group: &str| WheelPage { name: name.into(), group: group.into(), ..Default::default() };
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = vec![page("clock", ""), page("jog", "Edit"), page("halves", "")];
+    l.show_wheel_page(None);
+    let mut fx = Fx::default();
+    let swipe = |l: &mut Live, fx: &mut Fx, left: bool| {
+        let (from, to) = if left { (200, 80) } else { (80, 200) };
+        handle_input(l, InputEvent::WheelTouch { x: from, y: 120, id: 0, ended: false }, fx);
+        age_touch(l);
+        handle_input(l, InputEvent::WheelTouch { x: to, y: 120, id: 0, ended: true }, fx);
+        l.wheel_page
+    };
+    // to the left: the next screen, past the page of a workspace
+    assert_eq!(swipe(&mut l, &mut fx, true), Some(0));
+    assert_eq!(swipe(&mut l, &mut fx, true), Some(2));
+    assert_eq!(swipe(&mut l, &mut fx, true), Some(2), "stops at the last");
+    // back to the right, to the plain wheel, and no further
+    assert_eq!(swipe(&mut l, &mut fx, false), Some(0));
+    assert_eq!(swipe(&mut l, &mut fx, false), None);
+    assert_eq!(swipe(&mut l, &mut fx, false), None, "stops at the plain wheel");
+}
+
+/// A swipe counts while the finger moves, once far enough: a second contact the console
+/// reports near its end does not undo it, and lifting adds no second step. The reports
+/// are those of the console on 14 Dec (`--probe`), a swipe to the left with a contact
+/// low left before the finger lifted.
+#[test]
+fn a_swipe_counts_while_the_finger_moves_and_a_late_second_contact_does_not_undo_it() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    for (x, y) in [(163, 117), (145, 121), (133, 121), (115, 119), (100, 119)] {
+        report(&mut l, x, y, false);
+    }
+    assert_eq!(l.wheel_page, Some(1), "on its way, before lifting");
+    report(&mut l, 90, 118, false);
+    report(&mut l, 53, 171, false);
+    report(&mut l, 90, 118, true);
+    report(&mut l, 53, 171, true);
+    assert_eq!(l.wheel_page, Some(1), "one step, kept");
+    // a short swipe as measured (70 points) counts too
+    for (x, y) in [(56, 110), (66, 110), (84, 112), (108, 113), (126, 114)] {
+        report(&mut l, x, y, false);
+    }
+    report(&mut l, 126, 114, true);
+    assert_eq!(l.wheel_page, Some(0));
+}
+
+/// What undid swipes on the console (14 Dec, `--probe`): a contact far from the finger
+/// just before it lifts made a quick "tap with two fingers", whose default goes back to
+/// the page's own wheel; and the console's made-up touch at its usual spot, coming and
+/// going while the finger moves, made a second finger. After a swipe a second contact
+/// is no tap, and a made-up touch at a known spot is left out.
+#[test]
+fn a_contact_at_the_end_of_a_swipe_or_a_made_up_touch_meanwhile_does_not_undo_it() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    // a swipe to the left, then a contact low left, both lifted at once
+    for (x, y) in [(184, 98), (154, 101), (130, 101), (111, 102), (98, 102), (90, 102)] {
+        report(&mut l, x, y, false);
+    }
+    report(&mut l, 47, 180, false);
+    report(&mut l, 90, 102, true);
+    report(&mut l, 47, 180, true);
+    assert_eq!(l.wheel_page, Some(1), "not back to the plain wheel");
+    // the console's made-up touch, seen once on its own...
+    handle_input(&mut l, InputEvent::WheelTouch { x: 45, y: 195, id: 0, ended: false }, &mut Fx::default());
+    handle_input(&mut l, InputEvent::WheelTouch { x: 45, y: 195, id: 0, ended: true }, &mut Fx::default());
+    // ...and again while a finger swipes to the left
+    for (x, y, ended) in [(177, 112, false), (45, 195, false), (45, 195, true), (160, 114, false), (140, 116, false), (110, 118, false), (110, 118, true)] {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(2));
+}
+
+/// The console's made-up touch that came first, still "down" when the real finger
+/// lands, does not make the swipe a touch of two fingers (which lost it, and lifted
+/// quickly went back to the page's wheel).
+#[test]
+fn a_made_up_touch_that_came_first_does_not_turn_a_swipe_into_two_fingers() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(1));
+    let mut fx = Fx::default();
+    // seen once on its own, so its spot is known
+    handle_input(&mut l, InputEvent::WheelTouch { x: 45, y: 195, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 45, y: 195, id: 0, ended: true }, &mut fx);
+    // again, and before its end the finger lands and swipes to the left
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    report(&mut l, 45, 195, false);
+    for (x, y, ended) in [(180, 110, false), (45, 195, true), (160, 111, false), (130, 112, false), (110, 112, false), (110, 112, true)] {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(2));
+}
+
+/// The finger that swiped to a list page and keeps moving (a little up or down, as
+/// swipes do) does not slide through the new page's list.
+#[test]
+fn the_rest_of_a_swipe_does_not_slide_through_the_new_pages_list() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    let list = WheelPage { layout: WheelLayout::List, items: vec![KnobBinding::default(); 5], ..Default::default() };
+    l.profiles[0].wheel_pages = vec![WheelPage::default(), list];
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    for (x, y) in [(180, 140), (150, 136), (115, 130), (100, 110), (90, 90), (85, 70)] {
+        report(&mut l, x, y, false);
+    }
+    report(&mut l, 85, 70, true);
+    assert_eq!((l.wheel_page, l.wheel_item), (Some(1), Some(0)));
+    // the next touch slides through it again
+    for y in [150u16, 120, 90] {
+        report(&mut l, 120, y, false);
+    }
+    report(&mut l, 120, 90, true);
+    assert_eq!(l.wheel_item, Some(2));
+}
+
+/// Made-up touches on the rim count as such also at a spot not seen before (the
+/// console's spot wanders: 45,195 to 51,191), and a finger that moved before a second
+/// contact came makes no tap with two fingers (which goes back to the page's wheel).
+/// Reports as the console sent them on 14 Dec (`--probe`).
+#[test]
+fn made_up_touches_at_a_new_spot_and_a_contact_after_moving_do_not_undo_a_swipe() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    // a swipe to the left with made-up touches near its start, none seen before
+    let swipe = [
+        (177, 112, false),
+        (50, 192, false),
+        (50, 192, true),
+        (51, 191, false),
+        (175, 113, false),
+        (51, 191, true),
+        (163, 117, false),
+        (145, 121, false),
+        (133, 121, false),
+        (115, 119, false),
+        (100, 119, false),
+        (90, 118, false),
+        (90, 118, true),
+    ];
+    for (x, y, ended) in swipe {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(1));
+    // a finger on its way, then a second contact, both lifted at once: not home
+    // (moved 31 points: more than a tap, less than a swipe; the contact below it)
+    for (x, y, ended) in [(54, 113, false), (72, 119, false), (85, 122, false), (95, 190, false), (85, 122, true), (95, 190, true)] {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(1), "not back to the plain wheel");
+}
+
+/// Seen on 14 Dec with "Advanced view": right after a swipe the swiping finger came
+/// back as a new touch, with a contact low left; lifted together that was a "tap with
+/// two fingers", back to the page's wheel. Just after a swipe there is no such tap,
+/// and no tap of one finger either (on a "tap: next page" page it would go on).
+#[test]
+fn just_after_a_swipe_no_tap_and_no_tap_with_two_fingers_undoes_it() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), tap_next: true, ..Default::default() }).collect();
+    l.show_wheel_page(Some(0));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    // the swipe, its finger lifting, and coming back with a second contact
+    for (x, y, ended) in
+        [(220, 128, false), (190, 129, false), (152, 129, false), (152, 129, true), (152, 129, false), (64, 179, false), (152, 129, true), (64, 179, true)]
+    {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(1), "not back to the plain wheel");
+    // a short still touch right after: no tap to the next page
+    report(&mut l, 150, 130, false);
+    report(&mut l, 150, 130, true);
+    assert_eq!(l.wheel_page, Some(1));
+}
+
+/// A quick flick (seen on 14 Dec: 147,143 to 96,137 in 43 ms, only two reports) is a
+/// swipe, not a tap where the finger landed.
+#[test]
+fn a_quick_short_flick_is_a_swipe_and_no_tap() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), tap_next: true, ..Default::default() }).collect();
+    l.show_wheel_page(Some(1));
+    let mut fx = Fx::default();
+    // the other way round, to the previous screen (a tap would go on to the next one)
+    handle_input(&mut l, InputEvent::WheelTouch { x: 96, y: 137, id: 0, ended: false }, &mut fx);
+    handle_input(&mut l, InputEvent::WheelTouch { x: 147, y: 143, id: 0, ended: true }, &mut fx);
+    assert_eq!(l.wheel_page, Some(0));
+}
+
+/// A fast swipe jumps further between two reports than a second finger lands from the
+/// first (seen on 14 Dec: 162,153 to 75,169); onward in the way the finger was going,
+/// it is still that finger. A second finger beside a still one stays a second finger.
+#[test]
+fn a_fast_swipe_that_jumps_far_is_one_finger_and_a_still_ones_neighbour_is_two() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(1));
+    let mut fx = Fx::default();
+    let mut report = |l: &mut Live, x: u16, y: u16, ended: bool| {
+        handle_input(l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+        age_touch(l);
+    };
+    // (the first steps stay below a swipe, the jump would make one)
+    for (x, y, ended) in [(195, 151, false), (170, 152, false), (162, 153, false)] {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(1));
+    report(&mut l, 75, 169, false);
+    report(&mut l, 75, 169, true);
+    assert_eq!(l.wheel_page, Some(2), "swiped");
+    // two fingers, as on the console on 13 Dec: no swipe
+    for (x, y, ended) in [(145, 126, false), (71, 98, false), (71, 98, true), (145, 126, true)] {
+        report(&mut l, x, y, ended);
+    }
+    assert_eq!(l.wheel_page, Some(2));
+}
+
+/// One finger drawing circles over the screen jumps far and lifts elsewhere: no tap
+/// with two fingers (seen on 14 Dec, which went back to the page's wheel). A finger that
+/// lifted away from where it landed made no tap.
+#[test]
+fn a_finger_that_lifts_away_from_where_it_landed_makes_no_tap_with_two_fingers() {
+    use crate::config::WheelPage;
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.profiles[0].wheel_pages = (0..3).map(|n| WheelPage { name: format!("W{n}"), ..Default::default() }).collect();
+    l.show_wheel_page(Some(1));
+    let mut fx = Fx::default();
+    for (x, y, ended) in [(146, 160, false), (72, 176, false), (100, 190, true), (146, 160, true)] {
+        handle_input(&mut l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+    }
+    assert_eq!(l.wheel_page, Some(1), "not back to the plain wheel");
+    // two fingers that stay still still tap (back to the page's wheel)
+    for (x, y, ended) in [(145, 126, false), (71, 98, false), (71, 98, true), (145, 126, true)] {
+        handle_input(&mut l, InputEvent::WheelTouch { x, y, id: 0, ended }, &mut fx);
+    }
+    assert_eq!(l.wheel_page, None);
+}
+
+/// The wheel's screen shows which screen of how many it is whenever a swipe can go on:
+/// also on the plain wheel, and without "tap: next page".
+#[test]
+fn the_wheel_shows_its_place_in_the_row_also_on_the_plain_wheel() {
+    let r = Renderer::new();
+    let mut l = Live::new(Config::default().profiles, 8, false, false);
+    l.show_wheel_page(None);
+    let alone = l.wheel_canvas(&r);
+    l.profiles[0].wheel_pages.push(crate::config::WheelPage::default());
+    let with_page = l.wheel_canvas(&r);
+    // the dots' row, low in the middle of the screen
+    let band = |c: &Canvas| c.crop(90, 184, 60, 12).rgba;
+    assert_ne!(band(&alone), band(&with_page));
 }
 
 /// Two fingers on the wheel screen: the console gives both the same number, so the

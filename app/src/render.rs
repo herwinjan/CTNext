@@ -1337,15 +1337,22 @@ impl Renderer {
 
     /// Time, date and the moon.
     pub fn wheel_info(&self, t: &crate::util::clock::Local, rotation: f32) -> Canvas {
+        let phase = crate::util::clock::moon_phase(t.unix);
+        let (next, date) = crate::util::clock::moon_next_text(t);
+        self.wheel_info_lines([&t.time(), &t.date_long(), &next, &date], phase, rotation)
+    }
+
+    /// The info screen from its four lines: time, date, the next full or new moon and
+    /// its date. All of it stays above the page dots (see `page_dots`, from 180 down) and
+    /// inside the ring's turning dot (see `draw_ring`, 92 to 104 from the middle).
+    fn wheel_info_lines(&self, [time, date, next, when]: [&str; 4], phase: f64, rotation: f32) -> Canvas {
         let mut c = Canvas::new(240, 240, [0, 0, 0]);
         self.draw_ring(&mut c, rotation);
-        self.text_in_box(&mut c, &t.time(), 40.0, 34.0, 160.0, 56.0, 48.0, [250, 250, 250]);
-        self.text_in_box(&mut c, &t.date_long(), 36.0, 90.0, 168.0, 26.0, 17.0, [190, 190, 200]);
-        let phase = crate::util::clock::moon_phase(t.unix);
-        c.moon(120.0, 140.0, 18.0, phase);
-        let (next, date) = crate::util::clock::moon_next_text(t);
-        self.text_in_box(&mut c, &next, 46.0, 161.0, 148.0, 20.0, 14.0, [190, 190, 200]);
-        self.text_in_box(&mut c, &date, 60.0, 180.0, 120.0, 18.0, 13.0, [140, 140, 150]);
+        self.text_in_box(&mut c, time, 40.0, 32.0, 160.0, 52.0, 48.0, [250, 250, 250]);
+        self.text_in_box(&mut c, date, 36.0, 84.0, 168.0, 24.0, 17.0, [190, 190, 200]);
+        c.moon(120.0, 125.0, 17.0, phase);
+        self.text_in_box(&mut c, next, 46.0, 145.0, 148.0, 18.0, 14.0, [190, 190, 200]);
+        self.text_in_box(&mut c, when, 60.0, 162.0, 120.0, 16.0, 13.0, [140, 140, 150]);
         c
     }
 
@@ -1784,5 +1791,32 @@ mod letters {
         let tiled = r.key_styled("Schwarz/Weiß", [60, 90, 200], false, "", false, &look);
         r.set_letters("");
         assert_ne!(plain.rgba, tiled.rgba);
+    }
+}
+
+#[cfg(test)]
+mod info_screen {
+    use super::*;
+
+    /// Nothing of the info screen lies under the page dots (from 180 down, or "3/12"
+    /// there) or where the ring's dot turns (92 to 104 from the middle), even with the
+    /// longest texts the languages give: either would cover it.
+    #[test]
+    fn the_info_screen_leaves_room_for_the_page_dots_and_the_rings_dot() {
+        let r = Renderer::new();
+        r.set_ring(Ring::None);
+        let lines = ["23:58", "woensdag 30 september", "Nieuwe maan over 29 dagen", "wo 30 sep"];
+        let c = r.wheel_info_lines(lines, 0.5, 0.0);
+        let (mut low, mut outside) = (0, 0);
+        for (i, p) in c.rgba.chunks(4).enumerate() {
+            if p[..3].iter().all(|v| *v <= 40) {
+                continue;
+            }
+            let (x, y) = ((i % c.w) as f32 + 0.5, (i / c.w) as f32 + 0.5);
+            low += usize::from(y > 180.0);
+            outside += usize::from(((x - 120.0).powi(2) + (y - 120.0).powi(2)).sqrt() > 91.0);
+        }
+        assert_eq!(low, 0, "pixels under the page dots");
+        assert_eq!(outside, 0, "pixels where the ring's dot turns");
     }
 }

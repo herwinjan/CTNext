@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "ctnext"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "base64",
  "block2 0.6.2",
@@ -870,6 +870,7 @@ dependencies = [
  "sysinfo",
  "tiny-skia 0.12.0",
  "tray-icon",
+ "tungstenite",
  "winit",
  "zip",
 ]

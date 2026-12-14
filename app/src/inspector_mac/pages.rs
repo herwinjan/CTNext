@@ -276,6 +276,10 @@ impl Inspector {
                 item.setEnabled(false);
             }
             rows.push(vec![label(mtm, t!("Wheel:")).v(), pick.v()]);
+            if !wi.swipe.is_empty() {
+                tall.push(rows.len());
+                rows.push(vec![empty(mtm), note(mtm, &wi.swipe, 300.0).v()]);
+            }
             if let Some(name) = &wi.default_page {
                 tall.push(rows.len());
                 rows.push(vec![empty(mtm), note(mtm, &t!("By default \"{p0}\" is on the wheel.", p0 = name), 300.0).v()]);
@@ -310,6 +314,13 @@ impl Inspector {
                     label(mtm, t!("Tapping:")).v(),
                     self.check(t!("Tap the wheel: go to the next wheel page"), wi.tap_next, Edit::WheelTapNext).v(),
                 ]);
+                tall.push(rows.len());
+                let why = if wi.swipe.is_empty() {
+                    t!("A tap then no longer picks anything on this page.")
+                } else {
+                    t!("A tap then no longer picks anything on this page. Swiping does not need it.")
+                };
+                rows.push(vec![empty(mtm), note(mtm, why, 300.0).v()]);
                 let tgt: &AnyObject = &self.target;
                 let places = [
                     t!("Always: default for this profile").to_string(),
@@ -702,7 +713,9 @@ impl Inspector {
                 // from this window CTnext is: Try brings the app there first; while it does
                 // not run, Try can do nothing (rule 13a)
                 let app = crate::actions::front_needed(a);
-                let not_running = app.is_some_and(|app| !info.running.contains(&app));
+                // (Premiere Pro's: only through its plug-in, so only while that is connected)
+                let not_running =
+                    app.is_some_and(|app| !info.running.contains(&app)) || matches!(a, Action::Premiere { .. }) && crate::premiere_link::connected().is_none();
                 let try_it = self.button(t!("▶ Try"), Edit::Test(which));
                 try_it.setEnabled(!not_running);
                 let mut buttons = vec![try_it.v()];
@@ -710,7 +723,8 @@ impl Inspector {
                     buttons.push(self.step_button(t!("+ Then do something else"), StepOp::Then).v());
                 }
                 rows.push(vec![empty(mtm), hstack(mtm, &buttons)]);
-                if not_running {
+                // (for Premiere Pro the link's state is said above)
+                if not_running && app.is_some() {
                     rows.push(vec![empty(mtm), note(mtm, t!("Try needs that app to be running: open it first."), w).v()]);
                 } else if app.is_some() {
                     rows.push(vec![empty(mtm), note(mtm, t!("Try brings that app to the front first."), w).v()]);
@@ -825,6 +839,9 @@ impl Inspector {
             Action::Unavailable { .. } => Some(t!("This original command is not available in CTnext yet.")),
             Action::FinalCutApply { .. } => Some(t!(
                 "Applies an effect or a transition of Final Cut Pro to what is selected there, while Final Cut Pro is in front. Type its name as Final Cut's browser shows it. CTnext looks it up in the browser and double-clicks it, so the pointer jumps there and back."
+            )),
+            Action::Premiere { .. } => Some(t!(
+                "Turns this setting of the clips selected in Premiere Pro's timeline, through CTnext's panel in Premiere (File → Connect Premiere Pro… installs it). Lumetri settings need Lumetri Color on the clip. A setting with keyframes is left alone for now. Step 0 puts the setting back."
             )),
             Action::Resolve { .. } => Some(t!(
                 "Turns this colour control on DaVinci Resolve's Color page, while Resolve is in front and shows its colour wheels (Primaries). CTnext drags over the control's number as you would with the mouse: the pointer goes there while you turn and comes back afterwards. Step 0 puts the control back."
@@ -1037,6 +1054,18 @@ impl Inspector {
                 let chosen = values.iter().position(|v| v == control);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Resolve, values), w));
                 add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
+            }
+            Action::Premiere { control, step } => {
+                let values: Vec<String> = crate::premiere_link::CONTROLS.iter().map(|(v, _)| v.to_string()).collect();
+                let labels: Vec<String> = crate::premiere_link::CONTROLS.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
+                let chosen = values.iter().position(|v| v == control);
+                add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Premiere, values), w));
+                add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
+                // (without the plug-in in Premiere the action can do nothing: say what is missing)
+                if crate::premiere_link::connected().is_none() {
+                    tall.push(rows.len());
+                    rows.push(vec![empty(mtm), note(mtm, &crate::premiere_link::status(), w).v()]);
+                }
             }
             Action::Lightroom { parameter, direction } => {
                 // the sliders and commands, and exporting with one of your presets

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # All checks: Rust (unit tests and clippy), dependency licences, known security problems in the
-# dependencies and the Lightroom bridge (Lua).
+# dependencies, the Lightroom bridge (Lua) and the Premiere Pro link (JavaScript).
 #   ./test.sh
 set -euo pipefail
 cd "${0:A:h}"
@@ -19,6 +19,8 @@ python3 -I check_licenses.py
 cargo audit --version >/dev/null 2>&1 || { echo "cargo-audit is missing: cargo install cargo-audit --locked"; exit 1; }
 cargo audit
 cd ..
+# the Premiere Pro link's logic (JavaScript, run with node)
+if command -v node >/dev/null; then node app/premiere/test_logic.js; else echo "node is missing: the Premiere link's tests did not run"; exit 1; fi
 for lua in lua luajit; do
   command -v $lua >/dev/null || continue
   for t in app/lightroom/test_*.lua; do $lua "$t"; done

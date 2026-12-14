@@ -136,6 +136,10 @@ pub struct CtnextApp {
     renaming: Option<(bool, usize, String, String)>,
     /// The new name of the knob page shown, while it is being changed.
     knob_renaming: Option<String>,
+    /// A wheel page being renamed in the sidebar: (which, the new text).
+    wheel_renaming: Option<(usize, String)>,
+    /// A wheel page row being dragged to another place (where it was).
+    wheel_dragging: Option<usize>,
     /// A workspace being renamed in the page list: (its name, the new text, the page
     /// whose heading was double-clicked: a workspace can have more than one heading).
     group_renaming: Option<(String, String, usize)>,
@@ -337,16 +341,7 @@ impl CtnextApp {
         let (dev_tx, dev_rx) = mpsc::channel();
         let live = Arc::new(Mutex::new(Live::new(cfg.profiles.clone(), cfg.brightness, cfg.combined_screen, cfg.follow_front_app)));
         let wake_ctx = ctx.clone();
-        let model = cfg.model_choice.unwrap_or(cfg.last_model);
-        live.lk().model = model;
-        // (a Live has one screen, whatever the setting for the CT's firmware says)
-        live.lk().combined = cfg.combined_screen || !model.has_lower_half();
-        live.lk().vibrate = cfg.vibrate;
-        live.lk().show_hints = cfg.show_hints;
-        live.lk().letter_tiles = cfg.letter_tiles;
-        live.lk().wheel_ring = cfg.wheel_ring;
-        live.lk().lamp_brightness = cfg.lamp_brightness;
-        live.lk().ignored_apps = if cfg.ignore_helpers { cfg.helper_apps.clone() } else { Vec::new() };
+        settings_into(&mut live.lk(), &cfg);
         let engine = Engine::start(live, dev_tx.clone(), move || wake_ctx.request_repaint());
         slow(t!("engine"), t);
         let t = std::time::Instant::now();
@@ -379,6 +374,16 @@ impl CtnextApp {
             keep_plugins(&cfg.profiles);
         }
         if screenshot.is_none() {
+            // Premiere Pro's plug-in connects to CTnext: listened for while a profile has
+            // a Premiere action (and from "Connect Premiere Pro…" or a first such action on)
+            let premiere = cfg.profiles.iter().any(|p| {
+                let (mut p, mut found) = (p.clone(), false);
+                p.for_each_action_mut(&mut |a| found |= matches!(a, Action::Premiere { .. }));
+                found
+            });
+            if premiere {
+                crate::premiere_link::start();
+            }
             // Follow Lightroom's tool (crop mode of the wheel) off the window's thread.
             let etx = engine.tx.clone();
             let live = engine.live.clone();
@@ -399,6 +404,10 @@ impl CtnextApp {
                     if let Some(e) = crate::lightroom::new_error()
                         && etx.send(EngineIn::LightroomError(e)).is_err()
                     {
+                        break;
+                    }
+                    // what CTnext's plug-in in Premiere Pro said
+                    if crate::premiere_link::take_notes().into_iter().any(|n| etx.send(EngineIn::Premiere(n)).is_err()) {
                         break;
                     }
                     // the slider the wheel changes: Lightroom says where it stands
@@ -543,6 +552,8 @@ impl CtnextApp {
             inspector: Default::default(),
             renaming: None,
             knob_renaming: None,
+            wheel_renaming: None,
+            wheel_dragging: None,
             group_renaming: None,
             rename_focus: false,
             dragging: None,
@@ -674,6 +685,7 @@ impl CtnextApp {
                 Cmd::AddBasics => self.add_basics(now),
                 Cmd::FinalCutSet => self.final_cut_set(now),
                 Cmd::PremiereKeys => self.premiere_keys(now),
+                Cmd::PremiereLink => self.premiere_link(now),
                 Cmd::Backups => self.backups = Some(crate::config::backup::list()),
                 Cmd::Rescan => {
                     self.catalog = Catalog::load();
@@ -875,17 +887,7 @@ impl CtnextApp {
         }
         l.take_profiles(self.cfg.profiles.clone(), self.profile, self.page);
         keep_plugins(&self.cfg.profiles);
-        l.model = self.cfg.model_choice.unwrap_or(self.cfg.last_model);
-        // (a Live has one screen, whatever the setting for the CT's firmware says)
-        l.combined = self.cfg.combined_screen || !l.model.has_lower_half();
-        l.follow = self.cfg.follow_front_app;
-        l.trace = self.cfg.advanced;
-        l.vibrate = self.cfg.vibrate;
-        l.show_hints = self.cfg.show_hints;
-        l.letter_tiles = self.cfg.letter_tiles;
-        l.wheel_ring = self.cfg.wheel_ring;
-        l.lamp_brightness = self.cfg.lamp_brightness;
-        l.ignored_apps = if self.cfg.ignore_helpers { self.cfg.helper_apps.clone() } else { Vec::new() };
+        settings_into(&mut l, &self.cfg);
         l.generation += 1;
     }
 
@@ -1907,6 +1909,23 @@ fn main_window_minimised() -> bool {
 
 fn restore_main_alpha() {
     set_main_alpha(1.0);
+}
+
+/// The settings the console's engine works with, at the start and after every change
+/// (one list: "Advanced view" was once left out at the start, so its traces only
+/// came after the setting was changed again).
+fn settings_into(l: &mut Live, cfg: &Config) {
+    l.model = cfg.model_choice.unwrap_or(cfg.last_model);
+    // (a Live has one screen, whatever the setting for the CT's firmware says)
+    l.combined = cfg.combined_screen || !l.model.has_lower_half();
+    l.follow = cfg.follow_front_app;
+    l.trace = cfg.advanced;
+    l.vibrate = cfg.vibrate;
+    l.show_hints = cfg.show_hints;
+    l.letter_tiles = cfg.letter_tiles;
+    l.wheel_ring = cfg.wheel_ring;
+    l.lamp_brightness = cfg.lamp_brightness;
+    l.ignored_apps = if cfg.ignore_helpers { cfg.helper_apps.clone() } else { Vec::new() };
 }
 
 #[cfg(test)]

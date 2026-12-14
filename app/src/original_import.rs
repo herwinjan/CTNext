@@ -639,6 +639,7 @@ impl Source<'_> {
                 steps.into_iter().collect::<Option<Vec<_>>>().map(|steps| Action::Sequence { steps })
             }
             _ => crate::finalcut::from_original(raw, direction)
+                .or_else(|| crate::premiere_link::from_original(raw, direction))
                 .or_else(|| (self.app_keys)(raw, direction.map(i32::signum)).map(|keys| Action::Shortcut { keys })),
         }
     }

@@ -2,6 +2,25 @@
 
 What changed per version, in short.
 
+## 0.51 — December 2026
+
+- Premiere Pro's dials: the dials of an original Premiere profile that change a clip
+  (position, scale, opacity, crop and about twenty Lumetri sliders, each reset by a press)
+  work through CTnext's own panel in Premiere: File → "Connect Premiere Pro…". A test
+  version: made without a Premiere to try it on.
+- Swiping over the wheel's screen: also with your own wheel pages, from the plain wheel
+  through each wheel page in turn; the dots show where you are. A swipe counts as soon as
+  the finger has gone far enough, a short flick too, and the touches the console sometimes
+  makes up by itself near the rim no longer spoil a swipe or tap something.
+- A WHEEL list in the main window, like the pages: the wheel's screens in swipe order, to
+  show, move (drag, ↑ ↓), duplicate, add, rename and delete them.
+- A two-finger tap counts only when both fingers stay still: circling over the wheel's
+  screen no longer jumps back to the page's wheel.
+- Profile settings warn when another profile is for the same app: only the higher one in
+  the list is chosen by itself.
+- The date of the next full or new moon on the wheel's info screen is no longer covered
+  by the page dot.
+
 ## 0.50 — December 2026
 
 - The Fn button can work for the Mac and the console (as before), for the console only

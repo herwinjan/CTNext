@@ -36,6 +36,7 @@ pub enum Cmd {
     ImportOriginal,
     FinalCutSet,
     PremiereKeys,
+    PremiereLink,
     AddBasics,
     Plugins,
     Inspector,
@@ -44,7 +45,7 @@ pub enum Cmd {
     SelectAll,
 }
 
-const ALL: [Cmd; 28] = [
+const ALL: [Cmd; 29] = [
     Cmd::About,
     Cmd::Settings,
     Cmd::Quit,
@@ -67,6 +68,7 @@ const ALL: [Cmd; 28] = [
     Cmd::ImportOriginal,
     Cmd::FinalCutSet,
     Cmd::PremiereKeys,
+    Cmd::PremiereLink,
     Cmd::AddBasics,
     Cmd::Plugins,
     Cmd::Inspector,
@@ -212,6 +214,7 @@ pub fn install(wake: impl Fn() + 'static) {
             sep(),
             item(t!("Shortcut Set for Final Cut Pro…"), Some(Cmd::FinalCutSet), ""),
             item(t!("Use a Premiere Pro Shortcut File…"), Some(Cmd::PremiereKeys), ""),
+            item(t!("Connect Premiere Pro…"), Some(Cmd::PremiereLink), ""),
             sep(),
             item(t!("Backups…"), Some(Cmd::Backups), ""),
             item(t!("Reload Apps and Raycast"), Some(Cmd::Rescan), ""),

@@ -761,6 +761,10 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             one_of(control, crate::resolve::CONTROLS, "DaVinci Resolve colour control")?;
             step(*s, crate::resolve::MAX_STEP, "step")?;
         }
+        Action::Premiere { control, step: s } => {
+            one_of(control, crate::premiere_link::CONTROLS, "Premiere Pro control")?;
+            step(*s, crate::premiere_link::MAX_STEP, "step")?;
+        }
         Action::Info { what } => one_of(what, crate::config::INFO, "thing an info key shows")?,
         Action::HoldKey { key } => one_of(key, crate::actions::HOLD_KEYS, "key to hold")?,
         Action::Click { button, with } => {
@@ -1159,6 +1163,13 @@ An action is a JSON object with a "type". Page numbers count from 1.
 
 {"type":"FinalCutApply","what":"effect","name":"Gaussian"}   applies an effect ("effect") or a transition ("transition")
     to what is selected in Final Cut Pro, by its name in Final Cut's browser (in Final Cut's language)
+
+{"type":"Premiere","control":"motionScale","step":1}   turns an effect setting of the clips selected in Premiere Pro
+    (needs CTnext's panel open in Premiere; step 0 puts it back): motionPositionX, motionPositionY, motionScale,
+    opacityOpacity, cropLeft, cropTop, cropRight, cropBottom, cropEdgeFeather, and Lumetri Color's
+    Lumetri.Basic.Exposure/Contrast/Highlights/Shadows/Whites/Blacks/Temperature/Tint/Saturation,
+    Lumetri.Creative.FadedFilm/Sharpen/Intensity/Vibrance/Saturation/TintBalance,
+    Lumetri.HSLSecondary.Key.Denoise/Key.Blur/Temperature/Tint/Contrast/Sharpen
 
 ## Several steps (a macro)
 {"type":"Sequence","steps":[{"type":"Shortcut","keys":"cmd+a"},{"type":"Wait","ms":200},{"type":"Shortcut","keys":"cmd+c"}]}

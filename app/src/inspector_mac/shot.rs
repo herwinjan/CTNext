@@ -219,6 +219,7 @@ pub fn inspector_shot(prefix: &str) {
             key_page: "Theatre".into(),
             others: 0,
             default_page: None,
+            swipe: "Scherm 3 van 3: veeg zijwaarts over het wielscherm voor het volgende of vorige.".into(),
         };
         let mut names = BTreeMap::new();
         names.insert(10, (0, "Linksboven:".to_string(), "Solar".to_string()));

@@ -179,6 +179,32 @@ pub(super) fn handle_taken(l: &mut Live, taken: crate::device::Taken, fx: &mut F
     }
 }
 
+/// What CTnext's plug-in in Premiere Pro said: in the log, and what it could not do
+/// also on the wheel, as Lightroom's messages are.
+pub(super) fn premiere_note(l: &mut Live, note: crate::premiere_link::Note, fx: &mut Fx) {
+    use crate::premiere_link::Note;
+    match note {
+        Note::Hello { version, premiere } => {
+            l.logs.push(t!("Premiere Pro link connected (Premiere {premiere}, plug-in {version})", premiere = premiere, version = version.to_string()));
+            if version < crate::premiere_link::LINK_VERSION {
+                l.logs.push(crate::premiere_link::status());
+            }
+        }
+        Note::Error(text) => {
+            // (the plug-in speaks English: said in the chosen language where known)
+            let text = crate::i18n::tr_message(&text);
+            l.logs.push(format!("Premiere Pro: {text}"));
+            l.wheel_note = ("Premiere Pro".into(), text);
+            l.wheel_icon = Default::default();
+            fx.wheel = true;
+        }
+        Note::Report(lines) => {
+            l.logs.push(t!("Premiere Pro report ({p0} lines):", p0 = lines.len().to_string()));
+            l.logs.extend(lines.into_iter().map(|line| format!("  {line}")));
+        }
+    }
+}
+
 /// Whether an action may go now, for the profile it was asked for in: Lightroom
 /// control only in a Lightroom profile and only while Lightroom is in front. Some(is
 /// that a Lightroom profile) when it may go, None when not.
@@ -380,6 +406,7 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                         }
                         front_changed(&mut l, front, &mut fx);
                     }
+                    EngineIn::Premiere(note) => premiere_note(&mut l, note, &mut fx),
                     EngineIn::LightroomError(text) => {
                         l.logs.push(format!("Lightroom: {text}"));
                         l.wheel_note = ("Lightroom".into(), text);

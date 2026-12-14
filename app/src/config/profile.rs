@@ -92,13 +92,38 @@ pub fn page_step(pages: &[Page], current: usize, delta: isize, around: bool) -> 
     step_in_group(&pages.iter().map(|p| p.group.as_str()).collect::<Vec<_>>(), current, delta, around)
 }
 
-/// The wheel page a swipe over the wheel's screen goes to: the next or previous one of
-/// the group of `current`, stopping at its ends. None for a page without a group, or
-/// when there is no other.
-pub fn wheel_step(pages: &[WheelPage], current: usize, delta: isize) -> Option<usize> {
-    pages.get(current).filter(|p| !p.group.is_empty())?;
-    let to = step_in_group(&pages.iter().map(|p| p.group.as_str()).collect::<Vec<_>>(), current, delta, false);
-    (to != current).then_some(to)
+/// The wheel's screens a swipe over the wheel's screen goes through from `current`
+/// (None: the plain wheel), in order:
+/// - a page of a group (an original profile's workspace): the pages of that group;
+/// - in a profile whose wheel pages were made in CTnext itself: the plain wheel and then
+///   every page without a group, as swiping goes through the key pages;
+/// - otherwise none. The pages an import brought without a group (see
+///   `Profile::wheel_pages_added`; Lightroom has some fifty) are reached through the
+///   original's own buttons and selector pages: a row of all of them would be a maze.
+pub fn wheel_row(profile: &Profile, current: Option<usize>) -> Vec<Option<usize>> {
+    let pages = &profile.wheel_pages;
+    let group = match current {
+        Some(i) => match pages.get(i) {
+            Some(p) => p.group.as_str(),
+            None => return Vec::new(),
+        },
+        None => "",
+    };
+    if group.is_empty() && profile.wheel_pages_added {
+        return Vec::new();
+    }
+    let plain = group.is_empty().then_some(None);
+    plain.into_iter().chain(pages.iter().enumerate().filter(|(_, p)| p.group == group).map(|(i, _)| Some(i))).collect()
+}
+
+/// The screen a swipe over the wheel's screen goes to from `current` (None: the plain
+/// wheel): the next or previous one of its `wheel_row`, stopping at its ends. None when
+/// there is no other.
+pub fn wheel_step(profile: &Profile, current: Option<usize>, delta: isize) -> Option<Option<usize>> {
+    let row = wheel_row(profile, current);
+    let at = row.iter().position(|s| *s == current)? as isize;
+    let to = (at + delta).clamp(0, row.len() as isize - 1);
+    if to == at { None } else { row.get(to as usize).copied() }
 }
 
 /// `page_step` for anything that has groups: `groups` is the group of each, in order.
@@ -287,6 +312,44 @@ impl Profile {
                 }
             }
         });
+    }
+
+    /// Links to wheel pages (buttons and wheel areas that go to one, the page each key
+    /// page starts with, the profile's default) follow `map` from old place to new.
+    fn remap_wheel_pages(&mut self, map: &dyn Fn(usize) -> usize) {
+        self.wheel_defaults = std::mem::take(&mut self.wheel_defaults).into_iter().map(|(p, w)| (p, map(w))).collect();
+        self.wheel_default = self.wheel_default.map(map);
+        self.for_each_action_mut(&mut |a| {
+            if let Action::GotoWheelPage { page } = a {
+                *page = map(*page);
+            }
+        });
+    }
+
+    /// Moves a wheel page to another place (the order a swipe goes through them); links
+    /// to wheel pages keep pointing at the same pages.
+    pub fn move_wheel_page(&mut self, from: usize, to: usize) -> bool {
+        let n = self.wheel_pages.len();
+        if from >= n || to >= n || from == to {
+            return false;
+        }
+        let page = self.wheel_pages.remove(from);
+        self.wheel_pages.insert(to, page);
+        self.remap_wheel_pages(&|i| moved_index(i, from, to));
+        true
+    }
+
+    /// A copy of wheel page `index`, right after it; gives back where it is. None at
+    /// the most wheel pages there can be.
+    pub fn duplicate_wheel_page(&mut self, index: usize) -> Option<usize> {
+        if self.wheel_pages.len() >= MAX_PAGES {
+            return None;
+        }
+        let mut copy = self.wheel_pages.get(index)?.clone();
+        copy.name = t!("{p0} (copy)", p0 = copy.name);
+        self.remap_wheel_pages(&|i| if i > index { i + 1 } else { i });
+        self.wheel_pages.insert(index + 1, copy);
+        Some(index + 1)
     }
 
     /// Puts a page in at `index`; links to the pages after it move along.

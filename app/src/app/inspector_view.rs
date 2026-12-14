@@ -419,6 +419,16 @@ impl CtnextApp {
                     key_page: page.name.clone(),
                     others: edit.map(|i| p.wheel_defaults.iter().filter(|(pg, w)| **w == i && **pg != self.page).count()).unwrap_or(0),
                     default_page: if edit.is_none() { p.wheel_default.filter(|d| *d < p.wheel_pages.len()).map(name_of) } else { None },
+                    swipe: {
+                        let row = crate::config::wheel_row(p, edit);
+                        match row.iter().position(|s| *s == edit) {
+                            Some(at) if row.len() > 1 => {
+                                t!("Screen {n} of {count}: swipe sideways over the wheel's screen for the next or previous one.", n = at + 1, count = row.len())
+                            }
+                            Some(_) => t!("Make a new wheel page and swipe sideways over the wheel's screen to go to it.").to_string(),
+                            None => String::new(),
+                        }
+                    },
                 };
                 let (name, act) = match edit {
                     Some(i) => (p.wheel_pages[i].name.clone(), self.wheel_page_info(&p.wheel_pages[i])),

@@ -189,6 +189,14 @@ pub enum Action {
         #[serde(default)]
         step: i32,
     },
+    /// One of Premiere Pro's effect settings of the selected clips (see
+    /// `premiere_link::CONTROLS`), through CTnext's plug-in in Premiere: `step` notches
+    /// up or down; 0 puts it back.
+    Premiere {
+        control: String,
+        #[serde(default)]
+        step: i32,
+    },
     /// A mouse click where the pointer is: `button` "left", "right" or "double" (a
     /// double click with the left button), with `with` held ("", "alt", "cmd", "shift",
     /// "ctrl").
@@ -487,7 +495,7 @@ impl Action {
                     *name = name.chars().take(crate::finalcut::MAX_NAME).collect();
                 }
             }
-            Action::FinalCut { control, step } | Action::Resolve { control, step } => {
+            Action::FinalCut { control, step } | Action::Resolve { control, step } | Action::Premiere { control, step } => {
                 *step = (*step).clamp(-crate::finalcut::MAX_STEP, crate::finalcut::MAX_STEP);
                 if control.len() > 40 {
                     control.clear();
@@ -528,7 +536,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 44] = [
+    pub const KINDS: [&'static str; 45] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -573,6 +581,7 @@ impl Action {
         "Play a sound",
         "Show a page while held",
         "Back to the page's wheel",
+        "Premiere Pro",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -621,6 +630,7 @@ impl Action {
             Action::PlaySound { .. } => 41,
             Action::HoldPage { .. } => 42,
             Action::WheelHome => 43,
+            Action::Premiere { .. } => 44,
         }
     }
 
@@ -669,6 +679,7 @@ impl Action {
             41 => Action::PlaySound { path: String::new() },
             42 => Action::HoldPage { page: 0 },
             43 => Action::WheelHome,
+            44 => Action::Premiere { control: "motionScale".into(), step: 1 },
             _ => Action::None,
         }
     }
@@ -748,6 +759,10 @@ impl Action {
                 let name =
                     crate::resolve::CONTROLS.iter().find(|(c, _)| c == control).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| control.clone());
                 if *step == 0 { t!("Resolve: {name} back", name = name) } else { t!("Resolve: {name} {step}", name = name, step = format!("{step:+}")) }
+            }
+            Action::Premiere { control, step } => {
+                let name = crate::premiere_link::label(control);
+                if *step == 0 { t!("Premiere: {name} back", name = name) } else { t!("Premiere: {name} {step}", name = name, step = format!("{step:+}")) }
             }
             Action::Media { command } => {
                 MEDIA.iter().find(|(c, _)| c == command).map(|(_, n)| crate::i18n::tr(n).to_string()).unwrap_or_else(|| command.clone())

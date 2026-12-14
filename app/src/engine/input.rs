@@ -18,8 +18,9 @@ fn on_rim(x: u16, y: u16) -> bool {
 }
 
 /// A still touch this short on a spot where ghosts came in the last minute is a ghost
-/// too (seen: 126 ms at the console's usual ghost spot).
-pub(super) const GHOST_SPOT_HELD: Duration = Duration::from_millis(300);
+/// too (seen: 126 ms at the console's usual ghost spot; on 14 Dec three of 331 to 445 ms
+/// there, which counted as taps). As long as a tap can be: such a touch is never one.
+pub(super) const GHOST_SPOT_HELD: Duration = WHEEL_TAP;
 pub(super) const GHOST_SPOT_MEMORY: Duration = Duration::from_secs(60);
 
 /// A report this far from the last one (the larger of across and down) while a finger is
@@ -40,14 +41,57 @@ enum Fingers {
     Two,
     /// Two fingers lifted after a short touch: a tap with two fingers.
     TwoTapped,
+    /// A touch the console made up while a finger is down: left out.
+    Ghost,
 }
 
 /// Two fingers down and up within this is a tap with two fingers.
 pub(super) const TWO_FINGER_TAP: Duration = Duration::from_millis(800);
 
+/// Just after a swipe went to another screen, the wheel screen takes no tap and no tap
+/// with two fingers. Seen on 14 Dec (with "Advanced view"): right after a swipe, the
+/// finger still on its way was reported as a new touch, and a contact low left with it
+/// made a "tap with two fingers", which went back to the page's wheel: the swipe seemed
+/// to go the wrong way. A tap meant for the new screen comes later than this.
+pub(super) const AFTER_SWIPE: Duration = Duration::from_millis(700);
+
+/// A finger went further than this (across or down) from where it was: it moved, and is
+/// no part of a tap.
+const TAP_STILL: u16 = 20;
+
+fn moved(from: (u16, u16), to: (u16, u16)) -> bool {
+    from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)) > TAP_STILL
+}
+
 fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> Fingers {
-    let last = live.wheel_last.replace((x, y));
     let near = |a: (u16, u16)| a.0.abs_diff(x).max(a.1.abs_diff(y)) <= WHEEL_JUMP;
+    // (a touch whose end never came, older than 2 s, makes way: see wheel_touched)
+    let down = live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) <= Duration::from_secs(2));
+    // A report on the rim far from the finger that is down is one the console made up
+    // (seen on 14 Dec: 45,195 to 51,191, coming and going during swipes, dozens in a few
+    // seconds; the owner's swipes start 60 to 70 points from the middle, the rim is 98).
+    // Left out, it is no second finger that undoes the swipe.
+    if down && on_rim(x, y) && live.wheel_last.is_some_and(|l| !near(l)) {
+        if live.trace {
+            live.logs.push(t!("Wheel screen: touch at {x},{y} left out (made up by the console while a finger is down)", x = x, y = y));
+        }
+        return Fingers::Ghost;
+    }
+    // The other way round: the made-up touch came first and is still "down" (where it
+    // landed, on the rim) when a real finger lands far from it. The finger is the touch;
+    // the made-up one's end is left out by the check above. (Taken for two fingers, the
+    // swipe was lost, and lifted quickly it was a tap with two fingers: back to the
+    // page's wheel.)
+    let ghost_first = live.wheel_touch.is_some_and(|(sx, sy, _, _)| on_rim(sx, sy) && live.wheel_last == Some((sx, sy)));
+    if down && !ended && ghost_first && live.wheel_two.is_none() && live.wheel_last.is_some_and(|l| !near(l)) {
+        if live.trace {
+            live.logs.push(t!("Wheel screen: a finger at {x},{y} takes the place of a touch made up by the console", x = x, y = y));
+        }
+        live.wheel_touch = None;
+        live.wheel_last = Some((x, y));
+        return Fingers::One;
+    }
+    let last = live.wheel_last.replace((x, y));
     // (one whose second end never came: forgotten after a while)
     if live.wheel_two.is_some_and(|t| now.duration_since(t.at) > Duration::from_secs(5)) {
         live.wheel_two = None;
@@ -56,11 +100,17 @@ fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> 
         // which finger this is: the nearer one
         let dist = |a: (u16, u16)| u32::from(a.0.abs_diff(x)) + u32::from(a.1.abs_diff(y));
         let i = usize::from(!two.lifted && dist(two.fingers[1]) < dist(two.fingers[0]));
+        // A finger that moved, also where it lifted: no tap with two fingers (one finger
+        // drawing circles over the screen jumps far and looked like two that tapped).
+        // After a lift, the finger still down is the first.
+        if moved(two.landed[i], (x, y)) {
+            two.tap = false;
+        }
         if two.lifted {
             if ended {
                 live.wheel_two = None;
                 live.wheel_last = None;
-                return if now.duration_since(two.at) < TWO_FINGER_TAP { Fingers::TwoTapped } else { Fingers::Two };
+                return if two.tap && now.duration_since(two.at) < TWO_FINGER_TAP { Fingers::TwoTapped } else { Fingers::Two };
             }
             if !near(two.fingers[0]) {
                 // a finger elsewhere: the other one's end was not reported; a new touch
@@ -70,6 +120,7 @@ fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> 
             two.fingers[0] = (x, y);
         } else if ended {
             two.fingers = [two.fingers[1 - i], two.fingers[1 - i]];
+            two.landed = [two.landed[1 - i], two.landed[1 - i]];
             two.lifted = true;
         } else {
             two.fingers[i] = (x, y);
@@ -77,17 +128,31 @@ fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> 
         live.wheel_two = Some(two);
         return Fingers::Two;
     }
-    // (a touch whose end never came, older than 2 s, makes way: see wheel_touched)
-    let down = live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) <= Duration::from_secs(2));
+    // A far jump onward in the way a moving finger was already going sideways is that
+    // finger, swiping fast (seen on 14 Dec with "Advanced view": 87 points between two
+    // reports, then lost as a second finger). A second finger comes anywhere, mostly
+    // beside a still first one.
+    let onward = last.zip(live.wheel_touch).is_some_and(|(first, (sx, sy, _, _))| {
+        let (went, jump) = (i32::from(first.0) - i32::from(sx), i32::from(x) - i32::from(first.0));
+        moved((sx, sy), first) && went.abs() > i32::from(TAP_STILL) && went.signum() == jump.signum() && jump.unsigned_abs() >= u32::from(first.1.abs_diff(y))
+    });
     if !ended
         && down
+        && !onward
         && let Some(first) = last.filter(|l| !near(*l))
     {
-        live.wheel_two = Some(crate::engine::TwoFingers { at: now, fingers: [first, (x, y)], lifted: false });
+        // a tap with two fingers keeps both still: not when the first had moved already
+        let still = live.wheel_touch.is_none_or(|(sx, sy, _, _)| !moved((sx, sy), first));
+        live.wheel_two =
+            Some(crate::engine::TwoFingers { at: now, fingers: [first, (x, y)], landed: [first, (x, y)], lifted: false, tap: still && !live.slid });
+        if live.trace {
+            live.logs.push(t!("Wheel screen: second finger at {x},{y} (the first at {fx},{fy})", x = x, y = y, fx = first.0, fy = first.1));
+        }
         live.wheel_touch = None;
         live.wheel_slide = None;
         live.list_slide = None;
         live.slid = false;
+        live.swiped = false;
         return Fingers::Two;
     }
     if ended {
@@ -502,7 +567,18 @@ fn list_slide(live: &mut Live, y: u16, ended: bool, fx: &mut Fx) -> bool {
 }
 
 /// How far a finger goes sideways over the wheel's screen (240 pixels wide) for a swipe.
-const WHEEL_SWIPE: i32 = 70;
+/// Measured on 14 Dec (`--probe`, the owner swiping as usual): a swipe goes 70 to 94
+/// points from the first report to the last; a quick flick only 51 (43 ms, two
+/// reports, seen with "Advanced view"). A tap stays within `TAP_STILL`.
+const WHEEL_SWIPE: i32 = 40;
+
+/// Which way a finger that went from (sx, sy) to (x, y) swiped, if it did: far
+/// sideways, further than twice as far up or down. To the left is the next page, as
+/// on the keys.
+fn sideways(sx: u16, sy: u16, x: u16, y: u16) -> Option<isize> {
+    let (dx, dy) = (i32::from(x) - i32::from(sx), i32::from(y) - i32::from(sy));
+    (dx.abs() >= WHEEL_SWIPE && dx.abs() > 2 * dy.abs()).then_some(if dx < 0 { 1 } else { -1 })
+}
 
 /// The furthest a finger gets between two reports of the wheel's screen, in pixels.
 const SLIDE_JUMP: i32 = 60;
@@ -510,8 +586,17 @@ const SLIDE_JUMP: i32 = 60;
 pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant, fx: &mut Fx) {
     match second_finger(live, x, y, ended, now) {
         Fingers::One => {}
-        Fingers::Two => return,
+        Fingers::Two | Fingers::Ghost => return,
         Fingers::TwoTapped => {
+            if live.swipe_at.is_some_and(|at| now.duration_since(at) < AFTER_SWIPE) {
+                if live.trace {
+                    live.logs.push(t!("Wheel screen: tap with two fingers right after a swipe, left out").to_string());
+                }
+                return;
+            }
+            if live.trace {
+                live.logs.push(t!("Wheel screen: tap with two fingers").to_string());
+            }
             // what the wheel page does with a tap of two fingers (by default: back to
             // the page's own wheel)
             if let Some(a) = live.cur_wheel_page().map(|w| w.two_fingers.clone()).filter(|a| *a != Action::None) {
@@ -522,6 +607,22 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
             return;
         }
     }
+    // The rest of a touch that swiped to another screen does nothing there: the finger
+    // still moving would slide through the new page's list or push its colour wheel.
+    // (A touch whose end never came, older than 2 s, makes way, as below.)
+    if live.swiped && live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) <= Duration::from_secs(2)) {
+        if ended {
+            if live.trace {
+                live.logs.push(t!("Wheel screen: finger lifted at {x},{y} after its swipe", x = x, y = y));
+            }
+            live.wheel_touch = None;
+            live.wheel_last = None;
+            live.swiped = false;
+            live.slid = false;
+        }
+        return;
+    }
+    live.swiped = false;
     // a slide over a colour wheel is no tap (as a turn of the wheel is none)
     if colour_slide(live, x, y, ended, fx)
         && let Some(touch) = live.wheel_touch.as_mut()
@@ -541,13 +642,10 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
     let mut swiped = None;
     let tap = if ended {
         let touch = live.wheel_touch.take();
-        // (a swipe: the finger went far sideways, further than up or down, without the
-        // wheel being turned; to the left is the next page, as on the keys)
+        // (a swipe the moving finger did not make yet: its only far report was its last,
+        // without the wheel being turned)
         if let Some((sx, sy, _, false)) = touch {
-            let (dx, dy) = (i32::from(x) - i32::from(sx), i32::from(y) - i32::from(sy));
-            if dx.abs() >= WHEEL_SWIPE && dx.abs() > 2 * dy.abs() {
-                swiped = Some(if dx < 0 { 1 } else { -1 });
-            }
+            swiped = sideways(sx, sy, x, y);
         }
         // with "Advanced view": every touch of the wheel screen in the log, to find touches nobody made
         // The console's wheel screen now and then reports a "touch" of about 10 ms
@@ -597,38 +695,74 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
             }
         }
         live.slid = false;
-        touch.filter(|(_, _, at, turned)| swiped.is_none() && !turned && !ghost && now.duration_since(*at) < WHEEL_TAP).map(|(x, y, _, _)| (x, y))
+        // (a touch that began just after a swipe is the swiping finger reported anew,
+        // not a tap on the new screen: see AFTER_SWIPE)
+        let after_swipe = touch.is_some_and(|(_, _, at, _)| live.swipe_at.is_some_and(|s| at.saturating_duration_since(s) < AFTER_SWIPE));
+        if after_swipe && live.trace {
+            live.logs.push(t!("Wheel screen: touch right after a swipe, no tap").to_string());
+        }
+        touch
+            .filter(|(sx, sy, at, turned)| {
+                swiped.is_none() && !turned && !ghost && !after_swipe && !moved((*sx, *sy), (x, y)) && now.duration_since(*at) < WHEEL_TAP
+            })
+            .map(|(x, y, _, _)| (x, y))
     } else {
         // a touch whose end never came (older than 2 s) makes way for this one
         if live.wheel_touch.is_some_and(|(_, _, at, _)| now.duration_since(at) > Duration::from_secs(2)) {
             live.wheel_touch = None;
         }
-        live.wheel_touch.get_or_insert((x, y, now, false));
+        let touch = live.wheel_touch.get_or_insert((x, y, now, false));
+        // A swipe counts as soon as the finger went far enough, not when it lifts: it
+        // answers at once, and a second contact the console reports near the end (seen on
+        // 14 Dec: low left, while the finger was still down) can no longer undo it. The
+        // touch is then used up: no tap and no second swipe when it lifts.
+        if let (sx, sy, _, false) = *touch
+            && let Some(way) = sideways(sx, sy, x, y)
+        {
+            touch.3 = true;
+            live.slid = true;
+            swiped = Some(way);
+        }
         None
     };
-    // A swipe sideways over the wheel's screen goes to the next or previous wheel page
-    // of the workspace (see `WheelPage::group`). Not on a colour wheel, where a slide
-    // pushes the colour, and not while cropping.
+    // A swipe sideways over the wheel's screen goes to the next or previous screen of
+    // its row (see `config::wheel_row`). Not on a colour wheel, where a slide pushes the
+    // colour, and not while cropping.
     // A page opened from another wheel page (by tapping its area) and in no group:
     // a swipe either way goes back to that page.
-    let back = live.wheel_back.filter(|_| {
-        live.wheel_page.is_some_and(|p| {
-            crate::config::wheel_step(&live.prof().wheel_pages, p, 1).is_none() && crate::config::wheel_step(&live.prof().wheel_pages, p, -1).is_none()
-        })
-    });
-    if let Some(to) =
-        swiped.filter(|_| live.crop.is_none()).and_then(|delta| back.or_else(|| crate::config::wheel_step(&live.prof().wheel_pages, live.wheel_page?, delta)))
+    let back = live.wheel_back.filter(|_| live.cur_wheel_page().is_some_and(|p| p.group.is_empty())).map(Some);
+    let to = swiped.filter(|_| live.crop.is_none()).and_then(|delta| back.or_else(|| crate::config::wheel_step(live.prof(), live.wheel_page, delta)));
+    if live.trace
+        && let Some(delta) = swiped
     {
-        live.show_wheel_page(Some(to));
+        let way = if delta > 0 { t!("left") } else { t!("right") };
+        let line = match to {
+            Some(Some(i)) => t!("Wheel screen: swipe {way}, to wheel page {p0}", way = way, p0 = i + 1),
+            Some(None) => t!("Wheel screen: swipe {way}, to the plain wheel", way = way),
+            None => t!("Wheel screen: swipe {way}, no screen further that way", way = way),
+        };
+        live.logs.push(line);
+    }
+    if let Some(to) = to {
+        live.show_wheel_page(to);
+        // (the finger still down: the rest of its touch does nothing, see above)
+        live.swiped = !ended && live.wheel_touch.is_some();
+        live.swipe_at = Some(now);
         fx.wheel = true;
         fx.buzz = true;
         return;
     }
     // a page set to "tap: next page" goes on to the next wheel page
+    // (through the wheel pages of the row a swipe goes through, round at its end; not to
+    // the plain wheel, where a tap could not go on; outside a row, round all the pages)
     let next = tap.and(live.wheel_page).filter(|_| live.crop.is_none() && live.cur_wheel_page().is_some_and(|w| w.tap_next));
     if let Some(i) = next {
-        let n = live.prof().wheel_pages.len();
-        live.show_wheel_page(Some((i + 1) % n));
+        let pages: Vec<usize> = crate::config::wheel_row(live.prof(), Some(i)).into_iter().flatten().collect();
+        let to = match pages.iter().position(|p| *p == i).filter(|_| pages.len() > 1) {
+            Some(at) => pages.get((at + 1) % pages.len()).copied(),
+            None => Some((i + 1) % live.prof().wheel_pages.len()),
+        };
+        live.show_wheel_page(to);
         fx.wheel = true;
         fx.buzz = true;
     } else if let Some((x, y)) = tap

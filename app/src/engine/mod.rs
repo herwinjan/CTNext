@@ -108,6 +108,12 @@ pub struct Live {
     /// The finger on the wheel screen slid through a list or over a colour wheel (so
     /// that touch was no tap, and not because the wheel turned).
     pub slid: bool,
+    /// The finger on the wheel screen swiped to another screen: the rest of that touch
+    /// does nothing (no slide through the new page's list or colour wheel).
+    pub swiped: bool,
+    /// When a swipe last went to another screen: just after it, the wheel screen takes
+    /// no tap and no tap with two fingers (see `input::AFTER_SWIPE`).
+    pub swipe_at: Option<Instant>,
     /// Where the console last reported a finger on the wheel screen.
     pub wheel_last: Option<(u16, u16)>,
     /// Two fingers on the wheel screen (the console gives them the same number: the
@@ -583,6 +589,8 @@ impl Live {
             wheel_back: None,
             lr_slider: None,
             slid: false,
+            swiped: false,
+            swipe_at: None,
             wheel_last: None,
             wheel_two: None,
             wheel_slide: None,
@@ -1444,11 +1452,7 @@ impl Live {
                 })
                 .collect();
             let mut c = wheel_page_canvas(r, wp, self.wheel_item, self.ring_turn(), &values);
-            if wp.tap_next
-                && let Some(i) = self.wheel_page
-            {
-                r.page_dots(&mut c, i, self.prof().wheel_pages.len());
-            }
+            self.wheel_dots(r, &mut c, wp.tap_next);
             return c;
         }
         let w = &self.prof().wheel;
@@ -1468,7 +1472,20 @@ impl Live {
             let hint = knob_hint(&KnobBinding { press: Action::None, ..w.clone() }).replace('\n', "   ");
             r.lines_in_box(&mut c, &hint, 40.0, 162.0, 160.0, 24.0, 16.0, [175, 175, 185]);
         }
+        self.wheel_dots(r, &mut c, false);
         c
+    }
+
+    /// Which of how many screens the wheel shows: of the row a swipe goes through (see
+    /// `config::wheel_row`), or, on a page set to "tap: next page" outside such a row,
+    /// of all the wheel pages that tapping goes round.
+    fn wheel_dots(&self, r: &Renderer, c: &mut Canvas, tap_next: bool) {
+        let row = crate::config::wheel_row(self.prof(), self.wheel_page);
+        if let Some(i) = row.iter().position(|s| *s == self.wheel_page).filter(|_| row.len() > 1) {
+            r.page_dots(c, i, row.len());
+        } else if tap_next && let Some(i) = self.wheel_page {
+            r.page_dots(c, i, self.prof().wheel_pages.len());
+        }
     }
 
     fn knob_binding(&self, c: Control) -> KnobBinding {
@@ -1491,6 +1508,8 @@ pub enum EngineIn {
     Lightroom(crate::lightroom::LrState),
     /// Lightroom couldn't do a command (its message).
     LightroomError(String),
+    /// What CTnext's plug-in in Premiere Pro said.
+    Premiere(crate::premiere_link::Note),
     /// A console step of a running macro; the sender hears whether it was done.
     /// It is only done while the macro is still on: not stopped since `stop`, the
     /// profile still `profile` (when tied to it), and before `deadline`.
@@ -1630,7 +1649,12 @@ pub fn graph_capable(a: &Action) -> bool {
 pub struct TwoFingers {
     pub at: Instant,
     pub fingers: [(u16, u16); 2],
+    /// Where each finger was when the second came (see `tap`).
+    pub landed: [(u16, u16); 2],
     pub lifted: bool,
+    /// Lifting both can be a tap with two fingers: not when the first finger had
+    /// already slid or swiped (a contact near the end of a swipe is no tap).
+    pub tap: bool,
 }
 
 /// What the console shows now (a fingerprint of each picture, the lamps, the brightness).

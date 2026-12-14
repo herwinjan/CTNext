@@ -30,6 +30,7 @@ mod pasteboard_mac;
 mod plugins;
 mod plugins_mac;
 mod premiere;
+mod premiere_link;
 mod profile_reader;
 mod protocol;
 mod render;

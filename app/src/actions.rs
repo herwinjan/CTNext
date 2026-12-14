@@ -66,6 +66,7 @@ pub fn run(action: &Action) -> Result<(), String> {
         Action::System { function } => system(function),
         Action::FinalCut { control, step } => crate::finalcut_mac::adjust(control, *step),
         Action::Resolve { control, step } => crate::finalcut_mac::resolve_adjust(control, *step),
+        Action::Premiere { control, step } => crate::premiere_link::run(control, *step),
         Action::FinalCutApply { what, name } => crate::finalcut_mac::apply_named(what == "transition", name),
         // the console's Fn only: nothing for the Mac
         Action::MacFn { to: crate::config::FnTo::Console, .. } => Ok(()),
@@ -1501,6 +1502,29 @@ pub fn app_matches(wanted: &str, front: &FrontApp) -> bool {
         || (!front.path.is_empty() && crate::catalog::app_display(w).eq_ignore_ascii_case(&crate::catalog::app_display(&front.path)))
 }
 
+/// The app a profile's "for app" setting stands for, as macOS would report it in front;
+/// `bundle_at` gives the fixed macOS name of the app at a path. None for "all apps".
+fn app_as_front(app: &str, bundle_at: &dyn Fn(&str) -> Option<String>) -> Option<FrontApp> {
+    let a = app.trim();
+    if a.is_empty() {
+        return None;
+    }
+    if let Some(id) = bundle_of(a) {
+        return Some(FrontApp { name: crate::catalog::app_display(a), path: String::new(), bundle: id.to_string() });
+    }
+    if a.starts_with('/') {
+        return Some(FrontApp { name: crate::catalog::app_display(a), path: a.to_string(), bundle: bundle_at(a).unwrap_or_default() });
+    }
+    Some(FrontApp { name: a.to_string(), path: String::new(), bundle: String::new() })
+}
+
+/// Do two profiles' "for app" settings mean the same app (written in different ways:
+/// by its fixed macOS name, its path or its name)? Then only the first of them in the
+/// list is ever chosen by itself.
+pub fn same_app(a: &str, b: &str, bundle_at: &dyn Fn(&str) -> Option<String>) -> bool {
+    app_as_front(a, bundle_at).is_some_and(|f| app_matches(b, &f)) || app_as_front(b, bundle_at).is_some_and(|f| app_matches(a, &f))
+}
+
 const LOGIN_LABEL: &str = "app.ctnext.agent";
 
 fn login_plist() -> Option<std::path::PathBuf> {
@@ -1889,6 +1913,27 @@ mod tests {
         assert!(!app_matches("bundle:com.apple.Safari|Safari", &app("")));
         assert_eq!(crate::catalog::app_display("bundle:com.dxo.PhotoLab|DxO PhotoLab"), "DxO PhotoLab");
         assert!(crate::lightroom::is_classic("bundle:com.adobe.LightroomClassic|Lightroom Classic"));
+    }
+
+    #[test]
+    fn two_profiles_are_for_the_same_app_however_it_is_written() {
+        let bundle_at = |p: &str| match p {
+            "/Applications/Google Chrome.app" => Some("com.google.Chrome".to_string()),
+            "/Applications/Adobe Premiere Pro 2025/Adobe Premiere Pro 2025.app" => Some("com.adobe.PremierePro.25".to_string()),
+            _ => None,
+        };
+        let chrome = "/Applications/Google Chrome.app";
+        let premiere = crate::original_import::PREMIERE;
+        // an imported profile and one set with "Use the active app"
+        assert!(same_app("bundle:com.google.Chrome|Google Chrome", chrome, &bundle_at));
+        assert!(same_app(chrome, "bundle:com.google.Chrome|Google Chrome", &bundle_at));
+        assert!(same_app(premiere, "/Applications/Adobe Premiere Pro 2025/Adobe Premiere Pro 2025.app", &bundle_at));
+        assert!(same_app("Google Chrome", chrome, &bundle_at));
+        assert!(!same_app(premiere, chrome, &bundle_at));
+        assert!(!same_app("bundle:com.google.Chrome|Google Chrome", "bundle:com.apple.Safari|Safari", &bundle_at));
+        // "all apps" is no app
+        assert!(!same_app("", "", &bundle_at));
+        assert!(!same_app("", chrome, &bundle_at));
     }
 
     #[test]

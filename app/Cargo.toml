@@ -1,6 +1,6 @@
 [package]
 name = "ctnext"
-version = "0.50.0"
+version = "0.51.0"
 edition = "2024"
 license = "MIT"
 
@@ -47,6 +47,8 @@ skrifa = "0.44.0"
 tiny-skia = "0.12.0"
 tray-icon = "0.26.1"
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
+# the link with CTnext's plug-in inside Premiere Pro (a WebSocket on 127.0.0.1; the OBS plug-in uses the same)
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25.0", features = ["highsierra"] }
