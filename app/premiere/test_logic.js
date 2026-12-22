@@ -97,6 +97,30 @@ test("turns that wait add up per control, and a press is never lost or made by t
   assert.equal(w.take().step, L.MAX_STEP);
 });
 
+test("a control is tried on video clips and on items of unknown kind, never on sound clips", () => {
+  const picked = L.pickClips([
+    { video: true, audio: false, effects: true },
+    { video: false, audio: true, effects: true },
+    { video: false, audio: false, effects: true },
+    { video: false, audio: false, effects: false },
+    null,
+  ]);
+  assert.deepEqual(picked, [
+    { index: 0, sure: true },
+    { index: 2, sure: false },
+  ]);
+  assert.deepEqual(L.pickClips(undefined), []);
+});
+
+test("a setting's value is read from either shape Premiere may give it", () => {
+  assert.equal(L.valueOf({ value: { value: 42 } }), 42);
+  assert.equal(L.valueOf({ value: 42 }), 42);
+  assert.deepEqual(L.valueOf({ value: { value: [0.5, 0.25] } }), [0.5, 0.25]);
+  assert.deepEqual(L.valueOf({ value: { x: 0.5, y: 0.25 } }), { x: 0.5, y: 0.25 });
+  assert.equal(L.valueOf({ value: { value: 0 } }), 0);
+  for (const none of [null, undefined, {}, { value: null }]) assert.equal(L.valueOf(none), undefined);
+});
+
 test("only Premiere's passing error is tried again", () => {
   assert.ok(L.isPassing(new Error("The script object is no longer valid")));
   assert.ok(!L.isPassing(new Error("Illegal Parameter type")));

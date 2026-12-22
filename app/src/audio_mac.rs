@@ -107,12 +107,46 @@ const PROCESSES: u32 = code(b"prs#");
 const PROCESS_PID: u32 = code(b"ppid");
 const PROCESS_BUNDLE: u32 = code(b"pbid");
 const PROCESS_PLAYING: u32 = code(b"piro");
+const PROCESS_LISTENING: u32 = code(b"piri");
 /// More programs using sound than a Mac runs: a bigger answer is not believed.
 const MAX_PROCESSES: usize = 1024;
 
 /// The programs sending sound to an output now, by bundle id (CTnext itself left out). A
 /// paused player may stay in it for up to a minute (seen: Chrome after pausing YouTube).
 pub fn sounding_apps() -> Vec<String> {
+    // (not known counts as playing: pausing one program too many does no harm)
+    apps_where(|id| number(id, PROCESS_PLAYING) != Some(0))
+}
+
+/// The programs taking sound from a microphone now, by bundle id (CTnext itself left
+/// out): what makes macOS show its orange dot. A call program keeps the microphone
+/// open while muted in the call. Only a sure yes counts: a program wrongly taken to be
+/// in a call would hold on to the console's profile.
+pub fn listening_apps() -> Vec<String> {
+    let mut apps: Vec<String> = listening_processes().into_iter().map(|(_, b)| b).filter(|b| !b.is_empty()).collect();
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
+/// `listening_apps`, as (process id, bundle id; empty when it has none).
+pub fn listening_processes() -> Vec<(u32, String)> {
+    processes_where(|id| number(id, PROCESS_LISTENING).is_some_and(|v| v != 0))
+        .into_iter()
+        .filter_map(|id| Some((number(id, PROCESS_PID)?, text(id, PROCESS_BUNDLE).unwrap_or_default())))
+        .collect()
+}
+
+/// The bundle ids of the programs Core Audio knows (macOS 14 and later; none before).
+fn apps_where(keep: impl Fn(AudioObjectID) -> bool) -> Vec<String> {
+    let mut apps: Vec<String> = processes_where(keep).into_iter().filter_map(|id| text(id, PROCESS_BUNDLE)).filter(|b| !b.is_empty()).collect();
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
+/// Core Audio's objects for the programs that `keep` keeps (CTnext itself left out).
+fn processes_where(keep: impl Fn(AudioObjectID) -> bool) -> Vec<AudioObjectID> {
     let address = Address { selector: PROCESSES, scope: GLOBAL, element: MAIN };
     let mut size = 0u32;
     // SAFETY: a valid address struct and an out-parameter for the size.
@@ -127,17 +161,8 @@ pub fn sounding_apps() -> Vec<String> {
         return Vec::new();
     }
     ids.truncate(size as usize / std::mem::size_of::<AudioObjectID>());
-    let me = std::process::id() as i32;
-    let mut apps: Vec<String> = ids
-        .into_iter()
-        .filter(|&id| number(id, PROCESS_PLAYING) != Some(0))
-        .filter(|&id| number(id, PROCESS_PID) != Some(me as u32))
-        .filter_map(|id| text(id, PROCESS_BUNDLE))
-        .filter(|b| !b.is_empty())
-        .collect();
-    apps.sort();
-    apps.dedup();
-    apps
+    let me = std::process::id();
+    ids.into_iter().filter(|&id| keep(id)).filter(|&id| number(id, PROCESS_PID) != Some(me)).collect()
 }
 
 /// A 32-bit property of a Core Audio object.

@@ -198,6 +198,12 @@ pub(super) fn premiere_note(l: &mut Live, note: crate::premiere_link::Note, fx: 
             l.wheel_icon = Default::default();
             fx.wheel = true;
         }
+        Note::Done { control, value } => {
+            if crate::premiere_link::worth_logging(&mut l.premiere_logged, &control, Instant::now()) {
+                l.logs.push(format!("Premiere Pro: {} = {value}", crate::premiere_link::label(&control)));
+            }
+        }
+        Note::Closed => l.logs.push(t!("Premiere Pro link closed").into()),
         Note::Report(lines) => {
             l.logs.push(t!("Premiere Pro report ({p0} lines):", p0 = lines.len().to_string()));
             l.logs.extend(lines.into_iter().map(|line| format!("  {line}")));
@@ -405,6 +411,12 @@ pub(super) fn run(live: Arc<Mutex<Live>>, rx: Receiver<EngineIn>, me: Sender<Eng
                             handle_taken(&mut l, d.take_input_before(seen, crate::device::INPUT_CAP), &mut fx);
                         }
                         front_changed(&mut l, front, &mut fx);
+                    }
+                    EngineIn::Calls(calls) => {
+                        if l.calls_changed(calls) {
+                            fx.all = true;
+                            fx.timed = Some((t!("Profile switch to {p0}", p0 = l.prof().name), Instant::now()));
+                        }
                     }
                     EngineIn::Premiere(note) => premiere_note(&mut l, note, &mut fx),
                     EngineIn::LightroomError(text) => {

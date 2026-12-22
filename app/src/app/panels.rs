@@ -672,6 +672,22 @@ impl CtnextApp {
                     changed = true;
                 }
                 changed |= ui.checkbox(&mut self.cfg.follow_front_app, t!("Switch along with the active app")).changed();
+                // a call's profile first: only for a profile of an app, while switching
+                // along, and with a macOS that says which apps use a microphone
+                let for_app = !self.cfg.profiles[pi].app.trim().is_empty();
+                let can = for_app && self.cfg.follow_front_app && actions::calls_known();
+                let why_not = if !actions::calls_known() {
+                    t!("Needs macOS 14 or later: before that macOS does not say which apps use a microphone")
+                } else if !for_app {
+                    t!("Choose the app of this profile first")
+                } else {
+                    t!("Switch along with the active app is off")
+                };
+                changed |= ui
+                    .add_enabled(can, egui::Checkbox::new(&mut self.cfg.profiles[pi].in_call_first, t!("Stay on during a call")))
+                    .on_hover_text(t!("While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front."))
+                    .on_disabled_hover_text(why_not)
+                    .changed();
                 if ui.button(t!("Overview of all assignments")).clicked() {
                     self.profile_overview_open = true;
                 }

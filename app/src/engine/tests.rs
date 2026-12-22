@@ -225,6 +225,36 @@ fn helper_apps_keep_the_profile() {
 }
 
 #[test]
+fn a_profile_that_stays_on_during_a_call_wins_over_the_app_in_front() {
+    let mut teams = crate::config::Profile::general();
+    teams.name = "Teams".into();
+    teams.app = "bundle:com.microsoft.teams2|Microsoft Teams".into();
+    let mut safari = crate::config::Profile::general();
+    safari.name = "Safari".into();
+    safari.app = "Safari".into();
+    let mut l = Live::new(vec![crate::config::Profile::general(), teams, safari], 8, false, true);
+    let app = |name: &str, bundle: &str| actions::FrontApp { name: name.into(), path: String::new(), bundle: bundle.into() };
+    let safari_front = app("Safari", "com.apple.Safari");
+    l.front = Some(safari_front.clone());
+    assert!(l.follow_front(&safari_front));
+    assert_eq!(l.profile, 2);
+    // Teams' helper takes the microphone: without the setting nothing changes
+    let call = vec![app("Microsoft Teams WebView", "com.microsoft.teams2.helper")];
+    assert!(!l.calls_changed(call.clone()));
+    assert_eq!(l.profile, 2);
+    // with it, Teams comes and stays while Safari is in front
+    l.profiles[1].in_call_first = true;
+    l.calls_changed(Vec::new());
+    assert!(l.calls_changed(call));
+    assert_eq!(l.profile, 1);
+    assert!(!l.follow_front(&safari_front));
+    assert_eq!(l.profile, 1);
+    // the call ends: back to the app in front
+    assert!(l.calls_changed(Vec::new()));
+    assert_eq!(l.profile, 2);
+}
+
+#[test]
 fn keyboard_mode_held_and_locked() {
     let mut l = Live::new(vec![crate::config::Profile::general()], 8, false, false);
     let mut fx = Fx::default();

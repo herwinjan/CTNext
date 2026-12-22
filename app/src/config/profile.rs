@@ -752,6 +752,7 @@ impl Profile {
             fixed_imported: false,
             wheel_pages_added: false,
             icons_added: false,
+            in_call_first: false,
             hold_keys_imported: false,
             workspace_modules_imported: false,
             name: t!("General").into(),

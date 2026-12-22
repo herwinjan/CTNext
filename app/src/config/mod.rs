@@ -146,6 +146,9 @@ pub enum Action {
     /// The big wheel back to the one of the page shown (its own wheel page, or the
     /// profile's plain wheel).
     WheelHome,
+    /// In "Several actions": the app that was in front at the press comes back to the
+    /// front (after a step that brought another one forward).
+    BackToApp,
     /// Hold a modifier key (alt, cmd, shift, ctrl) down for as long as the button is held.
     HoldKey {
         key: String,
@@ -536,7 +539,7 @@ impl Action {
             _ => {}
         }
     }
-    pub const KINDS: [&'static str; 45] = [
+    pub const KINDS: [&'static str; 46] = [
         "Nothing",
         "Shortcut",
         "Type text",
@@ -582,6 +585,7 @@ impl Action {
         "Show a page while held",
         "Back to the page's wheel",
         "Premiere Pro",
+        "Back to the app that was in front",
     ];
 
     pub fn kind_index(&self) -> usize {
@@ -631,6 +635,7 @@ impl Action {
             Action::HoldPage { .. } => 42,
             Action::WheelHome => 43,
             Action::Premiere { .. } => 44,
+            Action::BackToApp => 45,
         }
     }
 
@@ -680,6 +685,7 @@ impl Action {
             42 => Action::HoldPage { page: 0 },
             43 => Action::WheelHome,
             44 => Action::Premiere { control: "motionScale".into(), step: 1 },
+            45 => Action::BackToApp,
             _ => Action::None,
         }
     }
@@ -780,6 +786,7 @@ impl Action {
             Action::HoldPage { page } => t!("Page {p0} while held", p0 = page + 1),
             Action::GotoWheelPage { page } => t!("Wheel page {p0}", p0 = page + 1),
             Action::WheelHome => t!("Back to the page's wheel").into(),
+            Action::BackToApp => t!("Back to the app that was in front").into(),
             Action::KeyboardMode => "Keyboard mode".into(),
             Action::MainProfile => "Go to main profile".into(),
             Action::SetVolume { level } => t!("Volume to {level}%", level = level),
@@ -1480,6 +1487,10 @@ pub struct Profile {
     /// Lightroom symbols were put on keys once: a picture you take away stays away.
     #[serde(default)]
     pub icons_added: bool,
+    /// While its app is in a call (uses a microphone), this profile stays on the console
+    /// whichever app is in front.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_call_first: bool,
     pub name: String,
     /// Name of the app this profile follows ("" = general profile).
     pub app: String,

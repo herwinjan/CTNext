@@ -7,7 +7,7 @@ third-party asset or fixture in the same change that adds it (AGENTS.md, rule 22
 
 | What | Where | Source | Licence |
 |---|---|---|---|
-| Line icons (152 SVGs) | `app/assets/tabler/` | [Tabler Icons](https://tabler.io/icons) 3.24.0, © Paweł Kuna | MIT (`app/assets/tabler/LICENSE`) |
+| Line icons (161 SVGs) | `app/assets/tabler/` | [Tabler Icons](https://tabler.io/icons) 3.24.0, © Paweł Kuna | MIT (`app/assets/tabler/LICENSE`) |
 | Fonts for key pictures (fallback) | built into egui | egui's default fonts (Ubuntu, Hack, Noto Emoji, emoji-icon-font) | OFL-1.1, Ubuntu-font-1.0, MIT, Apache-2.0 (via the `epaint_default_fonts` crate) |
 
 Key pictures prefer the system font Arial from macOS; it is read from the system, not shipped.

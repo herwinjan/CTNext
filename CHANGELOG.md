@@ -2,6 +2,23 @@
 
 What changed per version, in short.
 
+## 0.52 — December 2026
+
+- A profile can stay on during a call ("Stay on during a call"): while its app uses a
+  microphone, the console keeps it, whichever app is in front (macOS 14 and later).
+- A new step for "Several actions": back to the app that was in front at the press.
+- A ready-made profile for Microsoft Teams (the + under the profiles, "Ready-made for"): microphone, camera,
+  raise hand, leave, share screen, answer, decline, admit from the lobby, and a chat page, each key with
+  its own symbol. It stays on during a call; its keys bring Teams forward and, for the
+  call itself, take you back to the app you were in.
+- Premiere Pro's panel reworked after comparing it with Adobe's sample and other
+  panels: it reads a clip's effects the way Premiere expects, no longer mistakes every
+  setting for a keyframed one, finds selected clips more reliably, and Lumetri's basic
+  sliders reach their full range. "Report for CTnext" starts with what Premiere gives
+  of the selection, and the log now shows each dial that worked and, for an error of
+  Premiere itself, what the panel was doing. Install the panel again (File →
+  "Connect Premiere Pro…").
+
 ## 0.51 — December 2026
 
 - Premiere Pro's dials: the dials of an original Premiere profile that change a clip

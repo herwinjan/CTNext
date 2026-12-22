@@ -137,6 +137,10 @@ pub struct Live {
     pub why: String,
     /// The app in front as last reported (in order with the console's input).
     pub front: Option<actions::FrontApp>,
+    /// The apps using a microphone now (in a call), as last reported.
+    /// The Premiere control whose working turn was last logged, and when.
+    pub premiere_logged: Option<(String, Instant)>,
+    pub calls: Vec<actions::FrontApp>,
     /// Recent ghost touches of the wheel screen: (x, y, when).
     ghost_spots: Vec<(u16, u16, Instant)>,
     /// Show what knobs and the wheel do under their names (setting).
@@ -603,6 +607,8 @@ impl Live {
             back: Vec::new(),
             why: String::new(),
             front: None,
+            calls: Vec::new(),
+            premiere_logged: None,
             ghost_spots: Vec::new(),
             show_hints: false,
             letter_tiles: false,
@@ -828,11 +834,40 @@ impl Live {
         true
     }
 
+    /// The profile that wants to stay on while its app is in a call, the highest in
+    /// the list when there are more.
+    fn call_profile(&self) -> Option<usize> {
+        self.profiles.iter().position(|p| p.in_call_first && self.calls.iter().any(|c| actions::app_matches(&p.app, c)))
+    }
+
+    /// The apps in a call changed: the profile follows (a call's profile comes first,
+    /// after it the one of the app in front).
+    pub fn calls_changed(&mut self, calls: Vec<actions::FrontApp>) -> bool {
+        self.calls = calls;
+        if let Some(front) = self.front.clone() {
+            return self.follow_front(&front);
+        }
+        match self.call_profile() {
+            Some(t) if self.follow => self.call_switch(t),
+            _ => false,
+        }
+    }
+
+    fn call_switch(&mut self, t: usize) -> bool {
+        let app = crate::catalog::app_display(&self.profiles[t].app);
+        self.why = t!("automatic: {app} in a call", app = app);
+        self.set_profile(t)
+    }
+
     /// Picks the profile that belongs to the app in front.
     pub fn follow_front(&mut self, front: &actions::FrontApp) -> bool {
         let n = front.name.to_lowercase();
         if !self.follow {
             return false;
+        }
+        // a call goes first: its keys stay at hand while working in another app
+        if let Some(t) = self.call_profile() {
+            return self.call_switch(t);
         }
         // CTnext itself, or a helper popping up for a moment, keeps the profile as it
         // is; unless its app was closed (quitting Safari brings back the window behind
@@ -1504,6 +1539,8 @@ pub enum EngineIn {
     Brightness(u8),
     /// The app in front changed (seen at that moment); None: macOS can't say now.
     FrontApp(Option<actions::FrontApp>, Instant),
+    /// The apps using a microphone now (in a call).
+    Calls(Vec<actions::FrontApp>),
     Run(Action),
     Lightroom(crate::lightroom::LrState),
     /// Lightroom couldn't do a command (its message).

@@ -10,7 +10,9 @@
 // NOT CHECKED IN PREMIERE YET (no Premiere on the machine this was written on): the
 // settings' names, the order in which Lumetri repeats a name, and the units Premiere
 // gives back (the panel's "Report for CTnext" lists them). Position is known to be
-// 0..1 of the frame (Adobe's answer on its developer forum).
+// 0..1 of the frame (Adobe's answer on its developer forum). The ranges of Lumetri's
+// basic sliders are the ones another controller's plug-in found on a real Premiere
+// (wider than the sliders show: -7..7 for exposure, -150..150 for the tone sliders).
 
 // effect: which effect of the clip (see EFFECTS); name: the setting's English name in
 // that effect; nth: which one when the effect has more of that name (0 = the first);
@@ -26,15 +28,15 @@ const CONTROLS = {
   cropRight: { effect: "crop", name: "Right", step: 0.5, reset: 0, min: 0, max: 100 },
   cropBottom: { effect: "crop", name: "Bottom", step: 0.5, reset: 0, min: 0, max: 100 },
   cropEdgeFeather: { effect: "crop", name: "Edge Feather", step: 1, reset: 0, min: 0, max: 1000 },
-  "Lumetri.Basic.Exposure": { effect: "lumetri", name: "Exposure", step: 0.1, reset: 0, min: -5, max: 5 },
-  "Lumetri.Basic.Contrast": { effect: "lumetri", name: "Contrast", step: 1, reset: 0, min: -100, max: 100 },
-  "Lumetri.Basic.Highlights": { effect: "lumetri", name: "Highlights", step: 1, reset: 0, min: -100, max: 100 },
-  "Lumetri.Basic.Shadows": { effect: "lumetri", name: "Shadows", step: 1, reset: 0, min: -100, max: 100 },
-  "Lumetri.Basic.Whites": { effect: "lumetri", name: "Whites", step: 1, reset: 0, min: -100, max: 100 },
-  "Lumetri.Basic.Blacks": { effect: "lumetri", name: "Blacks", step: 1, reset: 0, min: -100, max: 100 },
+  "Lumetri.Basic.Exposure": { effect: "lumetri", name: "Exposure", step: 0.1, reset: 0, min: -7, max: 7 },
+  "Lumetri.Basic.Contrast": { effect: "lumetri", name: "Contrast", step: 1, reset: 0, min: -150, max: 150 },
+  "Lumetri.Basic.Highlights": { effect: "lumetri", name: "Highlights", step: 1, reset: 0, min: -150, max: 150 },
+  "Lumetri.Basic.Shadows": { effect: "lumetri", name: "Shadows", step: 1, reset: 0, min: -150, max: 150 },
+  "Lumetri.Basic.Whites": { effect: "lumetri", name: "Whites", step: 1, reset: 0, min: -150, max: 150 },
+  "Lumetri.Basic.Blacks": { effect: "lumetri", name: "Blacks", step: 1, reset: 0, min: -150, max: 150 },
   "Lumetri.Basic.Temperature": { effect: "lumetri", name: "Temperature", step: 1, reset: 0, min: -100, max: 100 },
   "Lumetri.Basic.Tint": { effect: "lumetri", name: "Tint", step: 1, reset: 0, min: -100, max: 100 },
-  "Lumetri.Basic.Saturation": { effect: "lumetri", name: "Saturation", step: 1, reset: 100, min: 0, max: 200 },
+  "Lumetri.Basic.Saturation": { effect: "lumetri", name: "Saturation", step: 1, reset: 100, min: 0, max: 300 },
   "Lumetri.Creative.FadedFilm": { effect: "lumetri", name: "Faded Film", step: 1, reset: 0, min: 0, max: 100 },
   "Lumetri.Creative.Sharpen": { effect: "lumetri", name: "Sharpen", step: 1, reset: 0, min: -100, max: 100 },
   "Lumetri.Creative.Intensity": { effect: "lumetri", name: "Intensity", step: 1, reset: 100, min: 0, max: 200 },
@@ -82,6 +84,15 @@ function asPoint(v) {
   return null;
 }
 
+// The value in what Premiere gives for a setting (a keyframe whose value holds the
+// value, or holds it directly): undefined when there is none.
+function valueOf(start) {
+  if (!start || start.value === undefined || start.value === null) return undefined;
+  const v = start.value;
+  if (typeof v === "object" && !Array.isArray(v) && v.value !== undefined) return v.value;
+  return v;
+}
+
 function clamp(n, def) {
   return Math.min(def.max, Math.max(def.min, n));
 }
@@ -125,6 +136,22 @@ function findSetting(names, def) {
   return -1;
 }
 
+// Which selected track items a control is tried on, from what is known of each:
+// { video, audio, effects } (whether it is one of Premiere's VideoClipTrackItem, one of
+// its AudioClipTrackItem, and whether it has a list of effects). A video clip is
+// "sure"; an item that is neither (Premiere's objects need not be instances of the
+// classes it exports, which is not checked on a real Premiere yet) is tried too, but
+// one without the effect is passed over then. Sound clips and items without effects
+// never. Gives [{ index, sure }] in the order of the selection.
+function pickClips(facts) {
+  const out = [];
+  (Array.isArray(facts) ? facts : []).forEach((f, index) => {
+    if (!f || !f.effects || f.audio) return;
+    out.push({ index, sure: !!f.video });
+  });
+  return out;
+}
+
 // Whether Premiere's error is the passing one of its newer versions ("The script
 // object is no longer valid", while it is busy): worth a second try.
 function isPassing(error) {
@@ -161,4 +188,4 @@ class Waiting {
   }
 }
 
-module.exports = { CONTROLS, EFFECTS, MAX_STEP, parseCommand, asPoint, nextValue, findEffect, findSetting, isPassing, Waiting };
+module.exports = { CONTROLS, EFFECTS, MAX_STEP, parseCommand, asPoint, valueOf, nextValue, findEffect, findSetting, pickClips, isPassing, Waiting };

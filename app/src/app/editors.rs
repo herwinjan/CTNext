@@ -194,7 +194,7 @@ pub(super) const KIND_GROUPS: &[(&str, &[usize])] = &[
     ("PREMIERE PRO", &[44]),
     ("PLUG-INS", &[32]),
     ("CONSOLE", &[9, 10, 11, 42, 17, 23, 43, 30, 28, 31, 27, 12, 26, 39]),
-    ("OTHER", &[19, 20, 0]),
+    ("OTHER", &[19, 20, 45, 0]),
 ];
 
 /// A symbol for a kind of action (index into Action::KINDS).
@@ -224,6 +224,7 @@ pub(super) fn kind_symbol(kind: usize) -> &'static str {
         22 => "🌐",
         23 => "◉",
         43 => "⌂",
+        45 => "↶",
         24 => "⇧",
         25 => "🖱",
         26 => "🕐",

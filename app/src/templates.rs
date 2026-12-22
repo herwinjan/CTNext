@@ -248,6 +248,107 @@ pub fn safari() -> Profile {
     browser("Safari", "bundle:com.apple.Safari|Safari", "cmd+alt+l")
 }
 
+/// Microsoft Teams (the new one). It stays on the console during a call, also with
+/// another app in front: each key brings Teams forward for its shortcut (Teams'
+/// keys work only there), and the ones for the call itself (microphone … admit)
+/// bring back the app you were in. Keys from Microsoft's list of Teams shortcuts
+/// for the Mac (December 2026), plus screen sharing (cmd+shift+e: not in that list,
+/// but in most others; the owner chose to have it). Background blur has no known
+/// key and is left out. No zoom dial: it would zoom whichever app is in front.
+pub fn teams() -> Profile {
+    let meet = PALETTE[3];
+    let chat = PALETTE[2];
+    let knobs = || vec![scroll(), knob(t!("Volume"), Action::Volume { step: -2 }, Action::Volume { step: 2 }, Action::Mute), helder()];
+    // Teams forward, its key, and (for the first `back` keys) back to where you were
+    let in_teams = |mut p: Page, back: usize| {
+        for (i, k) in p.keys.iter_mut().enumerate() {
+            let Action::Shortcut { .. } = &k.action else { continue };
+            let mut steps = vec![Action::OpenApp { name: "Microsoft Teams".into(), front_only: true }, k.action.clone()];
+            if i < back {
+                steps.push(Action::BackToApp);
+            }
+            k.action = Action::Sequence { steps };
+        }
+        p
+    };
+    // one symbol per key, in the order of the keys above (empty: none)
+    let pictured = |mut p: Page, icons: &[&str]| {
+        for (k, icon) in p.keys.iter_mut().zip(icons) {
+            if !icon.is_empty() {
+                k.icon = format!("tabler:{icon}");
+                k.icon_tint = true;
+            }
+        }
+        p
+    };
+    let mut p = based_on_general(
+        "Teams",
+        "bundle:com.microsoft.teams2|Microsoft Teams",
+        vec![
+            pictured(
+                in_teams(
+                    page(
+                        t!("Teams · Meeting"),
+                        meet,
+                        &[
+                            (t!("Microphone"), "cmd+shift+m"),
+                            (t!("Camera"), "cmd+shift+o"),
+                            (t!("Raise hand"), "cmd+shift+k"),
+                            (t!("Leave call"), "cmd+shift+h"),
+                            (t!("Answer with video"), "cmd+shift+v"),
+                            (t!("Answer with sound"), "cmd+shift+a"),
+                            (t!("Decline"), "cmd+shift+d"),
+                            (t!("Admit from lobby"), "cmd+shift+y"),
+                            (t!("Share screen"), "cmd+shift+e"),
+                            (t!("Video call"), "cmd+shift+s"),
+                            (t!("Audio call"), "cmd+alt+s"),
+                            (t!("Search"), "cmd+e"),
+                        ],
+                        knobs(),
+                    ),
+                    8,
+                ),
+                &[
+                    "microphone",
+                    "video",
+                    "hand-stop",
+                    "phone-off",
+                    "phone-incoming",
+                    "phone-call",
+                    "phone-x",
+                    "user-check",
+                    "screen-share",
+                    "video-plus",
+                    "phone-outgoing",
+                    "search",
+                ],
+            ),
+            pictured(
+                in_teams(
+                    page(
+                        t!("Teams · Chat"),
+                        chat,
+                        &[
+                            (t!("New chat"), "cmd+n"),
+                            (t!("Search"), "cmd+e"),
+                            (t!("Chat list"), "cmd+l"),
+                            (t!("Unread"), "cmd+alt+u"),
+                            (t!("Settings"), "cmd+,"),
+                            (t!("Shortcuts"), "cmd+."),
+                        ],
+                        knobs(),
+                    ),
+                    0,
+                ),
+                &["message-plus", "search", "messages", "bell", "settings", "keyboard"],
+            ),
+        ],
+        scroll(),
+    );
+    p.in_call_first = true;
+    p
+}
+
 /// All templates, for "+ Nieuw".
 /// Lightroom Classic without anything from elsewhere: the starter pages (light,
 /// colour, library), wheel pages with the main sliders, and the photo on the plain
@@ -316,7 +417,7 @@ mod lightroom_template {
 }
 
 pub fn all() -> Vec<Profile> {
-    vec![lightroom(), photoshop(), dxo_photolab(), final_cut_pro(), chrome(), safari()]
+    vec![lightroom(), photoshop(), dxo_photolab(), final_cut_pro(), chrome(), safari(), teams()]
 }
 
 #[cfg(test)]
@@ -329,9 +430,15 @@ mod tests {
                 assert_eq!(page.keys.len(), 12);
                 assert_eq!(page.knobs.len(), 6);
                 for k in &page.keys {
-                    if let crate::config::Action::Shortcut { keys } = &k.action {
-                        let (_, key) = crate::actions::parse_shortcut(keys);
-                        assert!(crate::actions::key_known(&key), "{}: {keys}", p.name);
+                    // a symbol that is not there would leave the key blank
+                    if let Some(name) = k.icon.strip_prefix("tabler:") {
+                        assert!(crate::symbols::svg(name).is_some(), "{}: {name}", p.name);
+                    }
+                    for a in crate::macros::flatten(std::slice::from_ref(&k.action)) {
+                        if let crate::config::Action::Shortcut { keys } = &a {
+                            let (_, key) = crate::actions::parse_shortcut(keys);
+                            assert!(crate::actions::key_known(&key), "{}: {keys}", p.name);
+                        }
                     }
                 }
             }

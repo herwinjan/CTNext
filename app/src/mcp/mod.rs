@@ -667,6 +667,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
         | Action::PrevPage
         | Action::MacFn { page: None, .. }
         | Action::WheelHome
+        | Action::BackToApp
         | Action::KeyboardMode
         | Action::MainProfile
         | Action::Back
@@ -1173,6 +1174,7 @@ An action is a JSON object with a "type". Page numbers count from 1.
 
 ## Several steps (a macro)
 {"type":"Sequence","steps":[{"type":"Shortcut","keys":"cmd+a"},{"type":"Wait","ms":200},{"type":"Shortcut","keys":"cmd+c"}]}
+{"type":"BackToApp"}                       in a Sequence: the app in front at the press comes back (after an OpenApp step)
 
 ## Actions the owner must allow in CTnext before they are set
 {"type":"OpenApp","name":"Safari"}

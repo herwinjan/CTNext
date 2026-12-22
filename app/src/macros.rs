@@ -193,6 +193,22 @@ pub fn run(steps: &[Action], w: &mut dyn World) -> End {
                     left -= bit;
                 }
             }
+            Action::BackToApp => {
+                // the app of the press, brought forward as "Open app" (front only) would:
+                // the keys after it go there
+                let Some(start) = w.start_app() else {
+                    w.log(t!("Macro stopped: CTnext could not tell which app was in front").into());
+                    return End::OtherApp;
+                };
+                let name = if start.path.is_empty() { start.name.clone() } else { start.path.clone() };
+                let open = Action::OpenApp { name: name.clone(), front_only: true };
+                if let Err(e) = w.computer(&open) {
+                    w.log(t!("Macro stopped: {p0} did not work ({e})", p0 = step.describe(), e = e));
+                    return End::OpenFailed;
+                }
+                target = Target::Next(name);
+                w.left_app();
+            }
             s if is_console_step(s) => {
                 if !w.console(s) {
                     w.log(t!("Macro stopped: the console did not do \"{p0}\"", p0 = s.describe()));
@@ -392,6 +408,32 @@ mod tests {
         let steps = [Action::OpenApp { name: "Safari".into(), front_only: false }, Action::Wait { ms: 100 }, key("a"), Action::Wait { ms: 300 }, key("b")];
         assert_eq!(run(&steps, &mut w), End::OtherApp);
         assert!(did_key(&w, "a") && !did_key(&w, "b"));
+    }
+
+    #[test]
+    fn back_to_the_app_of_the_press_gives_it_the_keys_after_it() {
+        // Notes in front at the press; Teams comes forward, gets its key; Notes comes back
+        let mut w = Fake { front: vec![Some("Notes"), Some("Teams"), Some("Notes")], ..Default::default() };
+        let steps = [
+            Action::OpenApp { name: "Teams".into(), front_only: true },
+            Action::Wait { ms: 100 },
+            key("cmd+shift+m"),
+            Action::BackToApp,
+            Action::Wait { ms: 100 },
+            key("cmd+s"),
+        ];
+        assert_eq!(run(&steps, &mut w), End::Done);
+        assert!(did_key(&w, "cmd+shift+m") && did_key(&w, "cmd+s"));
+        assert!(w.did.iter().any(|d| d == "Open Notes"), "{:?}", w.did);
+        // Notes never comes back: its key goes nowhere else
+        let mut w = Fake { front: vec![Some("Teams")], start: Some(Some("Notes")), ..Default::default() };
+        let steps = [Action::OpenApp { name: "Teams".into(), front_only: true }, Action::BackToApp, key("cmd+s")];
+        assert_eq!(run(&steps, &mut w), End::OtherApp);
+        assert!(!did_key(&w, "cmd+s"));
+        // the app of the press not known: nothing is brought forward
+        let mut w = Fake { front: vec![None], ..Default::default() };
+        assert_eq!(run(&[Action::BackToApp], &mut w), End::OtherApp);
+        assert!(!w.did.iter().any(|d| d.starts_with("Open")));
     }
 
     #[test]

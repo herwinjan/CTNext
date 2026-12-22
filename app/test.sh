@@ -20,7 +20,7 @@ cargo audit --version >/dev/null 2>&1 || { echo "cargo-audit is missing: cargo i
 cargo audit
 cd ..
 # the Premiere Pro link's logic (JavaScript, run with node)
-if command -v node >/dev/null; then node app/premiere/test_logic.js; else echo "node is missing: the Premiere link's tests did not run"; exit 1; fi
+if command -v node >/dev/null; then node app/premiere/test_logic.js; node app/premiere/test_panel.js; else echo "node is missing: the Premiere link's tests did not run"; exit 1; fi
 for lua in lua luajit; do
   command -v $lua >/dev/null || continue
   for t in app/lightroom/test_*.lua; do $lua "$t"; done

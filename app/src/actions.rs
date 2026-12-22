@@ -1448,6 +1448,52 @@ pub fn bundle_id_of(path: &str) -> Option<String> {
     b.bundleIdentifier().map(|s| s.to_string())
 }
 
+/// Can macOS say which apps use a microphone (macOS 14 and later)?
+pub fn calls_known() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 14
+}
+
+/// The apps using a microphone now (in a call). A program inside another app (Teams
+/// records through helpers of its own, and those of the web view it carries) counts
+/// as the outermost app it sits in, so it is found under that app's name. At most a
+/// few are looked up.
+pub fn call_apps() -> Vec<FrontApp> {
+    let mut out: Vec<FrontApp> = Vec::new();
+    for (pid, bundle) in crate::audio_mac::listening_processes().into_iter().take(16) {
+        let app = match process_path(pid).as_deref().and_then(outer_app) {
+            Some(top) => FrontApp { name: crate::catalog::app_display(&top), bundle: bundle_id_of(&top).unwrap_or(bundle), path: top },
+            None if !bundle.is_empty() => FrontApp { name: String::new(), path: String::new(), bundle },
+            None => continue,
+        };
+        if !out.iter().any(|a| a.path == app.path && a.bundle == app.bundle) {
+            out.push(app);
+        }
+    }
+    out
+}
+
+/// The outermost app a program's file is in ("/Applications/X.app/Contents/…/Y.app/…"
+/// → "/Applications/X.app"), None when it is in none.
+pub fn outer_app(path: &str) -> Option<String> {
+    let end = path.find(".app/").map(|i| i + 4).or_else(|| path.ends_with(".app").then_some(path.len()))?;
+    Some(path[..end].to_string())
+}
+
+/// The file a running program was started from.
+fn process_path(pid: u32) -> Option<String> {
+    // SAFETY: libproc's proc_pidpath (libproc.h), always in libSystem; it writes at most
+    // `size` bytes into the buffer and returns how many it wrote (0 or less: failed).
+    unsafe extern "C" {
+        fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, size: u32) -> i32;
+    }
+    let pid = i32::try_from(pid).ok()?;
+    let mut buf = vec![0u8; 4096];
+    // SAFETY: `buf` holds the 4096 bytes passed as its size.
+    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    let n = usize::try_from(n).ok().filter(|n| *n > 0 && *n <= buf.len())?;
+    String::from_utf8(buf[..n].to_vec()).ok()
+}
+
 pub fn front_app() -> Option<FrontApp> {
     // straight from macOS: instant, no helper programs
     use objc2_app_kit::NSWorkspace;
@@ -1817,6 +1863,16 @@ pub(crate) mod shell_seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_helper_program_counts_as_the_app_it_sits_in() {
+        let helper = "/Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams WebView.app/Contents/Frameworks/Edge.framework/Helpers/Edge Helper.app/Contents/MacOS/Edge Helper";
+        assert_eq!(outer_app(helper).as_deref(), Some("/Applications/Microsoft Teams.app"));
+        assert_eq!(outer_app("/Applications/Zoom.app").as_deref(), Some("/Applications/Zoom.app"));
+        // a program in no app (a tool), or a folder that only looks like one
+        assert_eq!(outer_app("/usr/bin/say"), None);
+        assert_eq!(outer_app("/Users/x/my.apps/tool"), None);
+    }
 
     /// "Open file or folder" opens what is there, and says so when nothing is chosen or
     /// the file is gone (`open` would only write that in the log).

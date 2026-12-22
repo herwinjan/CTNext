@@ -170,6 +170,11 @@ fn main() -> eframe::Result<()> {
         for what in ["cpu", "gpu", "memory", "battery"] {
             println!("{what}: {:?}", meters::reading(what));
         }
+        println!("sounding now: {:?}", audio_mac::sounding_apps());
+        println!("using a microphone now: {:?}", audio_mac::listening_apps());
+        for a in actions::call_apps() {
+            println!("in a call: {} ({}, {})", a.name, a.bundle, a.path);
+        }
         return Ok(());
     }
     // `ctnext --sleep-check`: whether the Mac is locked and its screens asleep, as macOS

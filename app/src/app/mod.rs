@@ -450,6 +450,25 @@ impl CtnextApp {
             // right away from macOS; looking every 0.1 s stays as a safety net
             let r = report.clone();
             actions::watch_front_app(move || r());
+            // which apps are in a call: looked at once a second, told when it changes
+            let calls_tx = engine.tx.clone();
+            std::thread::Builder::new()
+                .name("calls".into())
+                .spawn(move || {
+                    let mut last: Vec<String> = Vec::new();
+                    loop {
+                        let now = actions::call_apps();
+                        let ids: Vec<String> = now.iter().map(|a| a.bundle.clone()).collect();
+                        if ids != last {
+                            last = ids;
+                            if calls_tx.send(EngineIn::Calls(now)).is_err() {
+                                return;
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
+                })
+                .ok();
             // the Mac locked or asleep: the console goes dark with it
             let stx = engine.tx.clone();
             let slive = engine.live.clone();
