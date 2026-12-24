@@ -199,8 +199,15 @@ pub(super) fn premiere_note(l: &mut Live, note: crate::premiere_link::Note, fx: 
             fx.wheel = true;
         }
         Note::Done { control, value } => {
+            let name = crate::premiere_link::label(&control);
             if crate::premiere_link::worth_logging(&mut l.premiere_logged, &control, Instant::now()) {
-                l.logs.push(format!("Premiere Pro: {} = {value}", crate::premiere_link::label(&control)));
+                l.logs.push(format!("Premiere Pro: {name} = {value}"));
+            }
+            // what the setting became, on the wheel's screen (not over a wheel page
+            // the user is on)
+            if l.wheel_page.is_none() && !value.is_empty() {
+                l.wheel_note = (name, value);
+                fx.wheel = true;
             }
         }
         Note::Closed => l.logs.push(t!("Premiere Pro link closed").into()),

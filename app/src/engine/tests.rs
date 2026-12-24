@@ -2113,3 +2113,17 @@ fn graphs_on_other_pages_and_profiles_are_kept_up_to_date_each_once() {
     assert_eq!(l.graph_watches(&[])[0].id, elsewhere[0].id);
     assert!(l.graph_meters().contains("cpu"));
 }
+
+#[test]
+fn what_a_premiere_setting_became_shows_on_the_wheel_but_not_over_a_wheel_page() {
+    let mut l = Live::new(vec![crate::config::Profile::general()], 8, false, true);
+    let mut fx = Fx::default();
+    let done = || crate::premiere_link::Note::Done { control: "motionScale".into(), value: "103".into() };
+    worker::premiere_note(&mut l, done(), &mut fx);
+    assert_eq!(l.wheel_note.1, "103");
+    assert!(fx.wheel);
+    l.wheel_note = Default::default();
+    l.wheel_page = Some(0);
+    worker::premiere_note(&mut l, done(), &mut fx);
+    assert_eq!(l.wheel_note.1, "");
+}

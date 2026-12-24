@@ -10,7 +10,7 @@
 const L = require("./logic.js");
 
 // The link's own version: CTnext says when it expects a newer one.
-const VERSION = 4;
+const VERSION = 5;
 // CTnext's port (the same number is in CTnext's premiere_link.rs).
 const ADDRESS = "ws://127.0.0.1:47391";
 
@@ -204,15 +204,17 @@ async function turn(control, step) {
   let last;
   for (const { clip, sure } of clips) {
     const effects = await effectsOf(project, clip);
-    const at = L.findEffect(effects, def.effect);
-    if (at < 0) {
+    const at = L.locate(
+      effects.map((e) => ({ matchName: e.matchName, displayName: e.displayName, names: settingNames(e) })),
+      def,
+    );
+    if (at.effect < 0) {
       // (an item of unknown kind without it may be a sound clip: passed over)
       if (sure) throw missing();
       continue;
     }
-    const index = L.findSetting(settingNames(effects[at]), def);
-    if (index < 0) throw new Said("\"" + def.name + "\" was not found in " + effects[at].displayName + " (Report for CTnext lists what is there)");
-    const param = effects[at].params[index];
+    if (at.setting < 0) throw new Said("\"" + def.name + "\" was not found in " + effects[at.effect].displayName + " (Report for CTnext lists what is there)");
+    const param = effects[at.effect].params[at.setting];
     // Keyframes: which time a keyframe is at is not checked yet, so the value of a
     // keyframed setting is left alone rather than changed in the wrong place.
     // (awaited: whether Premiere answers this at once or later differs per source)
@@ -228,7 +230,8 @@ async function turn(control, step) {
     }
     doing = "changing " + def.name;
     await setValue(project, param, next);
-    last = next;
+    // (of a point: the side this control moves, which is what the console shows)
+    last = def.axis !== undefined && Array.isArray(next) ? Number(next[def.axis].toFixed(4)) : next;
     changed++;
   }
   if (!changed) throw missing();

@@ -15,7 +15,8 @@
 // (wider than the sliders show: -7..7 for exposure, -150..150 for the tone sliders).
 
 // effect: which effect of the clip (see EFFECTS); name: the setting's English name in
-// that effect; nth: which one when the effect has more of that name (0 = the first);
+// that effect; or: where the setting is when the clip has no such effect (Premiere 27
+// has the four crop sides in Motion, as "Crop Left"…: seen in a user's report); nth: which one when the effect has more of that name (0 = the first);
 // axis: 0/1 for the x or y of a point; step: one notch of a knob; reset: its value
 // after a press; min/max: its range.
 const CONTROLS = {
@@ -23,10 +24,10 @@ const CONTROLS = {
   motionPositionY: { effect: "motion", name: "Position", axis: 1, step: 0.002, reset: 0.5, min: -10, max: 10 },
   motionScale: { effect: "motion", name: "Scale", step: 1, reset: 100, min: 0, max: 10000 },
   opacityOpacity: { effect: "opacity", name: "Opacity", step: 1, reset: 100, min: 0, max: 100 },
-  cropLeft: { effect: "crop", name: "Left", step: 0.5, reset: 0, min: 0, max: 100 },
-  cropTop: { effect: "crop", name: "Top", step: 0.5, reset: 0, min: 0, max: 100 },
-  cropRight: { effect: "crop", name: "Right", step: 0.5, reset: 0, min: 0, max: 100 },
-  cropBottom: { effect: "crop", name: "Bottom", step: 0.5, reset: 0, min: 0, max: 100 },
+  cropLeft: { effect: "crop", name: "Left", or: { effect: "motion", name: "Crop Left" }, step: 0.5, reset: 0, min: 0, max: 100 },
+  cropTop: { effect: "crop", name: "Top", or: { effect: "motion", name: "Crop Top" }, step: 0.5, reset: 0, min: 0, max: 100 },
+  cropRight: { effect: "crop", name: "Right", or: { effect: "motion", name: "Crop Right" }, step: 0.5, reset: 0, min: 0, max: 100 },
+  cropBottom: { effect: "crop", name: "Bottom", or: { effect: "motion", name: "Crop Bottom" }, step: 0.5, reset: 0, min: 0, max: 100 },
   cropEdgeFeather: { effect: "crop", name: "Edge Feather", step: 1, reset: 0, min: 0, max: 1000 },
   "Lumetri.Basic.Exposure": { effect: "lumetri", name: "Exposure", step: 0.1, reset: 0, min: -7, max: 7 },
   "Lumetri.Basic.Contrast": { effect: "lumetri", name: "Contrast", step: 1, reset: 0, min: -150, max: 150 },
@@ -124,6 +125,23 @@ function findEffect(effects, which) {
   return effects.findIndex((c) => typeof c.displayName === "string" && c.displayName.toLowerCase() === e.shown.toLowerCase());
 }
 
+// Where a control's setting is on a clip: { effect, setting } (places in `effects`,
+// each { matchName, displayName, names: its settings' names }), in the control's own
+// effect or else in its `or` one. { effect: -1 } when the clip has neither effect,
+// { effect, setting: -1 } when the effect is there without the setting.
+function locate(effects, def) {
+  let found = { effect: -1, setting: -1 };
+  for (const place of [def, def.or]) {
+    if (!place) continue;
+    const effect = findEffect(effects, place.effect);
+    if (effect < 0) continue;
+    const setting = findSetting(effects[effect].names || [], { name: place.name, nth: place === def ? def.nth : 0 });
+    if (setting >= 0) return { effect, setting };
+    if (found.effect < 0) found = { effect, setting: -1 };
+  }
+  return found;
+}
+
 // The place of the setting among the effect's setting names, or -1.
 function findSetting(names, def) {
   let seen = 0;
@@ -188,4 +206,4 @@ class Waiting {
   }
 }
 
-module.exports = { CONTROLS, EFFECTS, MAX_STEP, parseCommand, asPoint, valueOf, nextValue, findEffect, findSetting, pickClips, isPassing, Waiting };
+module.exports = { CONTROLS, EFFECTS, MAX_STEP, parseCommand, asPoint, valueOf, nextValue, findEffect, findSetting, locate, pickClips, isPassing, Waiting };

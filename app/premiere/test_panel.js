@@ -169,7 +169,7 @@ async function turn(control, step) {
     selected = [video];
     assert.match((await turn("opacityOpacity", 1))[0], /keyframes/);
     assert.equal(opacity.now, 100);
-    assert.deepEqual(await turn("cropLeft", 1), ["The clip has no Crop effect"]);
+    assert.deepEqual(await turn("cropEdgeFeather", 1), ["The clip has no Crop effect"]);
   });
 
   await test("a turn that worked tells CTnext what the setting became", async () => {
@@ -177,6 +177,18 @@ async function turn(control, step) {
     scale.now = 100;
     await turn("motionScale", 1);
     assert.deepEqual(sent.filter((m) => m.type === "done"), [{ type: "done", control: "motionScale", value: "101" }]);
+  });
+
+  await test("a position turn tells the side it moved, and a crop side in Motion is turned there", async () => {
+    selected = [video];
+    await turn("motionPositionY", 1);
+    const done = sent.filter((m) => m.type === "done");
+    assert.equal(done.length, 1);
+    assert.equal(Number(done[0].value), position.now[1]);
+    const cropLeft = setting("Crop Left", 0);
+    selected = [clip(VideoClipTrackItem, [effect("AE.ADBE Motion", "Motion", [setting("Scale", 100), cropLeft])])];
+    assert.deepEqual(await turn("cropLeft", 2), []);
+    assert.equal(cropLeft.now, 1);
   });
 
   await test("an error of Premiere itself is told with what the panel was doing", async () => {

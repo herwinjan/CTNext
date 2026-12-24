@@ -121,6 +121,17 @@ test("a setting's value is read from either shape Premiere may give it", () => {
   for (const none of [null, undefined, {}, { value: null }]) assert.equal(L.valueOf(none), undefined);
 });
 
+test("a crop side is found in the Crop effect, and in Motion when the clip has none", () => {
+  const motion = { matchName: "AE.ADBE Motion", displayName: "Motion", names: ["Position", "Scale", "Crop Left", "Crop Top"] };
+  const crop = { matchName: "AE.ADBE Crop", displayName: "Crop", names: ["Left", "Top"] };
+  assert.deepEqual(L.locate([motion], L.CONTROLS.cropTop), { effect: 0, setting: 3 });
+  assert.deepEqual(L.locate([motion, crop], L.CONTROLS.cropTop), { effect: 1, setting: 1 });
+  assert.deepEqual(L.locate([motion], L.CONTROLS.motionScale), { effect: 0, setting: 1 });
+  assert.deepEqual(L.locate([crop], L.CONTROLS.motionScale), { effect: -1, setting: -1 });
+  const old = { matchName: "AE.ADBE Motion", displayName: "Motion", names: ["Position"] };
+  assert.equal(L.locate([old], L.CONTROLS.cropTop).setting, -1);
+});
+
 test("only Premiere's passing error is tried again", () => {
   assert.ok(L.isPassing(new Error("The script object is no longer valid")));
   assert.ok(!L.isPassing(new Error("Illegal Parameter type")));

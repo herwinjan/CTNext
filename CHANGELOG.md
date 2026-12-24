@@ -4,6 +4,9 @@ What changed per version, in short.
 
 ## 0.52 — December 2026
 
+- Premiere Pro (0.52.1): the wheel's screen shows what a setting became ("Scale", "103"),
+  and the crop dials also work on a clip without the Crop effect (Premiere 27 has the
+  four sides in Motion). Install the panel again (File → "Connect Premiere Pro…").
 - A profile can stay on during a call ("Stay on during a call"): while its app uses a
   microphone, the console keeps it, whichever app is in front (macOS 14 and later).
 - A new step for "Several actions": back to the app that was in front at the press.

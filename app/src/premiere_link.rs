@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 pub const PORT: u16 = 47391;
 
 /// The plug-in version this CTnext goes with (its `VERSION`).
-pub const LINK_VERSION: u32 = 4;
+pub const LINK_VERSION: u32 = 5;
 
 /// The most notches one action turns (the plug-in refuses more).
 pub const MAX_STEP: i32 = 100;
