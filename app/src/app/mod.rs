@@ -1044,6 +1044,14 @@ impl CtnextApp {
 
     // ---------- device ----------
 
+    /// For the log: the console in use, its USB numbers and how its screens are addressed.
+    fn screens_line(&self, usb: Option<(u16, u16)>) -> String {
+        let model = self.model();
+        let usb = usb.map(|(v, p)| format!("{v:04x}:{p:04x}")).unwrap_or_else(|| "?".into());
+        let screens = if self.cfg.combined_screen || !model.has_lower_half() { t!("one large screen") } else { t!("three separate screens") };
+        t!("Console: {name} (USB {usb}), screens: {screens}", name = model.name(), usb = usb, screens = screens)
+    }
+
     fn connect(&mut self, port: String, now: f64) {
         self.last_connect_try = now;
         self.conn = Conn::Connecting(port.clone());
@@ -1130,6 +1138,11 @@ impl CtnextApp {
             match msg {
                 DeviceMsg::Connected { port, .. } => {
                     self.log(t!("Connected to {port}", port = port));
+                    // which console and which way of addressing its screens: a console
+                    // confirms pictures for screens it does not have, so only this line
+                    // shows a setting that does not fit it
+                    let usb = self.ports.iter().find(|p| p.name == port).and_then(|p| p.usb);
+                    self.log(self.screens_line(usb));
                     self.conn = Conn::Online(port);
                     self.port_busy = false;
                 }
@@ -1252,7 +1265,11 @@ impl CtnextApp {
             }
             self.cfg.auto_connect = r.auto_connect;
             self.cfg.take_over = r.take_over;
-            self.cfg.combined_screen = r.combined;
+            if self.cfg.combined_screen != r.combined {
+                self.cfg.combined_screen = r.combined;
+                let usb = self.cfg.last_port.as_ref().and_then(|port| self.ports.iter().find(|p| &p.name == port)).and_then(|p| p.usb);
+                self.log(self.screens_line(usb));
+            }
             let choice = match r.console {
                 1 => Some(protocol::Model::Ct),
                 2 => Some(protocol::Model::Live),

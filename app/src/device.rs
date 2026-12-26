@@ -71,6 +71,9 @@ pub struct PortInfo {
     pub is_console: bool,
     /// Which console it is, when it is one.
     pub model: Option<protocol::Model>,
+    /// The maker and product numbers of a USB device (for the log: consoles of
+    /// one name differ in how their screens are addressed).
+    pub usb: Option<(u16, u16)>,
 }
 
 /// Lists serial ports, consoles first.
@@ -80,14 +83,14 @@ pub fn list_ports() -> Vec<PortInfo> {
         .into_iter()
         .filter(|p| !p.port_name.starts_with("/dev/tty."))
         .map(|p| {
-            let (label, model) = match &p.port_type {
+            let (label, model, usb) = match &p.port_type {
                 serialport::SerialPortType::UsbPort(u) => {
                     let product = u.product.clone().unwrap_or_else(|| t!("USB device").into());
-                    (format!("{product} ({})", p.port_name), protocol::Model::from_usb(u.vid, u.pid))
+                    (format!("{product} ({})", p.port_name), protocol::Model::from_usb(u.vid, u.pid), Some((u.vid, u.pid)))
                 }
-                _ => (p.port_name.clone(), None),
+                _ => (p.port_name.clone(), None, None),
             };
-            PortInfo { name: p.port_name, label, is_console: model.is_some(), model }
+            PortInfo { name: p.port_name, label, is_console: model.is_some(), model, usb }
         })
         .collect();
     out.sort_by_key(|p| !p.is_console);

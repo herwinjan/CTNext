@@ -4,6 +4,8 @@ What changed per version, in short.
 
 ## 0.52 — December 2026
 
+- The log says at connecting which console it is and how its screens are addressed
+  (0.52.2), to find out why on some consoles only the wheel's screen changes.
 - Premiere Pro (0.52.1): the wheel's screen shows what a setting became ("Scale", "103"),
   and the crop dials also work on a clip without the Crop effect (Premiere 27 has the
   four sides in Motion). Install the panel again (File → "Connect Premiere Pro…").

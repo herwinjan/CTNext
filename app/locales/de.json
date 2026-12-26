@@ -1693,5 +1693,8 @@
  "Choose the app of this profile first": "Wähle zuerst die App dieses Profils",
  "Switch along with the active app is off": "Mit der aktiven App wechseln ist aus",
  "Stay on during a call": "Bleibt während eines Gesprächs",
- "While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front.": "Solange diese App ein Mikrofon nutzt (ein Gespräch oder Meeting), bleibt dieses Profil auf der Konsole, egal welche App vorne ist."
+ "While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front.": "Solange diese App ein Mikrofon nutzt (ein Gespräch oder Meeting), bleibt dieses Profil auf der Konsole, egal welche App vorne ist.",
+ "one large screen": "ein großer Bildschirm",
+ "three separate screens": "drei einzelne Bildschirme",
+ "Console: {name} (USB {usb}), screens: {screens}": "Konsole: {name} (USB {usb}), Bildschirme: {screens}"
 }

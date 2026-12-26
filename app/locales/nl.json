@@ -1693,5 +1693,8 @@
  "Choose the app of this profile first": "Kies eerst de app van dit profiel",
  "Switch along with the active app is off": "Meewisselen met de actieve app staat uit",
  "Stay on during a call": "Blijft aan tijdens een gesprek",
- "While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front.": "Zolang deze app een microfoon gebruikt (een gesprek of vergadering), blijft dit profiel op de console, welke app er ook vooraan staat."
+ "While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front.": "Zolang deze app een microfoon gebruikt (een gesprek of vergadering), blijft dit profiel op de console, welke app er ook vooraan staat.",
+ "one large screen": "één groot scherm",
+ "three separate screens": "drie losse schermen",
+ "Console: {name} (USB {usb}), screens: {screens}": "Console: {name} (USB {usb}), schermen: {screens}"
 }
