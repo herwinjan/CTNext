@@ -10,7 +10,7 @@
 const L = require("./logic.js");
 
 // The link's own version: CTnext says when it expects a newer one.
-const VERSION = 5;
+const VERSION = 6;
 // CTnext's port (the same number is in CTnext's premiere_link.rs).
 const ADDRESS = "ws://127.0.0.1:47391";
 
@@ -76,7 +76,7 @@ function connect() {
   socket.onmessage = (event) => {
     const command = L.parseCommand(event.data);
     if (!command) return;
-    waiting.add(command.control, command.step);
+    waiting.add(command.control, command.step, Date.now());
     work();
   };
   socket.onclose = () => {
@@ -102,9 +102,12 @@ async function work() {
     let next;
     while ((next = waiting.take())) {
       try {
+        const at = waiting.arrived(next.control);
         const value = await inTime(turn(next.control, next.step));
         // (what it became, so CTnext's log shows that a turn arrived and worked)
-        send({ type: "done", control: next.control, value: JSON.stringify(value === undefined ? null : value).slice(0, 60) });
+        // and how long it took from when it was asked (CTnext's log says so when slow)
+        const ms = at === undefined ? 0 : Math.max(0, Math.min(600000, Date.now() - at));
+        send({ type: "done", control: next.control, value: JSON.stringify(value === undefined ? null : value).slice(0, 60), ms });
         show(next.control + " = " + JSON.stringify(value));
       } catch (e) {
         tell(explain(e));

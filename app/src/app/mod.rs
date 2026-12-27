@@ -1048,7 +1048,7 @@ impl CtnextApp {
     fn screens_line(&self, usb: Option<(u16, u16)>) -> String {
         let model = self.model();
         let usb = usb.map(|(v, p)| format!("{v:04x}:{p:04x}")).unwrap_or_else(|| "?".into());
-        let screens = if self.cfg.combined_screen || !model.has_lower_half() { t!("one large screen") } else { t!("three separate screens") };
+        let screens = if one_screen(&self.cfg, model) { t!("one large screen") } else { t!("three separate screens") };
         t!("Console: {name} (USB {usb}), screens: {screens}", name = model.name(), usb = usb, screens = screens)
     }
 
@@ -1062,6 +1062,13 @@ impl CtnextApp {
         {
             self.cfg.last_model = m;
             self.log(t!("Console: {name}", name = m.name()));
+            self.settings_changed(now);
+        }
+        // and whether it only knows the one large screen (the later CT)
+        if let Some((vendor, product)) = self.ports.iter().find(|p| p.name == port).and_then(|p| p.usb)
+            && protocol::one_screen_only(vendor, product) != self.cfg.last_one_screen
+        {
+            self.cfg.last_one_screen = !self.cfg.last_one_screen;
             self.settings_changed(now);
         }
         let etx = self.engine.tx.clone();
@@ -1364,6 +1371,7 @@ impl CtnextApp {
                 Some(protocol::Model::Live) => 2,
             };
             m.one_screen_only = !self.model().has_lower_half();
+            m.screens_fixed = screens_fixed(&self.cfg, self.model());
             m.vibrate = self.cfg.vibrate;
             m.show_hints = self.cfg.show_hints;
             m.language = self.cfg.language.clone();
@@ -1950,10 +1958,22 @@ fn restore_main_alpha() {
 /// The settings the console's engine works with, at the start and after every change
 /// (one list: "Advanced view" was once left out at the start, so its traces only
 /// came after the setting was changed again).
+/// Are the keys and strips one screen? By the setting, and always on a Live and on a
+/// console that only knows that one (the setting is then shown on, and greyed out).
+fn one_screen(cfg: &Config, model: protocol::Model) -> bool {
+    cfg.combined_screen || screens_fixed(cfg, model)
+}
+
+/// The console leaves no choice between one large screen and three separate ones.
+fn screens_fixed(cfg: &Config, model: protocol::Model) -> bool {
+    // (a console chosen by hand as a CT while another one was last connected: its own
+    // setting counts again)
+    !model.has_lower_half() || (cfg.last_one_screen && cfg.model_choice.is_none())
+}
+
 fn settings_into(l: &mut Live, cfg: &Config) {
     l.model = cfg.model_choice.unwrap_or(cfg.last_model);
-    // (a Live has one screen, whatever the setting for the CT's firmware says)
-    l.combined = cfg.combined_screen || !l.model.has_lower_half();
+    l.combined = one_screen(cfg, l.model);
     l.follow = cfg.follow_front_app;
     l.trace = cfg.advanced;
     l.vibrate = cfg.vibrate;
@@ -1967,6 +1987,23 @@ fn settings_into(l: &mut Live, cfg: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The later CT confirms pictures for three separate screens and shows none (a
+    /// user's keys stayed on the picture of the software that ran before): it gets
+    /// the one large screen whatever the setting says. The earlier CT follows the
+    /// setting, and so does a CT chosen by hand.
+    #[test]
+    fn the_later_ct_gets_one_large_screen_whatever_the_setting_says() {
+        let (earlier, later) = (protocol::one_screen_only(0x2ec2, 0x0003), protocol::one_screen_only(0x2ec2, 0x0007));
+        assert!(!earlier && later);
+        let screens = |last_one_screen: bool, combined_screen: bool, model_choice| {
+            one_screen(&Config { last_one_screen, combined_screen, model_choice, ..Config::default() }, protocol::Model::Ct)
+        };
+        assert!(screens(later, false, None));
+        assert!(!screens(earlier, false, None));
+        assert!(screens(earlier, true, None));
+        assert!(!screens(later, false, Some(protocol::Model::Ct)));
+    }
 
     /// A Control-click opens the menus as a right-click does (a Mac without a right
     /// button): press and release both, also when Control is let go before the button;

@@ -1408,8 +1408,20 @@ impl CtnextApp {
     pub(super) fn premiere_link(&mut self, now: f64) {
         use rfd::{MessageDialog, MessageLevel};
         let title = t!("Connect Premiere Pro");
-        let linked: usize = self.cfg.profiles.iter_mut().map(crate::premiere_link::relink).sum();
-        if linked > 0 {
+        let mut linked: usize = self.cfg.profiles.iter_mut().map(crate::premiere_link::relink).sum();
+        // the original's jog dial: a frame back or forward with Premiere's own keys
+        let keys = crate::premiere::keys_here();
+        let mut jog = |raw: &str, d: Option<i32>| {
+            (raw == crate::premiere::JOG_DIAL).then(|| crate::premiere::shortcut(&keys, raw, d).map(|keys| Action::Shortcut { keys })).flatten()
+        };
+        linked += self.cfg.profiles.iter_mut().map(|p| crate::original_import::relink_with(p, &mut jog)).sum::<usize>();
+        // a Premiere profile taken over by an earlier version: symbols for the names known since
+        let premiere = |p: &&mut Profile| p.app.contains("com.adobe.PremierePro");
+        let pictured: usize = self.cfg.profiles.iter_mut().filter(premiere).map(crate::original_import::fill_symbols).sum();
+        if pictured > 0 {
+            self.log(t!("{p0} key(s) of your Premiere Pro profile got a symbol", p0 = pictured.to_string()));
+        }
+        if linked + pictured > 0 {
             self.changed(now);
         }
         let installed = crate::premiere_link::install();

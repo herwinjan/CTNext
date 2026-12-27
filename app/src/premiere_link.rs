@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 pub const PORT: u16 = 47391;
 
 /// The plug-in version this CTnext goes with (its `VERSION`).
-pub const LINK_VERSION: u32 = 5;
+pub const LINK_VERSION: u32 = 6;
 
 /// The most notches one action turns (the plug-in refuses more).
 pub const MAX_STEP: i32 = 100;
@@ -103,7 +103,9 @@ pub enum Note {
     /// "Report for CTnext": what Premiere shows of the selected clip, line by line.
     Report(Vec<String>),
     /// A turn that worked: the control and what its setting became (as text).
-    Done { control: String, value: String },
+    /// `ms`: how long it took in Premiere from when the plug-in got it (0 from a
+    /// plug-in that does not say).
+    Done { control: String, value: String, ms: u32 },
     /// The connection with the plug-in ended.
     Closed,
 }
@@ -111,6 +113,9 @@ pub enum Note {
 /// How long the log stays quiet about turns of the same control that worked (a knob
 /// turned for a while would fill the log with a line per notch).
 const DONE_QUIET: Duration = Duration::from_secs(10);
+
+/// A turn that took this long in Premiere is in the log, each time.
+pub const SLOW_MS: u32 = 1000;
 
 /// Whether a turn that worked goes into the log: the first of a control, and one after
 /// a while without. `last`: the control last logged and when; kept up to date here.
@@ -150,7 +155,8 @@ pub fn parse_message(text: &str) -> Option<Note> {
         "done" => {
             // (only a control of ours: its name goes into the log)
             let control = CONTROLS.iter().find(|(c, _)| v.get("control").and_then(|x| x.as_str()) == Some(*c))?.0;
-            Some(Note::Done { control: control.into(), value: clean(v.get("value").and_then(|x| x.as_str()).unwrap_or(""), 60) })
+            let ms = v.get("ms").and_then(|x| x.as_u64()).map_or(0, |ms| ms.min(600_000) as u32);
+            Some(Note::Done { control: control.into(), value: clean(v.get("value").and_then(|x| x.as_str()).unwrap_or(""), 60), ms })
         }
         "report" => {
             let lines: Vec<String> = v.get("text")?.as_str()?.lines().take(MAX_REPORT_LINES).map(|l| clean(l, 200)).filter(|l| !l.is_empty()).collect();
@@ -431,8 +437,13 @@ mod tests {
         assert_eq!(parse_message("{\"type\":\"error\",\"text\":\"Select a clip\\nFake log line\"}"), Some(Note::Error("Select a clipFake log line".into())));
         assert_eq!(
             parse_message(r#"{"type":"done","control":"motionScale","value":"103"}"#),
-            Some(Note::Done { control: "motionScale".into(), value: "103".into() })
+            Some(Note::Done { control: "motionScale".into(), value: "103".into(), ms: 0 })
         );
+        // how long it took: a number within bounds, whatever the plug-in sends
+        for (sent, ms) in [("2300", 2300), ("99999999999", 600_000), ("-5", 0), ("\"soon\"", 0)] {
+            let text = format!(r#"{{"type":"done","control":"motionScale","value":"103","ms":{sent}}}"#);
+            assert_eq!(parse_message(&text), Some(Note::Done { control: "motionScale".into(), value: "103".into(), ms }), "{sent}");
+        }
         assert_eq!(parse_message(r#"{"type":"done","control":"Fake log line","value":"1"}"#), None);
         let Some(Note::Report(lines)) = parse_message(&serde_json::json!({"type":"report","text":"a\nb\u{7}c\n\n"}).to_string()) else { panic!("no report") };
         assert_eq!(lines, vec!["a".to_string(), "bc".to_string()]);

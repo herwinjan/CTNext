@@ -2118,7 +2118,7 @@ fn graphs_on_other_pages_and_profiles_are_kept_up_to_date_each_once() {
 fn what_a_premiere_setting_became_shows_on_the_wheel_but_not_over_a_wheel_page() {
     let mut l = Live::new(vec![crate::config::Profile::general()], 8, false, true);
     let mut fx = Fx::default();
-    let done = || crate::premiere_link::Note::Done { control: "motionScale".into(), value: "103".into() };
+    let done = || crate::premiere_link::Note::Done { control: "motionScale".into(), value: "103".into(), ms: 0 };
     worker::premiere_note(&mut l, done(), &mut fx);
     assert_eq!(l.wheel_note.1, "103");
     assert!(fx.wheel);

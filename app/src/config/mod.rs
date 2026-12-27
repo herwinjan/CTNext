@@ -1593,6 +1593,10 @@ pub struct Config {
     /// The console that was last connected: what the window draws while none is.
     #[serde(default)]
     pub last_model: crate::protocol::Model,
+    /// The console that was last connected only knows the one large screen (the later
+    /// CT): CTnext uses that, whatever `combined_screen` says.
+    #[serde(default)]
+    pub last_one_screen: bool,
     /// AI agents on this Mac may read and change the profiles (see the mcp module).
     /// Off until the owner turns it on.
     #[serde(default)]

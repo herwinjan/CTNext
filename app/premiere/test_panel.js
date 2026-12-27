@@ -176,7 +176,10 @@ async function turn(control, step) {
     selected = [video];
     scale.now = 100;
     await turn("motionScale", 1);
-    assert.deepEqual(sent.filter((m) => m.type === "done"), [{ type: "done", control: "motionScale", value: "101" }]);
+    const done = sent.filter((m) => m.type === "done");
+    // (how long it took is the clock's: a number, whatever it is)
+    assert.ok(done.every((m) => Number.isFinite(m.ms) && m.ms >= 0));
+    assert.deepEqual(done.map(({ ms, ...rest }) => rest), [{ type: "done", control: "motionScale", value: "101" }]);
   });
 
   await test("a position turn tells the side it moved, and a crop side in Motion is turned there", async () => {

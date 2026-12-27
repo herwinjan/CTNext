@@ -1647,7 +1647,7 @@ pub fn app_keys(plugin: &str, apps: &[String]) -> BTreeMap<String, String> {
 pub fn app_shortcut(plugin: &str, keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
     match plugin {
         "CaptureOne" => crate::captureone::shortcut(keys, raw, direction),
-        "PremierePro" => crate::premiere::shortcut(keys, raw),
+        "PremierePro" => crate::premiere::shortcut(keys, raw, direction),
         _ => final_cut_shortcut(keys, raw, direction),
     }
 }
@@ -1742,9 +1742,44 @@ pub fn relink_with(p: &mut Profile, known: &mut dyn FnMut(&str, Option<i32>) -> 
     knob(&mut p.wheel, known, &mut n);
     for w in &mut p.wheel_pages {
         for k in &mut w.items {
+            // An area of the wheel's screen whose command could not turn when it came
+            // in was left as something to tap. A command that turns now (both ways)
+            // becomes what the wheel does while that area is chosen.
+            if k.left == Action::None
+                && k.right == Action::None
+                && let Action::Unavailable { command } = &k.press
+                && let (Some(left), Some(right)) = (known(command, Some(-1)), known(command, Some(1)))
+                // (a plain command is the same both ways: that one stays something to tap)
+                && left != right
+            {
+                k.press = known(command, None).unwrap_or(Action::None);
+                k.left = left;
+                k.right = right;
+                n += 1;
+                continue;
+            }
             knob(k, known, &mut n);
         }
         knob(&mut w.turn, known, &mut n);
+    }
+    n
+}
+
+/// The keys of a profile that have a name and no picture get one of CTnext's symbols
+/// where one fits the name (as a profile taken over now would): for a profile taken
+/// over by an earlier version that knew fewer names. A picture that is there stays.
+/// Gives back how many.
+pub fn fill_symbols(p: &mut Profile) -> usize {
+    let mut n = 0;
+    for key in p.pages.iter_mut().flat_map(|page| page.keys.iter_mut()) {
+        if key.icon.is_empty()
+            && !key.label.is_empty()
+            && let Some(name) = crate::symbols::by_name(&key.label)
+        {
+            key.icon = format!("tabler:{name}");
+            key.icon_tint = true;
+            n += 1;
+        }
     }
     n
 }
@@ -2049,6 +2084,40 @@ mod tests {
         // without the keys the dial stays amber rather than doing half of it
         let bare = wheel(BTreeMap::new());
         assert!(matches!(bare.wheel_pages[0].items[0].press, Action::Unavailable { .. }));
+    }
+
+    #[test]
+    fn a_key_without_a_picture_gets_a_symbol_for_its_name_and_a_picture_that_is_there_stays() {
+        let mut p = Profile::empty();
+        let keys = &mut p.pages[0].keys;
+        keys[0].label = "Select All".into();
+        keys[1] = KeyBinding { label: "Select All".into(), icon: "own.png".into(), ..Default::default() };
+        keys[2].label = "Edit Basics".into();
+        assert_eq!(fill_symbols(&mut p), 1);
+        let keys = &p.pages[0].keys;
+        assert!(!keys[0].icon.is_empty());
+        assert_eq!(keys[1].icon, "own.png");
+        assert!(keys[2].icon.is_empty(), "a name no symbol fits stays without");
+        assert_eq!(fill_symbols(&mut p), 0, "a second time changes nothing");
+    }
+
+    #[test]
+    fn a_wheel_area_whose_command_turns_now_is_turned_and_a_plain_command_stays_a_tap() {
+        let amber = |command: &str| KnobBinding { press: Action::Unavailable { command: command.into() }, ..Default::default() };
+        let mut p = Profile::empty();
+        p.wheel_pages = vec![WheelPage { items: vec![amber("$X___Dial"), amber("$X___Plain")], ..Default::default() }];
+        let sc = |keys: &str| Action::Shortcut { keys: keys.into() };
+        let key = |keys: &str| Some(sc(keys));
+        let n = relink_with(&mut p, &mut |raw, d| match (raw, d) {
+            ("$X___Dial", Some(d)) => key(if d < 0 { "left" } else { "right" }),
+            ("$X___Dial", None) => key("space"),
+            ("$X___Plain", _) => key("cmd+c"),
+            _ => None,
+        });
+        assert_eq!(n, 2);
+        let items = &p.wheel_pages[0].items;
+        assert_eq!([&items[0].left, &items[0].right, &items[0].press], [&sc("left"), &sc("right"), &sc("space")]);
+        assert_eq!([&items[1].left, &items[1].right, &items[1].press], [&Action::None, &Action::None, &sc("cmd+c")]);
     }
 
     #[test]

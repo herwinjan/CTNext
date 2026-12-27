@@ -4,8 +4,17 @@ What changed per version, in short.
 
 ## 0.52 — December 2026
 
-- The log says at connecting which console it is and how its screens are addressed
-  (0.52.2), to find out why on some consoles only the wheel's screen changes.
+- The later Loupedeck CT (its back says V3.00) showed only the wheel's screen: its keys
+  kept the picture of the software that ran before. CTnext now recognises it and uses
+  its one large screen by itself (0.52.3). The log says at connecting which console it
+  is and how its screens are addressed.
+- Premiere Pro: the jog dial of an original profile works (0.52.3): turning steps a
+  frame back or forward. For a profile taken over before, choose
+  File → "Connect Premiere Pro…" once more.
+- Many more keys of an original editing profile get a symbol by their name ("Select
+  All", "Toggle Target Video 1", "Clip Fit To Frame"…). A Premiere profile taken over
+  before gets them through File → "Connect Premiere Pro…". The log says when a dial
+  took a second or more in Premiere (0.52.4; the panel is new: install it again).
 - Premiere Pro (0.52.1): the wheel's screen shows what a setting became ("Scale", "103"),
   and the crop dials also work on a clip without the Crop effect (Premiere 27 has the
   four sides in Motion). Install the panel again (File → "Connect Premiere Pro…").

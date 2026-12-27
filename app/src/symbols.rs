@@ -378,6 +378,80 @@ pub fn by_name(name: &str) -> Option<&'static str> {
         "file-export"
     } else if has("import") {
         "file-import"
+    // The names an editing app's commands have in an original profile ("Select All",
+    // "Toggle Target Video 1", "Clip Fit To Frame"): the more telling word first.
+    } else if both("select", "all") {
+        "select-all"
+    } else if has("deselect") {
+        "deselect"
+    } else if has("transition") {
+        "ct-transition"
+    } else if has("lock") || has("unlock") {
+        "lock"
+    } else if has("fullscreen") {
+        "maximize"
+    } else if both("fit", "frame") {
+        "aspect-ratio"
+    } else if both("safe", "area") {
+        "grid-3x3"
+    } else if has("comparison") {
+        "columns-2"
+    } else if has("bypass") || (has("effects") && (has("enabled") || has("off"))) {
+        "eye-x"
+    } else if both("dynamic", "range") || has("hdr") {
+        "hdr"
+    } else if has("vignette") {
+        "circle-dotted"
+    } else if has("curves") {
+        "ct-levels"
+    } else if has("hsl") {
+        "color-filter"
+    } else if has("lut") || has("look") {
+        "color-swatch"
+    } else if has("corrections") {
+        "adjustments-horizontal"
+    } else if has("shadows") || has("shadow") || has("midtones") || has("highlights") || has("highlight") {
+        "contrast-2"
+    } else if has("color") || has("colour") || has("lumetri") {
+        "palette"
+    } else if has("gain") {
+        "volume-2"
+    } else if has("bin") || has("folder") {
+        "folder"
+    } else if has("sequence") {
+        "movie"
+    } else if has("layer") || has("overlay") || has("overlays") {
+        "stack-2"
+    } else if has("replace") {
+        "refresh"
+    } else if has("reveal") {
+        "search"
+    } else if has("properties") {
+        "info-circle"
+    } else if has("speed") {
+        "clock"
+    } else if has("ease") || has("interpolation") {
+        "ct-keyframe"
+    } else if has("remove") {
+        "trash-x"
+    } else if has("clear") {
+        "x"
+    } else if has("expand") {
+        "arrows-up-down"
+    } else if has("ellipse") {
+        "circle"
+    } else if has("pen") {
+        "pencil"
+    } else if has("hand") {
+        "hand-stop"
+    } else if both("clip", "enable") {
+        "ct-clip-off"
+    } else if has("back") {
+        "arrow-left"
+    } else if has("audio") {
+        "music"
+    } else if has("video") {
+        "video"
     } else {
         return None;
     })
@@ -856,6 +930,41 @@ mod tests {
         }
         assert_eq!(capture_one("ResetExposure"), capture_one("Exposure"));
         assert_eq!(capture_one("SomethingNew"), None);
+    }
+
+    #[test]
+    fn the_commands_of_an_editing_app_get_a_symbol_we_have_by_their_telling_word() {
+        // (names as an original Premiere profile gives them)
+        for name in [
+            "Select All",
+            "Deselect All",
+            "Clear In And Out",
+            "Toggle Fullscreen Monitor",
+            "Clip Fit To Frame",
+            "Clip Audio Options Gain",
+            "Monitor Monitor Toggle Safe Area",
+            "Lumetri Effects On/Off",
+            "Lock/Unlock Audio Tracks",
+            "Toggle Target Video 1",
+            "Toggle Target Audio 1",
+            "File New Bin",
+            "File New Sequence",
+            "Color High Dynamic Range",
+            "HSL Secondary",
+            "Highlights Wheel",
+            "Sequence Apply Default Audio Transition",
+            "Back",
+        ] {
+            let n = by_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(svg(n).is_some(), "{name}: {n}");
+        }
+        assert_ne!(by_name("Select All"), by_name("Deselect All"));
+        assert_ne!(by_name("Toggle Target Video 1"), by_name("Toggle Target Audio 1"));
+        // the more telling word wins over the kind of track, and half a word is no word
+        assert_ne!(by_name("Lock/Unlock Audio Tracks"), by_name("Toggle Target Audio 1"));
+        for none in ["Mouse Wheel Up", "Background", "Penumbra", "Edit Basics"] {
+            assert_eq!(by_name(none), None, "{none:?}");
+        }
     }
 
     #[test]

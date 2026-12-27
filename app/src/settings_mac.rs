@@ -33,6 +33,8 @@ pub struct Model {
     pub console: u8,
     /// This console always has one screen (a Live): the choice above is not one.
     pub one_screen_only: bool,
+    /// The console only knows the one large screen: that setting is on and greyed out.
+    pub screens_fixed: bool,
     pub vibrate: bool,
     pub show_hints: bool,
     pub letter_tiles: bool,
@@ -566,10 +568,10 @@ impl NativeSettings {
                 tag::ADVANCED => m.advanced,
                 tag::AUTO => m.auto_connect,
                 tag::TAKE_OVER => m.take_over,
-                // (a Live has one screen anyway: shown on, and not to be changed)
+                // (a Live and the later CT have one screen anyway: shown on, and not to be changed)
                 tag::COMBINED => {
-                    b.setEnabled(!m.one_screen_only);
-                    m.combined || m.one_screen_only
+                    b.setEnabled(!m.screens_fixed);
+                    m.combined || m.screens_fixed
                 }
                 tag::VIBRATE => m.vibrate,
                 tag::HINTS => m.show_hints,

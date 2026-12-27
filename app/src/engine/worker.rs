@@ -198,8 +198,11 @@ pub(super) fn premiere_note(l: &mut Live, note: crate::premiere_link::Note, fx: 
             l.wheel_icon = Default::default();
             fx.wheel = true;
         }
-        Note::Done { control, value } => {
+        Note::Done { control, value, ms } => {
             let name = crate::premiere_link::label(&control);
+            if ms >= crate::premiere_link::SLOW_MS {
+                l.logs.push(t!("Premiere Pro: {name} took {ms} ms in Premiere", name = name, ms = ms.to_string()));
+            }
             if crate::premiere_link::worth_logging(&mut l.premiere_logged, &control, Instant::now()) {
                 l.logs.push(format!("Premiere Pro: {name} = {value}"));
             }

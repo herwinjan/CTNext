@@ -183,8 +183,18 @@ function isPassing(error) {
 class Waiting {
   constructor() {
     this.items = [];
+    this.since = {};
   }
-  add(control, step) {
+  // When the turn of this control that is taken now came in (once; undefined when not told).
+  arrived(control) {
+    const at = this.since[control];
+    delete this.since[control];
+    return at;
+  }
+  // (`at`: when it came in; kept from the first of the turns taken together, so the
+  // time a turn took counts from when it was asked)
+  add(control, step, at) {
+    if (at !== undefined && this.since[control] === undefined) this.since[control] = at;
     let there = null;
     for (const i of this.items) if (i.control === control) there = i;
     if (step === 0) {

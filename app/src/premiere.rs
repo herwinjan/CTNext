@@ -119,10 +119,25 @@ pub fn keys(text: &str) -> BTreeMap<String, String> {
 /// The shortcut for a command of the original Premiere Pro plug-in
 /// ("$PremierePro___Commands___global_cmd.edit.copy"): its own context's, else the
 /// command's in another context.
-pub fn shortcut(keys: &BTreeMap<String, String>, raw: &str) -> Option<String> {
+///
+/// The original plug-in's jog dial ("$PremierePro___JogDial") has no command of its
+/// own: turning it steps a frame back or forward and pressing it plays or stops, with
+/// the keys those commands have (Premiere's standard ones when the file has none).
+pub fn shortcut(keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
+    if raw == JOG_DIAL {
+        let (command, standard) = match direction {
+            Some(d) if d < 0 => ("cmd.transport.step.back", "left"),
+            Some(_) => ("cmd.transport.step.forward", "right"),
+            None => ("cmd.transport.toggleplay", "space"),
+        };
+        return Some(keys.get(command).cloned().unwrap_or_else(|| standard.to_string()));
+    }
     let name = raw.strip_prefix("$PremierePro___Commands___")?;
     keys.get(name).or_else(|| keys.get(name.split_once('_').map_or(name, |(_, command)| command))).cloned()
 }
+
+/// The original plug-in's dial for going through the film a frame at a time.
+pub const JOG_DIAL: &str = "$PremierePro___JogDial";
 
 /// Reads a `.kys` file (at most `MAX_FILE`).
 pub fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -168,6 +183,18 @@ pub fn keys_here() -> BTreeMap<String, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_jog_dial_steps_a_frame_with_the_files_keys_and_else_with_premieres_standard_ones() {
+        let jog = |keys: &BTreeMap<String, String>| [Some(-1), Some(1), None].map(|d| shortcut(keys, JOG_DIAL, d));
+        let none = BTreeMap::new();
+        let [back, forward, play] = jog(&none);
+        assert!(back.is_some() && forward.is_some() && play.is_some(), "works without a shortcut file");
+        assert_ne!(back, forward);
+        // a file that gives stepping back another key: that key, the others as before
+        let own = BTreeMap::from([("cmd.transport.step.back".to_string(), "shift+j".to_string())]);
+        assert_eq!(jog(&own), [Some("shift+j".to_string()), forward, play]);
+    }
+
     const FILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <PremiereData Version="3"><shortcuts Version="6"><platform>macintosh</platform><mode.Edit Version="1">
 <context.global Version="1"><itemcount>3</itemcount>
@@ -185,15 +212,15 @@ mod tests {
     #[test]
     fn a_premiere_shortcut_file_gives_each_command_its_keys() {
         let k = keys(FILE);
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.edit.copy").as_deref(), Some("cmd+c"));
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.clip.enable").as_deref(), Some("shift+cmd+e"));
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.history.step.backward").as_deref(), Some("left"));
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___color_cmd.color.autotone").as_deref(), Some("f2"), "after a context with dots in its name");
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___text_cmd.text.select.prev.line").as_deref(), Some("shift+down"));
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.edit.copy", None).as_deref(), Some("cmd+c"));
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.clip.enable", None).as_deref(), Some("shift+cmd+e"));
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.history.step.backward", None).as_deref(), Some("left"));
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___color_cmd.color.autotone", None).as_deref(), Some("f2"), "after a context with dots in its name");
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___text_cmd.text.select.prev.line", None).as_deref(), Some("shift+down"));
         // a profile that names another context: the command's key all the same
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___timeline_cmd.edit.copy").as_deref(), Some("cmd+c"));
-        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.clip.autocolor"), None);
-        assert_eq!(shortcut(&k, "$PremierePro___JsxEffectAdjustment___motionPositionX1"), None);
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___timeline_cmd.edit.copy", None).as_deref(), Some("cmd+c"));
+        assert_eq!(shortcut(&k, "$PremierePro___Commands___global_cmd.clip.autocolor", None), None);
+        assert_eq!(shortcut(&k, "$PremierePro___JsxEffectAdjustment___motionPositionX1", None), None);
     }
 
     /// Premiere's key numbers: characters, F-keys and the special keys; the keypad and

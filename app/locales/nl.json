@@ -1696,5 +1696,7 @@
  "While this app uses a microphone (a call or meeting), this profile stays on the console, whichever app is in front.": "Zolang deze app een microfoon gebruikt (een gesprek of vergadering), blijft dit profiel op de console, welke app er ook vooraan staat.",
  "one large screen": "één groot scherm",
  "three separate screens": "drie losse schermen",
- "Console: {name} (USB {usb}), screens: {screens}": "Console: {name} (USB {usb}), schermen: {screens}"
+ "Console: {name} (USB {usb}), screens: {screens}": "Console: {name} (USB {usb}), schermen: {screens}",
+ "{p0} key(s) of your Premiere Pro profile got a symbol": "{p0} toets(en) van je Premiere Pro-profiel kregen een symbool",
+ "Premiere Pro: {name} took {ms} ms in Premiere": "Premiere Pro: {name} duurde {ms} ms in Premiere"
 }

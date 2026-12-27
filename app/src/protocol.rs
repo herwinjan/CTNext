@@ -13,6 +13,14 @@ pub const VENDOR_ID: u16 = 0x2ec2;
 const RAZER_VENDOR_ID: u16 = 0x1532;
 const RAZER_LIVE: u16 = 0x0d06;
 const LIVE: u16 = 0x0004;
+/// The later CT (its back says V3.00). Its keys and strips are one screen: it confirms
+/// pictures for the three separate screens of the earlier CT and shows none of them.
+const CT_ONE_SCREEN: u16 = 0x0007;
+
+/// Does this USB device only know the one large screen (`DISPLAY_MAIN`)?
+pub fn one_screen_only(vendor: u16, product: u16) -> bool {
+    Model::from_usb(vendor, product) == Some(Model::Live) || (vendor, product) == (VENDOR_ID, CT_ONE_SCREEN)
+}
 
 /// Which console. They speak the same protocol, with the same numbers for the knobs and
 /// the round buttons; the Live is the top half of the CT: no wheel, no square buttons,

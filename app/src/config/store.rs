@@ -54,6 +54,7 @@ impl Default for Config {
             agent_access: false,
             model_choice: None,
             last_model: Default::default(),
+            last_one_screen: false,
             load_problem: None,
             save_blocked: false,
         }
