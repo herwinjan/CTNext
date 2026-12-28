@@ -1409,10 +1409,11 @@ impl CtnextApp {
         use rfd::{MessageDialog, MessageLevel};
         let title = t!("Connect Premiere Pro");
         let mut linked: usize = self.cfg.profiles.iter_mut().map(crate::premiere_link::relink).sum();
-        // the original's jog dial: a frame back or forward with Premiere's own keys
+        // the original's dials for going through the film (jog, steps, shuttle): with
+        // Premiere's own keys
         let keys = crate::premiere::keys_here();
         let mut jog = |raw: &str, d: Option<i32>| {
-            (raw == crate::premiere::JOG_DIAL).then(|| crate::premiere::shortcut(&keys, raw, d).map(|keys| Action::Shortcut { keys })).flatten()
+            crate::premiere::is_dial(raw).then(|| crate::premiere::shortcut(&keys, raw, d).map(|keys| Action::Shortcut { keys })).flatten()
         };
         linked += self.cfg.profiles.iter_mut().map(|p| crate::original_import::relink_with(p, &mut jog)).sum::<usize>();
         // a Premiere profile taken over by an earlier version: symbols for the names known since

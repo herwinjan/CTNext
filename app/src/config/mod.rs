@@ -1571,6 +1571,12 @@ pub struct Config {
     /// A short buzz on the console confirms each button press.
     #[serde(default = "yes")]
     pub vibrate: bool,
+    /// How far from the middle of the wheel screen (in points; its edge is at 120) the
+    /// rim begins where a short still touch is one the console made up. Only in the
+    /// settings file, for a console whose made-up touches come further inside than
+    /// usual (the owner's: seen from 85 on, 28 Dec); the standard is what was seen first.
+    #[serde(default = "ghost_rim_standard")]
+    pub ghost_rim: u16,
     /// The language of CTnext ("" = the one of macOS; "en", "nl", …).
     #[serde(default)]
     pub language: String,
@@ -1601,6 +1607,15 @@ pub struct Config {
     /// Off until the owner turns it on.
     #[serde(default)]
     pub agent_access: bool,
+}
+
+pub const GHOST_RIM: u16 = 97;
+/// The rim never begins nearer the middle than this (the areas of a wheel page are
+/// there) and never beyond the screen's edge.
+pub const GHOST_RIM_RANGE: std::ops::RangeInclusive<u16> = 70..=120;
+
+fn ghost_rim_standard() -> u16 {
+    GHOST_RIM
 }
 
 fn yes() -> bool {

@@ -78,6 +78,8 @@ if [[ "$MODE" == "--dmg" ]]; then
 else
   cargo build --release --locked --workspace
 fi
+# what earlier versions left in the build folder goes (it only grows otherwise)
+./tidy.sh || true
 
 WORK=$(mktemp -d)
 APP="$WORK/$APP_NAME.app"

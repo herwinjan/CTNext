@@ -6,15 +6,16 @@ use super::*;
 /// outer rim (where the ring is, beyond the buttons) without moving. Seen: 10-30 ms,
 /// standing still, 105-116 points from the centre. Only there: a quick real tap lasts
 /// as briefly (seen: 9-43 ms in the middle, on 2 Dec), so shortness alone says nothing.
-pub(super) fn is_ghost(sx: u16, sy: u16, x: u16, y: u16, held: Duration) -> bool {
+pub(super) fn is_ghost(sx: u16, sy: u16, x: u16, y: u16, held: Duration, rim: u16) -> bool {
     let still = sx.abs_diff(x) <= 3 && sy.abs_diff(y) <= 3;
-    still && on_rim(sx, sy) && held < WHEEL_RIM_TAP_MIN
+    still && on_rim(sx, sy, rim) && held < WHEEL_RIM_TAP_MIN
 }
 
 /// On the wheel screen's outer rim, where the console's made-up touches come (seen
 /// from 98 points from the centre on; the middles of a wheel page's areas are nearer).
-fn on_rim(x: u16, y: u16) -> bool {
-    ((x as f32 - 120.0).powi(2) + (y as f32 - 120.0).powi(2)).sqrt() > 97.0
+/// `rim`: how far from the centre it begins (`Config::ghost_rim`).
+fn on_rim(x: u16, y: u16, rim: u16) -> bool {
+    ((x as f32 - 120.0).powi(2) + (y as f32 - 120.0).powi(2)).sqrt() > f32::from(rim)
 }
 
 /// A still touch this short on a spot where ghosts came in the last minute is a ghost
@@ -71,7 +72,7 @@ fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> 
     // (seen on 14 Dec: 45,195 to 51,191, coming and going during swipes, dozens in a few
     // seconds; the owner's swipes start 60 to 70 points from the middle, the rim is 98).
     // Left out, it is no second finger that undoes the swipe.
-    if down && on_rim(x, y) && live.wheel_last.is_some_and(|l| !near(l)) {
+    if down && on_rim(x, y, live.ghost_rim) && live.wheel_last.is_some_and(|l| !near(l)) {
         if live.trace {
             live.logs.push(t!("Wheel screen: touch at {x},{y} left out (made up by the console while a finger is down)", x = x, y = y));
         }
@@ -82,7 +83,7 @@ fn second_finger(live: &mut Live, x: u16, y: u16, ended: bool, now: Instant) -> 
     // the made-up one's end is left out by the check above. (Taken for two fingers, the
     // swipe was lost, and lifted quickly it was a tap with two fingers: back to the
     // page's wheel.)
-    let ghost_first = live.wheel_touch.is_some_and(|(sx, sy, _, _)| on_rim(sx, sy) && live.wheel_last == Some((sx, sy)));
+    let ghost_first = live.wheel_touch.is_some_and(|(sx, sy, _, _)| on_rim(sx, sy, live.ghost_rim) && live.wheel_last == Some((sx, sy)));
     if down && !ended && ghost_first && live.wheel_two.is_none() && live.wheel_last.is_some_and(|l| !near(l)) {
         if live.trace {
             live.logs.push(t!("Wheel screen: a finger at {x},{y} takes the place of a touch made up by the console", x = x, y = y));
@@ -652,7 +653,7 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
         // at the same spot near its edge while nobody touches it: a real tap is longer.
         let ghost = touch.is_some_and(|(sx, sy, at, _)| {
             let held = now.duration_since(at);
-            is_ghost(sx, sy, x, y, held) || (on_rim(sx, sy) && live.ghost_spot_near(sx, sy, x, y, held, now))
+            is_ghost(sx, sy, x, y, held, live.ghost_rim) || (on_rim(sx, sy, live.ghost_rim) && live.ghost_spot_near(sx, sy, x, y, held, now))
         });
         if ghost && let Some((sx, sy, _, _)) = touch {
             live.remember_ghost(sx, sy, now);
@@ -781,8 +782,15 @@ pub(super) fn wheel_touched(live: &mut Live, x: u16, y: u16, ended: bool, now: I
             }
         } else if let Some(item) = wp.items.get(zone) {
             if item.left != Action::None || item.right != Action::None {
-                did = live.wheel_item != Some(zone);
-                live.wheel_item = Some(zone);
+                // the first tap chooses the area for the wheel; a tap on the area that
+                // is chosen already does what it has for a press (stop, play)
+                if live.wheel_item == Some(zone) && item.press != Action::None {
+                    apply(live, item.press.clone(), fx);
+                    did = true;
+                } else {
+                    did = live.wheel_item != Some(zone);
+                    live.wheel_item = Some(zone);
+                }
             } else if item.press != Action::None {
                 let from = live.wheel_page;
                 apply(live, item.press.clone(), fx);

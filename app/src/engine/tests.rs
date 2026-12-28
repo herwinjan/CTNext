@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{Config, FnTo};
+use crate::config::{Config, FnTo, GHOST_RIM};
 
 /// A finger that has been on the wheel screen for a moment (a real tap, no ghost).
 fn age_touch(l: &mut Live) {
@@ -12,16 +12,24 @@ fn age_touch(l: &mut Live) {
 fn a_short_still_touch_on_the_rim_is_a_ghost_and_a_quick_real_tap_is_not() {
     let ms = Duration::from_millis;
     for (x, y, t) in [(46, 194, 11), (44, 195, 11), (164, 227, 10), (45, 195, 30), (51, 190, 11), (45, 195, 90)] {
-        assert!(is_ghost(x, y, x, y, ms(t)), "{x},{y} {t} ms");
+        assert!(is_ghost(x, y, x, y, ms(t), GHOST_RIM), "{x},{y} {t} ms");
     }
     // real taps: in the middle, or on the rim but longer, or moving
-    assert!(!is_ghost(120, 200, 120, 200, ms(60)));
+    assert!(!is_ghost(120, 200, 120, 200, ms(60), GHOST_RIM));
     // quick real taps in the middle (on Tone Curve, 2 Dec): as short as a ghost
     for (x, y, t) in [(121, 63, 9), (121, 60, 32), (125, 72, 32), (120, 62, 11)] {
-        assert!(!is_ghost(x, y, x, y, ms(t)), "{x},{y} {t} ms");
+        assert!(!is_ghost(x, y, x, y, ms(t), GHOST_RIM), "{x},{y} {t} ms");
     }
-    assert!(!is_ghost(45, 195, 45, 195, ms(150)));
-    assert!(!is_ghost(45, 195, 60, 180, ms(80)));
+    assert!(!is_ghost(45, 195, 45, 195, ms(150), GHOST_RIM));
+    assert!(!is_ghost(45, 195, 60, 180, ms(80), GHOST_RIM));
+    // a console whose made-up touches come further inside (28 Dec: 60,180 and 54,187,
+    // 9 to 30 ms): taps with the standard rim, ghosts with a rim set nearer the middle;
+    // a quick tap in the middle stays one
+    for (x, y, t) in [(60, 180, 11), (54, 187, 30), (52, 189, 11)] {
+        assert!(!is_ghost(x, y, x, y, ms(t), GHOST_RIM), "{x},{y} {t} ms");
+        assert!(is_ghost(x, y, x, y, ms(t), 80), "{x},{y} {t} ms");
+    }
+    assert!(!is_ghost(121, 63, 121, 63, ms(9), 80));
 }
 
 #[test]
@@ -64,6 +72,34 @@ fn ghost_touches_of_the_wheel_screen_are_ignored() {
     age_touch(&mut l);
     handle_input(&mut l, InputEvent::WheelTouch { x: 120, y: 200, id: 1, ended: true }, &mut fx);
     assert_eq!(fx.run(), vec![Action::Shortcut { keys: "a".into() }]);
+}
+
+#[test]
+fn the_first_tap_on_a_wheel_area_that_turns_chooses_it_and_the_next_does_its_press() {
+    use crate::config::{KnobBinding, WheelLayout, WheelPage};
+    let key = |k: &str| Action::Shortcut { keys: k.into() };
+    let mut p = crate::config::Profile::general();
+    let shuttle = KnobBinding { left: key("j"), right: key("l"), press: key("k"), ..Default::default() };
+    let other = KnobBinding { left: key("left"), right: key("right"), ..Default::default() };
+    p.wheel_pages = vec![WheelPage { name: "K".into(), layout: WheelLayout::Halves, items: vec![other, shuttle], ..Default::default() }];
+    p.wheel_default = Some(0);
+    let mut l = Live::new(vec![p], 8, false, false);
+    let tap = |l: &mut Live, y: u16, id: u8| {
+        let mut fx = Fx::default();
+        handle_input(l, InputEvent::WheelTouch { x: 120, y, id, ended: false }, &mut fx);
+        age_touch(l);
+        handle_input(l, InputEvent::WheelTouch { x: 120, y, id, ended: true }, &mut fx);
+        fx.run()
+    };
+    // the lower half: chosen by the first tap (nothing pressed), stopped by the second
+    assert!(tap(&mut l, 200, 1).is_empty());
+    let chosen = l.wheel_item;
+    assert_eq!(tap(&mut l, 200, 2), vec![key("k")]);
+    assert_eq!(l.wheel_item, chosen);
+    // an area without a press: a second tap does nothing, as before
+    assert!(tap(&mut l, 40, 3).is_empty());
+    assert_ne!(l.wheel_item, chosen);
+    assert!(tap(&mut l, 40, 4).is_empty());
 }
 
 #[test]

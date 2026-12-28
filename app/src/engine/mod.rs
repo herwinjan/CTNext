@@ -85,6 +85,8 @@ pub struct Live {
     pub settings_changed: bool,
     /// A short buzz confirms each button press (setting "Trilletje bij knopdruk").
     pub vibrate: bool,
+    /// Where the wheel screen's rim begins (see `Config::ghost_rim`).
+    pub ghost_rim: u16,
     /// A Lightroom tool is open (crop, masking, spot removal...): its own pages
     /// and, for crop and masking, its own wheel.
     pub crop: Option<ToolMode>,
@@ -585,6 +587,7 @@ impl Live {
             generation: 1,
             settings_changed: false,
             vibrate: true,
+            ghost_rim: crate::config::GHOST_RIM,
             crop: None,
             wheel_page: None,
             wheel_item: None,

@@ -120,15 +120,15 @@ pub fn keys(text: &str) -> BTreeMap<String, String> {
 /// ("$PremierePro___Commands___global_cmd.edit.copy"): its own context's, else the
 /// command's in another context.
 ///
-/// The original plug-in's jog dial ("$PremierePro___JogDial") has no command of its
-/// own: turning it steps a frame back or forward and pressing it plays or stops, with
-/// the keys those commands have (Premiere's standard ones when the file has none).
+/// The original plug-in's dials for going through the film (see `DIALS`) have no
+/// command of their own: turning one presses the key of a command of Premiere each
+/// step, and pressing it another (Premiere's standard keys when the file has none).
 pub fn shortcut(keys: &BTreeMap<String, String>, raw: &str, direction: Option<i32>) -> Option<String> {
-    if raw == JOG_DIAL {
+    if let Some((_, back, forward, press)) = DIALS.iter().find(|d| d.0 == raw) {
         let (command, standard) = match direction {
-            Some(d) if d < 0 => ("cmd.transport.step.back", "left"),
-            Some(_) => ("cmd.transport.step.forward", "right"),
-            None => ("cmd.transport.toggleplay", "space"),
+            Some(d) if d < 0 => *back,
+            Some(_) => *forward,
+            None => *press,
         };
         return Some(keys.get(command).cloned().unwrap_or_else(|| standard.to_string()));
     }
@@ -138,6 +138,26 @@ pub fn shortcut(keys: &BTreeMap<String, String>, raw: &str, direction: Option<i3
 
 /// The original plug-in's dial for going through the film a frame at a time.
 pub const JOG_DIAL: &str = "$PremierePro___JogDial";
+
+/// A command of Premiere and its standard key.
+type Key = (&'static str, &'static str);
+const PLAY: Key = ("cmd.transport.toggleplay", "space");
+
+/// The original plug-in's dials for going through the film: what a step back, a step
+/// forward and a press do. The shuttle plays: each step forward plays faster (or
+/// slower backward), each step back the other way, as Premiere's own J and L keys do;
+/// a press stops it (K).
+const DIALS: [(&str, Key, Key, Key); 4] = [
+    (JOG_DIAL, ("cmd.transport.step.back", "left"), ("cmd.transport.step.forward", "right"), PLAY),
+    ("$PremierePro___Step1", ("cmd.transport.step.back", "left"), ("cmd.transport.step.forward", "right"), PLAY),
+    ("$PremierePro___Step5", ("cmd.transport.step.back.five", "shift+left"), ("cmd.transport.step.forward.five", "shift+right"), PLAY),
+    ("$PremierePro___ShuttleDial", ("cmd.transport.shuttle.left", "j"), ("cmd.transport.shuttle.right", "l"), ("cmd.transport.shuttle.stop", "k")),
+];
+
+/// Is this one of the original plug-in's dials for going through the film?
+pub fn is_dial(raw: &str) -> bool {
+    DIALS.iter().any(|d| d.0 == raw)
+}
 
 /// Reads a `.kys` file (at most `MAX_FILE`).
 pub fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -193,6 +213,22 @@ mod tests {
         // a file that gives stepping back another key: that key, the others as before
         let own = BTreeMap::from([("cmd.transport.step.back".to_string(), "shift+j".to_string())]);
         assert_eq!(jog(&own), [Some("shift+j".to_string()), forward, play]);
+    }
+
+    #[test]
+    fn every_dial_for_going_through_the_film_turns_two_ways_and_the_shuttle_stops_on_its_own_key() {
+        let none = BTreeMap::new();
+        let of = |raw: &str| [Some(-1), Some(1), None].map(|d| shortcut(&none, raw, d));
+        for (raw, ..) in DIALS {
+            assert!(is_dial(raw));
+            let [back, forward, press] = of(raw);
+            assert!(back.is_some() && forward.is_some() && press.is_some(), "{raw}");
+            assert_ne!(back, forward, "{raw}");
+        }
+        // five frames is another step than one, and the shuttle's press is not play
+        assert_ne!(of("$PremierePro___Step5")[0], of("$PremierePro___Step1")[0]);
+        assert_ne!(of("$PremierePro___ShuttleDial")[2], of(JOG_DIAL)[2]);
+        assert!(!is_dial("$PremierePro___Zoom") && shortcut(&none, "$PremierePro___Zoom", Some(1)).is_none());
     }
 
     const FILE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

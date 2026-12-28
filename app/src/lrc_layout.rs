@@ -68,6 +68,7 @@ fn read_stored(text: &str) -> Option<crate::lp5::Original> {
         app: String::new(),
         bundle: String::new(),
         pictures: Default::default(),
+        designs: Default::default(),
         home: String::new(),
         parts,
     })

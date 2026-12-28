@@ -1977,6 +1977,8 @@ fn settings_into(l: &mut Live, cfg: &Config) {
     l.follow = cfg.follow_front_app;
     l.trace = cfg.advanced;
     l.vibrate = cfg.vibrate;
+    // (a damaged or hand-typed number stays inside what a rim can be)
+    l.ghost_rim = cfg.ghost_rim.clamp(*crate::config::GHOST_RIM_RANGE.start(), *crate::config::GHOST_RIM_RANGE.end());
     l.show_hints = cfg.show_hints;
     l.letter_tiles = cfg.letter_tiles;
     l.wheel_ring = cfg.wheel_ring;

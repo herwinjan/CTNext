@@ -52,6 +52,8 @@ struct Source<'a> {
     own: Vec<&'a Part>,
     /// The pictures the file holds for controls (see `Original::pictures`).
     pictures: &'a BTreeMap<String, Vec<u8>>,
+    /// The looks the person gave controls themselves (see `Original::designs`).
+    designs: &'a BTreeMap<String, crate::lp5::Design>,
     /// The shortcut of a command of the app's plug-in, when that is known for sure (for a
     /// press, or for turning left (-1) or right (1)).
     app_keys: &'a dyn Fn(&str, Option<i32>) -> Option<String>,
@@ -422,6 +424,19 @@ pub fn store_pictures(profile: &mut Profile, pictures: &BTreeMap<String, Vec<u8>
             }
         }
     }
+    // (a dial has a picture only from the look the person made for it)
+    let dials = profile.pages.iter_mut().chain(profile.knob_pages.iter_mut()).flat_map(|p| p.knobs.iter_mut());
+    let wheels = profile.wheel_pages.iter_mut().flat_map(|w| w.items.iter_mut().chain(std::iter::once(&mut w.turn)));
+    for knob in dials.chain(wheels).chain(std::iter::once(&mut profile.wheel)) {
+        let Some(command) = knob.icon.strip_prefix(PICTURE) else { continue };
+        match pictures.get(command).and_then(|bytes| store(bytes)) {
+            Some(path) => {
+                knob.icon = path;
+                stored += 1;
+            }
+            None => knob.icon.clear(),
+        }
+    }
     stored
 }
 
@@ -736,6 +751,25 @@ impl Source<'_> {
         // The picture the person put on the key themselves, when the file holds one: it
         // is the whole key (its name is drawn in it). Named here; `store_pictures`
         // puts the picture itself in place.
+        // The look they made for it in the original's own editor goes first: its colour,
+        // its drawing (in the key's ink, like a symbol) and the text they typed. A
+        // command that cannot run yet keeps the colour that says so.
+        if let Some(look) = self.designs.get(&press.to_lowercase()) {
+            let mut key = key;
+            if key.color != UNAVAILABLE {
+                // (filled: the colour as they chose it, not a dark shade of it)
+                key.color = look.color;
+                key.style = crate::config::KeyStyle::Filled;
+            }
+            if look.drawing {
+                key.icon = format!("{PICTURE}{}", crate::lp5::design_picture(&press.to_lowercase()));
+                key.icon_tint = true;
+            }
+            if let Some(text) = &look.text {
+                key.label = text.clone();
+            }
+            return key;
+        }
         match self.pictures.contains_key(&press.to_lowercase()) {
             true => KeyBinding { icon: format!("{PICTURE}{}", press.to_lowercase()), icon_tint: false, style: crate::config::KeyStyle::IconOnly, ..key },
             false => key,
@@ -745,7 +779,19 @@ impl Source<'_> {
     fn knob(&self, turn: &str, press: &str) -> KnobBinding {
         let label = if turn.is_empty() { self.title(press) } else { self.title(turn) };
         let (icon, icon_tint) = symbol(if turn.is_empty() { press } else { turn }, &label);
+        // the look they made for the dial themselves (see `key`)
+        let own = if turn.is_empty() { press } else { turn }.to_lowercase();
+        let look = self.designs.get(&own);
+        let (label, icon, icon_tint) = match look {
+            Some(l) => (
+                l.text.clone().unwrap_or(label),
+                if l.drawing { format!("{PICTURE}{}", crate::lp5::design_picture(&own)) } else { icon },
+                l.drawing || icon_tint,
+            ),
+            None => (label, icon, icon_tint),
+        };
         KnobBinding {
+            color: look.map_or([0, 0, 0], |l| l.color),
             label,
             left: self.command(turn, Some(-1), 0),
             right: self.command(turn, Some(1), 0),
@@ -759,7 +805,7 @@ impl Source<'_> {
             },
             icon,
             icon_tint,
-            ..Default::default()
+            ..KnobBinding::default()
         }
     }
 
@@ -789,6 +835,10 @@ impl Source<'_> {
                         item.left = Action::None;
                         item.right = Action::None;
                         item.press = self.command(a, None, 0);
+                    } else if crate::premiere::is_dial(a) {
+                        // a dial for going through the film: a tap on its area, once
+                        // chosen, plays or stops
+                        item.press = Some(self.command(a, None, 0)).filter(|p| !open(p)).unwrap_or(Action::None);
                     }
                     item
                 })
@@ -1357,6 +1407,7 @@ pub fn profile_from(original: &Original, app_keys: &dyn Fn(&str, Option<i32>) ->
         work: std::cell::Cell::new(MAX_WORK),
         own: of("Eigen actie", 1000),
         pictures: &original.pictures,
+        designs: &original.designs,
         app_keys,
     };
     let mut profile = Profile::general();
@@ -2306,6 +2357,7 @@ mod tests {
                 turns: of("Draaimacro"),
                 own: vec![],
                 pictures: &original.pictures,
+                designs: &original.designs,
                 app_keys: &no_keys,
                 work: std::cell::Cell::new(work),
             }
@@ -2737,6 +2789,39 @@ mod tests {
         assert_eq!(store_pictures(&mut again, &original.pictures, |_| None), 0);
         assert!(again.pages.iter().flat_map(|p| &p.keys).all(|k| k.icon.is_empty() || k.icon.starts_with("tabler:")));
         assert_eq!(store_pictures(&mut profile, &original.pictures, crate::icons::store_picture), 0);
+    }
+
+    /// The look the person made for a key in the original's own editor: its colour, its
+    /// text and its drawing in the key's ink; without one the key is as before.
+    #[test]
+    fn a_key_gets_the_look_its_owner_made_for_it() {
+        let plain = profile_from(&sample(), &no_keys).profile;
+        let mut original = sample();
+        let command = "$@generic___@keyboardshortcut___controlorcommand+keya";
+        let png =
+            crate::icons::drawing_png(r#"<svg width="32" height="32" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="24" height="24"/></svg>"#)
+                .unwrap();
+        original.pictures.insert(crate::lp5::design_picture(command), png.clone());
+        let look = crate::lp5::Design { color: [10, 150, 20], drawing: true, text: Some("Mine".into()) };
+        original.designs.insert(command.into(), look.clone());
+        // (one for a command that cannot run yet)
+        original.designs.insert("$@generic___@macro___m1".into(), crate::lp5::Design { drawing: false, text: Some("Not yet".into()), ..look });
+        let mut profile = profile_from(&original, &no_keys).profile;
+        assert_eq!(store_pictures(&mut profile, &original.pictures, crate::icons::store_picture), 1);
+        let page = at(&profile.pages, "Basics");
+        let i = profile.pages[page].keys.iter().position(|k| k.icon_tint && k.label == "Mine").unwrap();
+        let (key, before) = (&profile.pages[page].keys[i], &plain.pages[page].keys[i]);
+        assert_eq!(key.color, [10, 150, 20]);
+        assert_ne!(key.color, before.color);
+        assert_eq!(std::fs::read(&key.icon).unwrap(), png);
+        // what it does is what it did
+        assert_eq!(key.action, before.action);
+        // a command that cannot run yet keeps the colour that says so, with their text
+        let (open, was) = (&profile.pages[page].keys[2], &plain.pages[page].keys[2]);
+        assert_eq!((open.color, open.label.as_str()), (was.color, "Not yet"));
+        // a key without a look is as it was
+        let (other, was) = (&profile.pages[page].keys[0], &plain.pages[page].keys[0]);
+        assert_eq!((other.color, &other.label, &other.icon), (was.color, &was.label, &was.icon));
     }
 
     #[test]

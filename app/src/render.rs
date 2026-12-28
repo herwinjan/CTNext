@@ -250,6 +250,46 @@ impl Canvas {
     }
 }
 
+/// A channel this dark or darker is the black of a picture's ground.
+const GROUND_DARK: u8 = 24;
+
+/// A picture drawn on a black ground, with that ground taken out: how light a pixel is
+/// becomes how much of it is seen, so what is drawn keeps its colour and its soft edges.
+/// None when the picture has no black ground: one with see-through parts, or one whose
+/// outer edge is not (nearly) all black, such as a photo.
+pub fn without_black_ground(img: &Rgba) -> Option<Rgba> {
+    let (w, h) = (img.w, img.h);
+    if w < 3 || h < 3 || img.px.len() != w * h * 4 {
+        return None;
+    }
+    let at = |x: usize, y: usize| &img.px[(y * w + x) * 4..(y * w + x) * 4 + 4];
+    if img.px.as_chunks::<4>().0.iter().any(|p| p[3] < 250) {
+        return None;
+    }
+    let edge = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((1..h - 1).flat_map(|y| [(0, y), (w - 1, y)]));
+    let (mut all, mut dark) = (0usize, 0usize);
+    for (x, y) in edge {
+        all += 1;
+        dark += usize::from(at(x, y)[..3].iter().all(|c| *c <= GROUND_DARK));
+    }
+    // (a mark may touch the edge here and there)
+    if dark * 20 < all * 19 {
+        return None;
+    }
+    let mut px = Vec::with_capacity(img.px.len());
+    for p in img.px.as_chunks::<4>().0 {
+        let light = p[..3].iter().copied().max().unwrap_or(0);
+        if light <= GROUND_DARK {
+            px.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            // as light as it can be at this strength: laid over black it is the pixel it was
+            let up = |c: u8| (u32::from(c) * 255 / u32::from(light)).min(255) as u8;
+            px.extend_from_slice(&[up(p[0]), up(p[1]), up(p[2]), light]);
+        }
+    }
+    Some(Rgba { w, h, px })
+}
+
 pub fn hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
     let i = (h * 6.0).floor();
     let f = h * 6.0 - i;
@@ -546,6 +586,20 @@ impl Renderer {
         }
     }
 
+    /// The picture for a key that has a colour: one drawn on a black ground (as the
+    /// pictures of an original profile are) without that ground, so the key's colour
+    /// shows around what is drawn instead of a black box. Any other picture as it is.
+    fn icon_on_colour(&self, path: &str) -> Option<Arc<Rgba>> {
+        let pic = self.icon(path)?;
+        let cut = format!("{path}\0no ground");
+        if let Some(known) = self.icons.borrow().get(&cut) {
+            return known.clone().or(Some(pic));
+        }
+        let made = without_black_ground(&pic).map(Arc::new);
+        self.icons.borrow_mut().insert(cut, made.clone());
+        made.or(Some(pic))
+    }
+
     /// A picture from disk, loaded once.
     pub fn icon(&self, path: &str) -> Option<Arc<Rgba>> {
         if path.is_empty() {
@@ -691,7 +745,9 @@ impl Renderer {
     pub fn key_styled(&self, label: &str, color: [u8; 3], pressed: bool, icon: &str, tint: bool, look: &Look) -> Canvas {
         use crate::config::KeyStyle;
         let mut c = Canvas::new(90, 90, [0, 0, 0]);
-        let pic = self.icon(icon);
+        // (a symbol is drawn in one colour and has no ground; on a black key a black
+        // ground is not seen)
+        let pic = if tint || color == [0, 0, 0] { self.icon(icon) } else { self.icon_on_colour(icon) };
         if label.is_empty() && color == [0, 0, 0] && pic.is_none() {
             return c;
         }
@@ -1671,6 +1727,45 @@ mod blocks {
         }
         let mut c = Canvas::new(10, 10, [0, 0, 0]);
         c.rounded_rect(5.0, 5.0, 4.0, 9.0, 3.0, [1, 1, 1]);
+    }
+
+    /// A picture with a black ground (an original profile's) on a key with a colour:
+    /// the colour shows where the ground was, the mark stays. A photo stays whole, and
+    /// on a black key nothing changes.
+    #[test]
+    fn a_pictures_black_ground_makes_way_for_the_keys_colour() {
+        let r = Renderer::new();
+        // black, a light square in its middle
+        let mut px = [0u8, 0, 0, 255].repeat(60 * 60);
+        for y in 20..40 {
+            for x in 20..40 {
+                px[(y * 60 + x) * 4..(y * 60 + x) * 4 + 3].copy_from_slice(&[240, 240, 240]);
+            }
+        }
+        r.icons.borrow_mut().insert("mark".into(), Some(Arc::new(Rgba { w: 60, h: 60, px })));
+        r.icons.borrow_mut().insert(
+            "photo".into(),
+            Some(Arc::new(Rgba { w: 60, h: 60, px: [10, 10, 10, 255].repeat(60 * 59).into_iter().chain([200, 180, 90, 255].repeat(60)).collect() })),
+        );
+        let look = Look { style: crate::config::KeyStyle::IconOnly, ..Look::default() };
+        let px = |c: &Canvas, x: usize, y: usize| {
+            let i = (y * c.w + x) * 4;
+            [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]]
+        };
+        let red = [200, 30, 30];
+        let empty = r.key_styled("", red, false, "", false, &look);
+        let marked = r.key_styled("", red, false, "mark", false, &look);
+        // where the picture's ground is: the key as it is without a picture
+        assert_eq!(px(&marked, 12, 12), px(&empty, 12, 12));
+        assert_ne!(px(&marked, 12, 12), [0, 0, 0]);
+        // the mark itself is there, light
+        assert!(luminance(px(&marked, 45, 45)) > luminance(px(&empty, 45, 45)));
+        // a picture whose edge is not black is no mark on a ground: all of it stays
+        let photo = r.key_styled("", red, false, "photo", false, &look);
+        assert_ne!(px(&photo, 45, 20), px(&empty, 45, 20));
+        // on a black key the picture is as it was
+        assert!(without_black_ground(&r.icon("photo").unwrap()).is_none());
+        assert_eq!(px(&r.key_styled("", [0, 0, 0], false, "mark", false, &look), 45, 45), [240, 240, 240]);
     }
 
     #[test]

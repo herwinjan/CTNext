@@ -20,6 +20,50 @@ pub struct Part {
     pub raw: Value,
 }
 
+/// The look the person gave a control in the original's own editor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Design {
+    pub color: [u8; 3],
+    /// A drawing goes with it (see `Original::designs`).
+    pub drawing: bool,
+    /// The text they typed for it ("Exp" for Exposure), when it is shown.
+    pub text: Option<String>,
+}
+
+/// Under which name `Original::pictures` holds the drawing of a command's design.
+pub fn design_picture(command: &str) -> String {
+    format!("design:{command}")
+}
+
+/// The largest design file taken in, and the most of them.
+const MAX_DESIGN: u64 = 600_000;
+const MAX_DESIGNS: usize = 1000;
+
+/// A design file's look and its drawing as a PNG. None when the file is not one.
+fn design(text: &str) -> Option<(Design, Option<Vec<u8>>)> {
+    use base64::Engine;
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    // (the colour is written as one number: see-through, red, green, blue)
+    let ground = v["backgroundColor"].as_u64()?;
+    let color = [(ground >> 16) as u8, (ground >> 8) as u8, ground as u8];
+    let items: Vec<&Value> = v["items"].as_array().into_iter().flatten().take(16).filter(|i| i["isVisible"].as_bool() == Some(true)).collect();
+    let drawing =
+        items.iter().filter(|i| i["itemType"] == "Image").filter_map(|i| i["image"].as_str()).filter(|s| s.len() <= MAX_DESIGN as usize).find_map(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(s.trim())
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|svg| crate::icons::drawing_png(&svg))
+        });
+    let text = items
+        .iter()
+        .filter(|i| i["itemType"] == "Text")
+        .filter_map(|i| i["text"].as_str())
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect::<String>())
+        .find(|t| !t.is_empty());
+    Some((Design { color, drawing: drawing.is_some(), text }, drawing))
+}
+
 /// An imported original profile.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Original {
@@ -38,6 +82,11 @@ pub struct Original {
     /// the control (in small letters) and the picture, a PNG. Not kept in the settings.
     #[serde(skip)]
     pub pictures: std::collections::BTreeMap<String, Vec<u8>>,
+    /// The looks the person gave controls in the original's own editor (colour, a
+    /// drawing, a text), by the control's command in small letters. A look's drawing
+    /// is in `pictures` under `design_picture` of that command. Not kept in the settings.
+    #[serde(skip)]
+    pub designs: std::collections::BTreeMap<String, Design>,
     /// The workspace its Home button goes to (the workspace's id); empty when the file
     /// does not say.
     #[serde(default)]
@@ -73,7 +122,12 @@ const MAX_ALL_PICTURES: u64 = 40_000_000;
 /// signs a file name cannot hold as "%7C" (that is "|"). In small letters, as the file
 /// is not sure of its capitals ("$@generic", "$@Generic").
 fn picture_command(entry: &str) -> Option<String> {
-    let name = entry.strip_prefix("ActionImages/")?.strip_suffix(".png")?;
+    entry_command(entry, "ActionImages/", ".png")
+}
+
+/// The same for any folder of the file whose entries are named by a command.
+fn entry_command(entry: &str, folder: &str, ending: &str) -> Option<String> {
+    let name = entry.strip_prefix(folder)?.strip_suffix(ending)?;
     if name.is_empty() || name.len() > 300 || name.contains('/') {
         return None;
     }
@@ -139,6 +193,26 @@ pub fn read(path: &std::path::Path) -> Result<Original, String> {
             original.pictures.insert(command, bytes);
         }
     }
+    // the looks the person made in the original's own editor (a damaged one is left out)
+    let names: Vec<String> =
+        zip.file_names().filter_map(|n| n.ok()).filter(|n| n.starts_with("ActionIcons/")).take(MAX_DESIGNS).map(|n| n.to_string()).collect();
+    for name in names {
+        let Some(command) = entry_command(&name, "ActionIcons/", ".ict") else { continue };
+        let Ok(entry) = zip.by_name(&name) else { continue };
+        if entry.size() == 0 || entry.size() > MAX_DESIGN {
+            continue;
+        }
+        let mut text = String::new();
+        if entry.take(MAX_DESIGN).read_to_string(&mut text).is_err() {
+            continue;
+        }
+        let Some((look, drawing)) = design(&text) else { continue };
+        if let Some(png) = drawing.filter(|png| png.len() as u64 <= room) {
+            room = room.saturating_sub(png.len() as u64);
+            original.pictures.insert(design_picture(&command), png);
+        }
+        original.designs.insert(command, look);
+    }
     Ok(original)
 }
 
@@ -176,6 +250,7 @@ pub fn from_profile_info(text: &str) -> Result<Original, String> {
         app: String::new(),
         bundle: String::new(),
         pictures: Default::default(),
+        designs: Default::default(),
         // (several modes: the first one is the app's main mode)
         home: info["layout"]["layoutModes"]
             .as_array()
@@ -307,6 +382,48 @@ mod against_the_old_export {
         assert!(read.is_err());
     }
 
+    /// A look made in the original's editor: its colour, its shown text and its drawing.
+    /// From outside: a damaged one, one without a colour, a drawing that is none or that
+    /// points outside itself gives no look or no drawing, never a crash.
+    #[test]
+    fn a_design_gives_its_colour_text_and_drawing_and_a_damaged_one_none() {
+        use base64::Engine;
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let file = |image: &str, shown: bool| {
+            format!(
+                r#"{{"backgroundColor":4278884118,"items":[{{"itemType":"Image","isVisible":{shown},"image":"{image}"}},{{"itemType":"Text","isVisible":false,"text":"Hidden"}},{{"itemType":"Text","isVisible":true,"text":" Lumetri \n On/Off "}}]}}"#
+            )
+        };
+        let svg = r#"<svg width="32" height="16" xmlns="http://www.w3.org/2000/svg"><circle cx="16" cy="8" r="6"/></svg>"#;
+        let (look, drawing) = super::design(&file(&b64(svg), true)).unwrap();
+        assert_eq!(look, super::Design { color: [0x0a, 0x97, 0x16], drawing: true, text: Some("Lumetri On/Off".into()) });
+        // the drawing is a picture CTnext can show
+        assert!(crate::icons::picture_path(&drawing.unwrap()).is_some());
+        // hidden, no drawing at all, not what it says it is, pointing at a file, empty of marks
+        let outside = r#"<svg width="32" height="32" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="file:///etc/passwd" width="32" height="32"/></svg>"#;
+        let nothing = r#"<svg width="32" height="32" xmlns="http://www.w3.org/2000/svg"></svg>"#;
+        for image in [
+            file(&b64(svg), false),
+            file("", true),
+            file("@@not base64@@", true),
+            file(&b64("no drawing"), true),
+            file(&b64(outside), true),
+            file(&b64(nothing), true),
+            file(&b64(&"<svg>".repeat(100_000)), true),
+        ] {
+            let (look, drawing) = super::design(&image).unwrap();
+            assert!(!look.drawing && drawing.is_none() && look.text.is_some());
+        }
+        for damaged in ["", "{", "[]", r#"{"items":[]}"#, r#"{"backgroundColor":"red"}"#, r#"{"backgroundColor":-1,"items":7}"#] {
+            assert!(super::design(damaged).is_none(), "{damaged}");
+        }
+        // only a colour: a look without text or drawing
+        assert_eq!(
+            super::design(r#"{"backgroundColor":4294967295,"items":"odd"}"#).unwrap().0,
+            super::Design { color: [255, 255, 255], drawing: false, text: None }
+        );
+    }
+
     /// The pictures in a file come from outside: an empty one, one that is too large and
     /// one with a name that is no command are left out, and the profile is still read.
     #[test]
@@ -341,6 +458,7 @@ mod against_the_old_export {
         let _ = std::fs::remove_file(&path);
         let original = original.unwrap();
         assert_eq!(original.pictures.keys().collect::<Vec<_>>(), ["good|name"]);
+        assert!(original.designs.is_empty());
         assert_eq!(super::picture_command("ActionImages/50%.png").as_deref(), Some("50%"));
     }
 }

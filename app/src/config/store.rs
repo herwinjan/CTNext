@@ -46,6 +46,7 @@ impl Default for Config {
             advanced: false,
             last_port: None,
             vibrate: true,
+            ghost_rim: GHOST_RIM,
             show_hints: true,
             letter_tiles: false,
             check_updates: true,

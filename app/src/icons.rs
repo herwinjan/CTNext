@@ -87,6 +87,45 @@ pub fn tabler(name: &str, size: u32) -> Option<Rgba> {
     Some(Rgba { w: size as usize, h: size as usize, px })
 }
 
+/// The largest drawing (SVG text) taken from a file from outside.
+const MAX_DRAWING: usize = 300_000;
+
+/// A drawing (SVG) from a file from outside as a PNG of 128 pixels square, white on
+/// see-through, so it is drawn in the key's own ink like a symbol. None when it is no
+/// drawing CTnext can show, when it points at anything outside itself (other files,
+/// addresses) or when nothing is drawn in it.
+pub fn drawing_png(svg: &str) -> Option<Vec<u8>> {
+    const SIDE: u32 = 128;
+    if svg.len() > MAX_DRAWING {
+        return None;
+    }
+    let lower = svg.to_ascii_lowercase();
+    if !lower.contains("<svg") || ["href", "<image", "<!doctype", "<!entity", "url(http", "<script"].iter().any(|bad| lower.contains(bad)) {
+        return None;
+    }
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    if !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
+        return None;
+    }
+    let scale = SIDE as f32 / w.max(h);
+    let (dx, dy) = ((SIDE as f32 - w * scale) / 2.0, (SIDE as f32 - h * scale) / 2.0);
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(SIDE, SIDE)?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy), &mut pixmap.as_mut());
+    if pixmap.data().chunks(4).all(|p| p[3] == 0) {
+        return None;
+    }
+    let px: Vec<u8> = pixmap.data().chunks(4).flat_map(|p| [255, 255, 255, p[3]]).collect();
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, SIDE, SIDE);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().ok()?.write_image_data(&px).ok()?;
+    }
+    Some(out)
+}
+
 pub fn load(path: &str) -> Option<Rgba> {
     if let Some(name) = path.strip_prefix("tabler:") {
         return tabler(name, 128);
