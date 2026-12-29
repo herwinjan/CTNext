@@ -751,7 +751,12 @@ impl Renderer {
         if label.is_empty() && color == [0, 0, 0] && pic.is_none() {
             return c;
         }
-        let ink = self.face(&mut c, look, color, pressed);
+        // "Icon only" with a picture whose black ground made way: the key in its full
+        // colour, as the picture's owner sees it in the original (the deep shade of
+        // "Icon only" reads as a dimmed key under a picture that fills it)
+        let cut = !tint && color != [0, 0, 0] && self.icons.borrow().get(&format!("{icon}\0no ground")).is_some_and(|p| p.is_some());
+        let filled = Look { style: KeyStyle::Filled, ..*look };
+        let ink = self.face(&mut c, if cut && look.style == KeyStyle::IconOnly { &filled } else { look }, color, pressed);
         let white = ink;
         // a symbol (drawn in one colour) takes the text's colour
         let tint = (tint || look.style == KeyStyle::Minimal).then_some(ink);
@@ -1755,9 +1760,11 @@ mod blocks {
         let red = [200, 30, 30];
         let empty = r.key_styled("", red, false, "", false, &look);
         let marked = r.key_styled("", red, false, "mark", false, &look);
-        // where the picture's ground is: the key as it is without a picture
-        assert_eq!(px(&marked, 12, 12), px(&empty, 12, 12));
-        assert_ne!(px(&marked, 12, 12), [0, 0, 0]);
+        // where the picture's ground is: the key's colour in full, as a filled key
+        // has it (not the deep shade of an "Icon only" key without a picture)
+        let filled = r.key_styled("", red, false, "", false, &Look { style: crate::config::KeyStyle::Filled, ..Look::default() });
+        assert_eq!(px(&marked, 12, 12), px(&filled, 12, 12));
+        assert!(luminance(px(&marked, 12, 12)) > luminance(px(&empty, 12, 12)));
         // the mark itself is there, light
         assert!(luminance(px(&marked, 45, 45)) > luminance(px(&empty, 45, 45)));
         // a picture whose edge is not black is no mark on a ground: all of it stays

@@ -7,7 +7,8 @@ What changed per version, in short.
 - An original profile brings along the looks you made in the original software's own
   editor: each key and dial gets its colour, its drawing and the text you typed
   (0.52.6). Take the profile over again to get them. A picture with a black ground no
-  longer sits in a black box on a coloured key: the key's colour shows around it.
+  longer sits in a black box on a coloured key: the key's colour shows around it, in
+  full under a picture that fills the key ("Icon only", 0.52.7).
 - Premiere Pro: the shuttle dial of an original profile works (each step plays faster,
   or the other way), and so do "Step 1" and "Step 5". A second tap on the chosen area
   of the wheel's screen stops the shuttle, or plays and pauses for the jog dial (0.52.6).
