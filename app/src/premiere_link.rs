@@ -107,8 +107,14 @@ pub fn colour_mode_move(offset: f64, step: i32, room: f64) -> (f64, bool) {
     if (offset + by).abs() > room { (by.clamp(-room, room), true) } else { (offset + by, false) }
 }
 
-/// Points the pointer moves per notch of a dial for a Color mode control.
-pub const COLOUR_MODE_POINTS: f64 = 3.0;
+/// Points the pointer moves per notch of a dial for a Color mode control (3 was far
+/// too little on the first console it was tried on).
+pub const COLOUR_MODE_POINTS: f64 = 8.0;
+
+/// How far the pointer goes from where the key went down before the key is pressed
+/// anew there. Small: the pointer stays about where its owner left it (over the
+/// picture, where Premiere shows its scope while a control changes).
+pub const COLOUR_MODE_ROOM: f64 = 120.0;
 
 /// A line for the log from the Color mode controls (they work without the plug-in).
 pub fn say(text: String) {

@@ -8,7 +8,9 @@ What changed per version, in short.
   action (contrast, exposure, temperature, balance, saturation, the three shifts,
   texture, sharpness). Premiere gives a panel nothing of that mode, so CTnext holds the
   control's key and moves the pointer, as by hand. Only in Color mode: in Premiere's
-  other modes the same keys do something else. Made without a Premiere to try it on.
+  other modes the same keys do something else. Made without a Premiere to try it on;
+  a first user reports it works. Larger steps and the pointer stays near where you
+  left it (0.52.9).
 - An original profile brings along the looks you made in the original software's own
   editor: each key and dial gets its colour, its drawing and the text you typed
   (0.52.6). Take the profile over again to get them. A picture with a black ground no

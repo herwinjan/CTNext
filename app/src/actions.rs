@@ -1099,14 +1099,17 @@ mod mac {
         ));
     }
 
-    /// The middle (top to bottom) of the screen the pointer is on, and how far the
-    /// pointer may go from there. None when no screen has the pointer.
-    fn middle_of_screen(at: core_graphics::geometry::CGPoint) -> Option<(f64, f64)> {
-        let screens = core_graphics::display::CGDisplay::active_displays().ok()?;
-        screens.into_iter().take(16).map(|id| core_graphics::display::CGDisplay::new(id).bounds()).find_map(|b| {
-            let inside = at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y && at.y < b.origin.y + b.size.height;
-            (inside && b.size.height > 4.0 * EDGE).then_some((b.origin.y + b.size.height / 2.0, b.size.height / 2.0 - EDGE))
-        })
+    /// Where the pointer starts for a turn: where it is, or as near to it as leaves
+    /// `room` above and below on its screen. As it is when no screen has the pointer.
+    fn start_on_screen(at: core_graphics::geometry::CGPoint, room: f64) -> f64 {
+        let Ok(screens) = core_graphics::display::CGDisplay::active_displays() else { return at.y };
+        screens
+            .into_iter()
+            .take(16)
+            .map(|id| core_graphics::display::CGDisplay::new(id).bounds())
+            .find(|b| at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y && at.y < b.origin.y + b.size.height)
+            .filter(|b| b.size.height > 2.0 * (room + EDGE))
+            .map_or(at.y, |b| at.y.clamp(b.origin.y + EDGE + room, b.origin.y + b.size.height - EDGE - room))
     }
 
     pub fn colour_mode(name: &str, key_name: &str, step: i32) -> Result<(), String> {
@@ -1131,9 +1134,9 @@ mod mac {
         }
         if held.is_none() {
             let home = CGEvent::new(source()?).map_err(|_| t!("Reading the mouse failed"))?.location();
-            // from the middle of the screen there is room both ways
-            let (y, room) = middle_of_screen(home).unwrap_or((home.y, 150.0));
-            let start = CGPoint::new(home.x, y);
+            // where the pointer is, when there is room both ways
+            let room = crate::premiere_link::COLOUR_MODE_ROOM;
+            let start = CGPoint::new(home.x, start_on_screen(home, room));
             pointer(start, 0.0);
             std::thread::sleep(Duration::from_millis(20));
             key(code, true);
