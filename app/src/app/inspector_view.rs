@@ -502,7 +502,10 @@ impl CtnextApp {
             page_plugins: p.pages.get(self.page).map(|x| x.plugins.clone()).unwrap_or_default(),
             lists: String::new(),
             elsewhere: false,
-            running: [crate::actions::FINAL_CUT_APP, crate::actions::RESOLVE_APP].into_iter().filter(|a| crate::actions::app_running(a)).collect(),
+            running: [crate::actions::FINAL_CUT_APP, crate::actions::RESOLVE_APP, crate::actions::PREMIERE_APP]
+                .into_iter()
+                .filter(|a| crate::actions::app_running(a))
+                .collect(),
             rc_commands: self
                 .catalog
                 .rc_cmds

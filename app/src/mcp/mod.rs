@@ -763,7 +763,7 @@ fn checked(mut a: Action, l: &Limits, depth: usize) -> Result<Action, String> {
             step(*s, crate::resolve::MAX_STEP, "step")?;
         }
         Action::Premiere { control, step: s } => {
-            one_of(control, crate::premiere_link::CONTROLS, "Premiere Pro control")?;
+            one_of(control, &crate::premiere_link::choices(), "Premiere Pro control")?;
             step(*s, crate::premiere_link::MAX_STEP, "step")?;
         }
         Action::Info { what } => one_of(what, crate::config::INFO, "thing an info key shows")?,

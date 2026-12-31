@@ -62,9 +62,57 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Lumetri.HSLSecondary.Sharpen", "Lumetri HSL: Sharpen"),
 ];
 
+/// The controls of Premiere's Color mode (Premiere 27): our name, the name to show and
+/// the key Premiere has for it. Premiere gives a plug-in nothing of what that mode
+/// sets, so these go another way than `CONTROLS`: the key is held as on the keyboard
+/// and the pointer moved, which is how Premiere changes such a control by hand (see
+/// `actions::colour_mode`). A trial: the keys are those of Premiere's standard
+/// shortcuts for that mode as others describe them, not tried in a Premiere of ours.
+pub const COLOUR_MODE: &[(&str, &str, &str)] = &[
+    ("ColorMode.Contrast", "Color mode: Contrast", "q"),
+    ("ColorMode.Exposure", "Color mode: Exposure", "w"),
+    ("ColorMode.Temperature", "Color mode: Temperature", "e"),
+    ("ColorMode.Balance", "Color mode: Balance", "r"),
+    ("ColorMode.Saturation", "Color mode: Saturation", "t"),
+    ("ColorMode.SatShift", "Color mode: Sat shift", "a"),
+    ("ColorMode.HueShift", "Color mode: Hue shift", "s"),
+    ("ColorMode.LumShift", "Color mode: Lum shift", "d"),
+    ("ColorMode.Texture", "Color mode: Texture", "z"),
+    ("ColorMode.Sharpness", "Color mode: Sharpness", "x"),
+];
+
+/// The key of a control of Premiere's Color mode; None for any other control.
+pub fn colour_mode_key(control: &str) -> Option<&'static str> {
+    COLOUR_MODE.iter().find(|(c, _, _)| *c == control).map(|(_, _, key)| *key)
+}
+
+/// Every control to choose from, with its English name: the plug-in's, then those of
+/// Color mode.
+pub fn choices() -> Vec<(&'static str, &'static str)> {
+    CONTROLS.iter().copied().chain(COLOUR_MODE.iter().map(|(c, l, _)| (*c, *l))).collect()
+}
+
 /// A control's name to show (its own name when it is not in the list).
 pub fn label(control: &str) -> String {
-    CONTROLS.iter().find(|(c, _)| *c == control).map(|(_, l)| crate::i18n::tr(l).to_string()).unwrap_or_else(|| control.to_string())
+    choices().iter().find(|(c, _)| *c == control).map(|(_, l)| crate::i18n::tr(l).to_string()).unwrap_or_else(|| control.to_string())
+}
+
+/// How far the pointer goes for a turn of a Color mode control, and whether the key
+/// has to be let go and pressed anew first: `offset` is how far the pointer is from
+/// where the key went down (up is negative), `room` how far it may go either way.
+/// Turning up moves the pointer up. A turn that would leave the room starts again
+/// from the middle, so a long turn does not stop at the screen's edge.
+pub fn colour_mode_move(offset: f64, step: i32, room: f64) -> (f64, bool) {
+    let by = -f64::from(step.clamp(-MAX_STEP, MAX_STEP)) * COLOUR_MODE_POINTS;
+    if (offset + by).abs() > room { (by.clamp(-room, room), true) } else { (offset + by, false) }
+}
+
+/// Points the pointer moves per notch of a dial for a Color mode control.
+pub const COLOUR_MODE_POINTS: f64 = 3.0;
+
+/// A line for the log from the Color mode controls (they work without the plug-in).
+pub fn say(text: String) {
+    note(Note::Said(text));
 }
 
 /// What an original Premiere command on a dial becomes: turning one of its effect
@@ -108,6 +156,8 @@ pub enum Note {
     Done { control: String, value: String, ms: u32 },
     /// The connection with the plug-in ended.
     Closed,
+    /// A line for the log that is not from the plug-in (the Color mode controls).
+    Said(String),
 }
 
 /// How long the log stays quiet about turns of the same control that worked (a knob
@@ -321,7 +371,13 @@ pub fn status() -> String {
 
 /// Turns a control of the selected clips in Premiere (step 0: puts it back).
 pub fn run(control: &str, step: i32) -> Result<(), String> {
-    if !CONTROLS.iter().any(|(c, _)| *c == control) || step.abs() > MAX_STEP {
+    if step.abs() > MAX_STEP {
+        return Err(t!("Unknown Premiere Pro control").into());
+    }
+    if let Some(key) = colour_mode_key(control) {
+        return crate::actions::colour_mode(&label(control), key, step);
+    }
+    if !CONTROLS.iter().any(|(c, _)| *c == control) {
         return Err(t!("Unknown Premiere Pro control").into());
     }
     start();
@@ -475,6 +531,39 @@ mod tests {
         assert!(!from_a_web_page(None));
         assert!(!from_a_web_page(Some("null")));
         assert!(!from_a_web_page(Some("file://")));
+    }
+
+    /// A dial turned up moves the pointer up, the other way down, further for more
+    /// notches; a turn that would leave the room starts anew from the middle and
+    /// still goes the way it was turned, inside the room.
+    #[test]
+    fn a_colour_mode_turn_moves_the_pointer_its_way_and_starts_anew_at_the_rooms_end() {
+        let (up, anew) = colour_mode_move(0.0, 1, 100.0);
+        assert!(up < 0.0 && !anew);
+        let (down, _) = colour_mode_move(0.0, -1, 100.0);
+        assert!(down > 0.0);
+        assert!(colour_mode_move(0.0, 5, 100.0).0 < up);
+        // it adds up while there is room
+        assert!(colour_mode_move(up, 1, 100.0).0 < up);
+        // at the room's end: anew, the same way, inside the room
+        let (at, anew) = colour_mode_move(-99.0, 1, 100.0);
+        assert!(anew && at < 0.0 && at.abs() <= 100.0);
+        // more notches than one action may turn, or a room smaller than one notch: never outside
+        for (offset, step, room) in [(0.0, i32::MAX, 100.0), (0.0, i32::MIN, 100.0), (0.0, 1, 1.0), (50.0, -100, 60.0)] {
+            assert!(colour_mode_move(offset, step, room).0.abs() <= room);
+        }
+    }
+
+    /// The Color mode controls go by key and pointer, not through the plug-in: none
+    /// has a name the plug-in also has, and each has its own key.
+    #[test]
+    fn colour_mode_controls_have_their_own_names_and_keys() {
+        for (c, _, key) in COLOUR_MODE {
+            assert!(!CONTROLS.iter().any(|(other, _)| other == c));
+            assert_eq!(COLOUR_MODE.iter().filter(|(_, _, k)| k == key).count(), 1);
+            assert_eq!(colour_mode_key(c), Some(*key));
+        }
+        assert_eq!(colour_mode_key("motionScale"), None);
     }
 
     #[test]

@@ -214,6 +214,7 @@ pub(super) fn premiere_note(l: &mut Live, note: crate::premiere_link::Note, fx: 
             }
         }
         Note::Closed => l.logs.push(t!("Premiere Pro link closed").into()),
+        Note::Said(text) => l.logs.push(format!("Premiere Pro: {text}")),
         Note::Report(lines) => {
             l.logs.push(t!("Premiere Pro report ({p0} lines):", p0 = lines.len().to_string()));
             l.logs.extend(lines.into_iter().map(|line| format!("  {line}")));

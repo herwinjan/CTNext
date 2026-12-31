@@ -1044,6 +1044,155 @@ mod mac {
         post(CGEventType::LeftMouseDragged, to)
     }
 
+    /// A key held for a control of Premiere's Color mode while its dial turns: which
+    /// control and key, where the pointer was before (it goes back there), where it
+    /// was when the key went down, how far it is from there now and how far it may
+    /// go, when the dial was last turned, and how many notches it was turned so far.
+    struct Held {
+        name: String,
+        code: u16,
+        home: core_graphics::geometry::CGPoint,
+        start: core_graphics::geometry::CGPoint,
+        offset: f64,
+        room: f64,
+        last: std::time::Instant,
+        notches: i32,
+        anew: u32,
+    }
+    static HELD: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
+    /// After this long without a turn the key is let go and the pointer goes back.
+    const HELD_LET_GO: std::time::Duration = std::time::Duration::from_millis(400);
+    /// The pointer stays this far from the screen's edges.
+    const EDGE: f64 = 30.0;
+
+    fn key(code: u16, down: bool) {
+        if let Ok(src) = source()
+            && let Ok(e) = CGEvent::new_keyboard_event(src, code, down)
+        {
+            e.set_flags(CGEventFlags::empty());
+            e.post(CGEventTapLocation::HID);
+        }
+    }
+
+    /// The pointer to `at`, having moved `dy` points (an app may go by either).
+    fn pointer(at: core_graphics::geometry::CGPoint, dy: f64) {
+        use core_graphics::event::{CGEventType, CGMouseButton, EventField};
+        if let Ok(src) = source()
+            && let Ok(e) = CGEvent::new_mouse_event(src, CGEventType::MouseMoved, at, CGMouseButton::Left)
+        {
+            e.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy.round() as i64);
+            e.post(CGEventTapLocation::HID);
+        }
+    }
+
+    /// Lets go of the key, puts the pointer back and says in the log what was done.
+    fn let_go(held: Held) {
+        key(held.code, false);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        pointer(held.home, 0.0);
+        crate::premiere_link::say(t!(
+            "{name}: key held for {notches} notches, pointer {points} points from where it began, key pressed anew {anew} times",
+            name = held.name,
+            notches = format!("{:+}", held.notches),
+            points = format!("{:+.0}", -held.offset),
+            anew = held.anew.to_string()
+        ));
+    }
+
+    /// The middle (top to bottom) of the screen the pointer is on, and how far the
+    /// pointer may go from there. None when no screen has the pointer.
+    fn middle_of_screen(at: core_graphics::geometry::CGPoint) -> Option<(f64, f64)> {
+        let screens = core_graphics::display::CGDisplay::active_displays().ok()?;
+        screens.into_iter().take(16).map(|id| core_graphics::display::CGDisplay::new(id).bounds()).find_map(|b| {
+            let inside = at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y && at.y < b.origin.y + b.size.height;
+            (inside && b.size.height > 4.0 * EDGE).then_some((b.origin.y + b.size.height / 2.0, b.size.height / 2.0 - EDGE))
+        })
+    }
+
+    pub fn colour_mode(name: &str, key_name: &str, step: i32) -> Result<(), String> {
+        use core_graphics::geometry::CGPoint;
+        use std::time::{Duration, Instant};
+        let (code, _) = key_code(key_name).ok_or_else(|| t!("Unknown key \"{key}\"", key = key_name))?;
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        // another control than the one being turned, or putting one back: let go first
+        if (step == 0 || held.as_ref().is_some_and(|h| h.code != code))
+            && let Some(h) = held.take()
+        {
+            let_go(h);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        if step == 0 {
+            drop(held);
+            key(code, true);
+            key(code, false);
+            std::thread::sleep(Duration::from_millis(60));
+            crate::premiere_link::say(t!("{name}: put back (its key, then Command+backslash)", name = name));
+            return shortcut(&["cmd".to_string()], "\\");
+        }
+        if held.is_none() {
+            let home = CGEvent::new(source()?).map_err(|_| t!("Reading the mouse failed"))?.location();
+            // from the middle of the screen there is room both ways
+            let (y, room) = middle_of_screen(home).unwrap_or((home.y, 150.0));
+            let start = CGPoint::new(home.x, y);
+            pointer(start, 0.0);
+            std::thread::sleep(Duration::from_millis(20));
+            key(code, true);
+            std::thread::sleep(Duration::from_millis(40));
+            *held = Some(Held { name: name.to_string(), code, home, start, offset: 0.0, room, last: Instant::now(), notches: 0, anew: 0 });
+            // let go once the turning stops
+            let started = std::thread::Builder::new().name("ctnext-colour-mode".into()).spawn(|| {
+                loop {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                    match held.as_ref() {
+                        Some(h) if h.last.elapsed() < HELD_LET_GO => {}
+                        _ => {
+                            if let Some(h) = held.take() {
+                                let_go(h);
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+            if started.is_err()
+                && let Some(h) = held.take()
+            {
+                // (nothing would let the key go later)
+                let_go(h);
+                return Ok(());
+            }
+        }
+        if let Some(h) = held.as_mut() {
+            let (to, anew) = crate::premiere_link::colour_mode_move(h.offset, step, h.room);
+            let by = if anew {
+                // the key up and down again with the pointer back in the middle
+                key(h.code, false);
+                std::thread::sleep(Duration::from_millis(15));
+                pointer(h.start, 0.0);
+                std::thread::sleep(Duration::from_millis(20));
+                key(h.code, true);
+                std::thread::sleep(Duration::from_millis(40));
+                h.anew += 1;
+                to
+            } else {
+                to - h.offset
+            };
+            h.offset = to;
+            h.notches = h.notches.saturating_add(step);
+            h.last = Instant::now();
+            pointer(CGPoint::new(h.start.x, h.start.y + h.offset), by);
+        }
+        Ok(())
+    }
+
+    /// Lets go of a key held for a Color mode control (when CTnext stops).
+    pub fn colour_mode_release() {
+        if let Some(h) = HELD.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let_go(h);
+        }
+    }
+
     const POINTS_PER_LINE: i32 = 10;
 
     pub fn scroll(dx: i32, dy: i32) -> Result<(), String> {
@@ -1228,6 +1377,7 @@ pub fn hold_key(key: &str, down: bool) -> Result<(), String> {
 /// keys and a mouse drag. Called when CTnext stops, so nothing stays stuck.
 pub fn release_all() {
     use std::sync::atomic::Ordering;
+    mac::colour_mode_release();
     // whoever holds them: all up now
     for n in &HOLDERS {
         if n.load(Ordering::SeqCst) > 1 {
@@ -1343,6 +1493,21 @@ fn mouse(dx: i32, dy: i32, drag: bool) -> Result<(), String> {
         return Err(crate::i18n::tr(PERMISSION_HELP).into());
     }
     mac::mouse(dx, dy, drag)
+}
+
+/// Turns a control of Premiere Pro's Color mode `step` notches, the way it goes by
+/// hand there: its key held down and the pointer moved up or down (see
+/// `premiere_link::COLOUR_MODE`). Step 0 puts it back: its key once, then Premiere's
+/// own key for that (Command+backslash). Does nothing while another app is in front:
+/// the keys would be typed there.
+pub fn colour_mode(name: &str, key: &str, step: i32) -> Result<(), String> {
+    if !app_in_front(PREMIERE_APP) {
+        return Ok(());
+    }
+    if !mac::trusted() {
+        return Err(crate::i18n::tr(PERMISSION_HELP).into());
+    }
+    mac::colour_mode(name, key, step)
 }
 
 fn shortcut(keys: &str) -> Result<(), String> {
@@ -1657,12 +1822,16 @@ pub fn stop_previous_instances() -> usize {
 /// macOS name (lower case).
 pub const FINAL_CUT_APP: &str = "com.apple.finalcut";
 pub const RESOLVE_APP: &str = "com.blackmagic-design.davinciresolve";
+pub const PREMIERE_APP: &str = "com.adobe.premierepro";
 
 /// The app an action (or a step of its macro) only works in while that app is in front.
 pub fn front_needed(a: &Action) -> Option<&'static str> {
     match a {
         Action::FinalCut { .. } | Action::FinalCutApply { .. } => Some(FINAL_CUT_APP),
         Action::Resolve { .. } => Some(RESOLVE_APP),
+        // (the controls of Premiere's Color mode go by key and pointer; its others
+        // through the plug-in, whichever app is in front)
+        Action::Premiere { control, .. } if crate::premiere_link::colour_mode_key(control).is_some() => Some(PREMIERE_APP),
         Action::Sequence { steps } => steps.iter().find_map(front_needed),
         _ => None,
     }

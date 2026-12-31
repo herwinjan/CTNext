@@ -713,9 +713,10 @@ impl Inspector {
                 // from this window CTnext is: Try brings the app there first; while it does
                 // not run, Try can do nothing (rule 13a)
                 let app = crate::actions::front_needed(a);
-                // (Premiere Pro's: only through its plug-in, so only while that is connected)
-                let not_running =
-                    app.is_some_and(|app| !info.running.contains(&app)) || matches!(a, Action::Premiere { .. }) && crate::premiere_link::connected().is_none();
+                // (Premiere Pro's: only through its plug-in, so only while that is connected;
+                // those of its Color mode go by key and pointer, with Premiere in front)
+                let not_running = app.is_some_and(|app| !info.running.contains(&app))
+                    || matches!(a, Action::Premiere { .. }) && app.is_none() && crate::premiere_link::connected().is_none();
                 let try_it = self.button(t!("▶ Try"), Edit::Test(which));
                 try_it.setEnabled(!not_running);
                 let mut buttons = vec![try_it.v()];
@@ -1056,13 +1057,21 @@ impl Inspector {
                 add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
             }
             Action::Premiere { control, step } => {
-                let values: Vec<String> = crate::premiere_link::CONTROLS.iter().map(|(v, _)| v.to_string()).collect();
-                let labels: Vec<String> = crate::premiere_link::CONTROLS.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
+                let choices = crate::premiere_link::choices();
+                let values: Vec<String> = choices.iter().map(|(v, _)| v.to_string()).collect();
+                let labels: Vec<String> = choices.iter().map(|(_, l)| crate::i18n::tr(l).to_string()).collect();
                 let chosen = values.iter().position(|v| v == control);
                 add!(t!("Which:"), self.list_field(&labels, chosen, Field::Choose(ChooseField::Premiere, values), w));
                 add!(t!("Step:"), numbers(IntField::Step, *step as i64, ""));
-                // (without the plug-in in Premiere the action can do nothing: say what is missing)
-                if crate::premiere_link::connected().is_none() {
+                if crate::premiere_link::colour_mode_key(control).is_some() {
+                    // (these go by key and pointer, without the plug-in)
+                    tall.push(rows.len());
+                    rows.push(vec![
+                        empty(mtm),
+                        note(mtm, t!("A trial. Works only while Premiere Pro is in front and in its Color mode: CTnext holds the key Premiere has for this control and moves the pointer, as you would by hand. In Premiere's other modes the same key does something else (it can trim a clip): use these dials in Color mode only. Step 0 puts the control back."), w).v(),
+                    ]);
+                } else if crate::premiere_link::connected().is_none() {
+                    // (without the plug-in in Premiere the action can do nothing: say what is missing)
                     tall.push(rows.len());
                     rows.push(vec![empty(mtm), note(mtm, &crate::premiere_link::status(), w).v()]);
                 }

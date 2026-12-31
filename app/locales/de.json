@@ -1698,5 +1698,18 @@
  "three separate screens": "drei einzelne Bildschirme",
  "Console: {name} (USB {usb}), screens: {screens}": "Konsole: {name} (USB {usb}), Bildschirme: {screens}",
  "{p0} key(s) of your Premiere Pro profile got a symbol": "{p0} Taste(n) deines Premiere Pro-Profils haben ein Symbol bekommen",
- "Premiere Pro: {name} took {ms} ms in Premiere": "Premiere Pro: {name} dauerte {ms} ms in Premiere"
+ "Premiere Pro: {name} took {ms} ms in Premiere": "Premiere Pro: {name} dauerte {ms} ms in Premiere",
+ "{name}: key held for {notches} notches, pointer {points} points from where it began, key pressed anew {anew} times": "{name}: Taste für {notches} Schritte gehalten, Zeiger {points} Punkte von seinem Ausgangspunkt, Taste {anew}-mal neu gedrückt",
+ "{name}: put back (its key, then Command+backslash)": "{name}: zurückgesetzt (seine Taste, dann Command+Backslash)",
+ "A trial. Works only while Premiere Pro is in front and in its Color mode: CTnext holds the key Premiere has for this control and moves the pointer, as you would by hand. In Premiere's other modes the same key does something else (it can trim a clip): use these dials in Color mode only. Step 0 puts the control back.": "Ein Versuch. Funktioniert nur, während Premiere Pro vorn ist und im Farbmodus (Color): CTnext hält die Taste, die Premiere für diesen Regler hat, und bewegt den Zeiger, wie von Hand. In den anderen Modi von Premiere macht dieselbe Taste etwas anderes (sie kann einen Clip kürzen): diese Regler nur im Farbmodus verwenden. Schritt 0 setzt den Regler zurück.",
+ "Color mode: Contrast": "Farbmodus: Kontrast",
+ "Color mode: Exposure": "Farbmodus: Belichtung",
+ "Color mode: Temperature": "Farbmodus: Temperatur",
+ "Color mode: Balance": "Farbmodus: Balance",
+ "Color mode: Saturation": "Farbmodus: Sättigung",
+ "Color mode: Sat shift": "Farbmodus: Sättigung verschieben",
+ "Color mode: Hue shift": "Farbmodus: Farbton verschieben",
+ "Color mode: Lum shift": "Farbmodus: Helligkeit verschieben",
+ "Color mode: Texture": "Farbmodus: Textur",
+ "Color mode: Sharpness": "Farbmodus: Schärfe"
 }

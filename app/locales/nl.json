@@ -1698,5 +1698,18 @@
  "three separate screens": "drie losse schermen",
  "Console: {name} (USB {usb}), screens: {screens}": "Console: {name} (USB {usb}), schermen: {screens}",
  "{p0} key(s) of your Premiere Pro profile got a symbol": "{p0} toets(en) van je Premiere Pro-profiel kregen een symbool",
- "Premiere Pro: {name} took {ms} ms in Premiere": "Premiere Pro: {name} duurde {ms} ms in Premiere"
+ "Premiere Pro: {name} took {ms} ms in Premiere": "Premiere Pro: {name} duurde {ms} ms in Premiere",
+ "{name}: key held for {notches} notches, pointer {points} points from where it began, key pressed anew {anew} times": "{name}: toets vastgehouden voor {notches} stappen, aanwijzer {points} punten van waar hij begon, toets {anew} keer opnieuw ingedrukt",
+ "{name}: put back (its key, then Command+backslash)": "{name}: teruggezet (zijn toets, daarna Command+backslash)",
+ "A trial. Works only while Premiere Pro is in front and in its Color mode: CTnext holds the key Premiere has for this control and moves the pointer, as you would by hand. In Premiere's other modes the same key does something else (it can trim a clip): use these dials in Color mode only. Step 0 puts the control back.": "Een proef. Werkt alleen terwijl Premiere Pro vooraan staat en in zijn Color-modus: CTnext houdt de toets vast die Premiere voor deze regelaar heeft en beweegt de aanwijzer, zoals je dat met de hand doet. In de andere modi van Premiere doet dezelfde toets iets anders (hij kan een fragment inkorten): gebruik deze knoppen alleen in de Color-modus. Stap 0 zet de regelaar terug.",
+ "Color mode: Contrast": "Color-modus: Contrast",
+ "Color mode: Exposure": "Color-modus: Belichting",
+ "Color mode: Temperature": "Color-modus: Temperatuur",
+ "Color mode: Balance": "Color-modus: Balans",
+ "Color mode: Saturation": "Color-modus: Verzadiging",
+ "Color mode: Sat shift": "Color-modus: Verzadiging verschuiven",
+ "Color mode: Hue shift": "Color-modus: Tint verschuiven",
+ "Color mode: Lum shift": "Color-modus: Helderheid verschuiven",
+ "Color mode: Texture": "Color-modus: Textuur",
+ "Color mode: Sharpness": "Color-modus: Scherpte"
 }
